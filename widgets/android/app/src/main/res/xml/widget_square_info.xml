@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 2x2 by default; three columns wide it gains the day's lines (Widgets.SQUARE_LINES_MIN_WIDTH). -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/square_description"
+    android:initialLayout="@layout/widget_square"
+    android:minWidth="140dp"
+    android:minHeight="140dp"
+    android:minResizeWidth="120dp"
+    android:minResizeHeight="120dp"
+    android:previewLayout="@layout/widget_square"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellWidth="2"
+    android:targetCellHeight="2"
+    android:updatePeriodMillis="0"
+    android:widgetCategory="home_screen" />

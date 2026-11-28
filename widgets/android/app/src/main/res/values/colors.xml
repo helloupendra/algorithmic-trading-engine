@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- OpenFNO's light tokens (web/src/styles.css) on the widget's Material surface. Tiles: up 13% and down 12% over the surface, as the mockup mixes them. -->
+<resources>
+    <color name="surface">#F3F8F4</color>
+    <color name="surface_2">#E3EEE7</color>
+    <color name="line">#D5E2DA</color>
+    <color name="ink">#22263A</color>
+    <color name="ink_2">#4A5068</color>
+    <color name="ink_3">#626A80</color>
+    <color name="up">#11714C</color>
+    <color name="down">#B73243</color>
+    <color name="live">#086E74</color>
+    <color name="leaf">#2FBF8A</color>
+    <color name="candle">#353B52</color>
+    <color name="tile_up_bg">#D6E7DE</color>
+    <color name="tile_down_bg">#ECE0DF</color>
+    <color name="tile_flat_bg">#E3EEE7</color>
+    <color name="screen">#F6F8F9</color>
+</resources>

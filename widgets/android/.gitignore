@@ -1,0 +1,8 @@
+.gradle/
+.kotlin/
+build/
+local.properties
+*.jks
+*.keystore
+# The repository ignores every debug/ folder; this one holds the debug-only sample data.
+!app/src/debug/

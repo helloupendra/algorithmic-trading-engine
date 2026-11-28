@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OpenFNO</string>
+    <string name="strip_label">OpenFNO · three indices</string>
+    <string name="square_label">OpenFNO · prices</string>
+    <string name="strip_description">NIFTY 50, BANK NIFTY and SENSEX side by side</string>
+    <string name="square_description">NIFTY 50, BANK NIFTY, SENSEX and GIFT Nifty in the evening</string>
+    <string name="need_key">Open OpenFNO and add your widget key</string>
+    <string name="key_rejected">Widget key not accepted. Open OpenFNO to change it</string>
+    <string name="unreachable">Cannot reach openfno.com. Retrying</string>
+    <string name="loading">Loading prices…</string>
+    <string name="live">Live</string>
+    <string name="gift">GIFT</string>
+    <string name="week">Week</string>
+    <string name="week_small">WEEK</string>
+</resources>

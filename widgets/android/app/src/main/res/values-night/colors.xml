@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same tokens for the dark theme. -->
+<resources>
+    <color name="surface">#19211D</color>
+    <color name="surface_2">#242F29</color>
+    <color name="line">#2F3B35</color>
+    <color name="ink">#EAEEF3</color>
+    <color name="ink_2">#AAB3C0</color>
+    <color name="ink_3">#8D98A7</color>
+    <color name="up">#3CCF95</color>
+    <color name="down">#FF6B7A</color>
+    <color name="live">#3DD6C6</color>
+    <color name="leaf">#4FD9A5</color>
+    <color name="candle">#E8ECF1</color>
+    <color name="tile_up_bg">#1E382D</color>
+    <color name="tile_down_bg">#352A28</color>
+    <color name="tile_flat_bg">#242F29</color>
+    <color name="screen">#101413</color>
+</resources>

@@ -70,3 +70,10 @@ iOS Keychain.
 ```sh
 node widgets/ios-scriptable/test/run.mjs   # the script's logic, against the mock responses
 ```
+
+## Android
+
+A small app, **OpenFNO**, with a 4×1 strip and a 2×2 square home-screen widget
+(`widgets/android/`, Kotlin, no third-party libraries). The key is stored encrypted under
+the Android Keystore; the widgets refresh about once a minute while the market moves and
+the screen is on. Build, install and cadence: `widgets/android/README.md`.
