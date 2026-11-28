@@ -51,6 +51,9 @@ object Widgets {
     /** Longer chips give way to "Holiday" (WidgetView.label). */
     private const val LABEL_CHARS = 10
 
+    /** What a widget showing a debug build's sample answer says where the chip would be. */
+    private const val SAMPLE = "Sample"
+
     /** The mockups have no lines at 4×1 and 2×2; a strip resized to two rows or a square to three columns gets them. */
     private const val STRIP_LINES_MIN_HEIGHT = 150
     private const val SQUARE_LINES_MIN_WIDTH = 240
@@ -90,6 +93,10 @@ object Widgets {
         val last = store.last()
         return when {
             !store.hasSource -> Content(null, R.string.need_key)
+            // A sample answer (debug builds) must never pass for the market: no live dot, and
+            // the word "Sample" where the chip would be.
+            last != null && store.mock != null ->
+                Content(WidgetView.of(last.quotes, last.fetchedAt, now).copy(live = false, label = SAMPLE, holiday = false), 0)
             last != null -> Content(WidgetView.of(last.quotes, last.fetchedAt, now), 0)
             store.failure == Failure.REJECTED -> Content(null, R.string.key_rejected)
             store.failure != null -> Content(null, R.string.unreachable)
