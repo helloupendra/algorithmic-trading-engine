@@ -55,3 +55,18 @@ To run the app itself against a mock, serve the folder and point the app at it:
 python3 -m http.server 8765 --directory widgets/mock &
 OPENFNO_WIDGET_URL=http://127.0.0.1:8765/weekend.json OPENFNO_WIDGET_KEY=test "$app"
 ```
+
+## iOS: through Scriptable
+
+One script for the free Scriptable app, so no Apple Developer account is
+needed: `ios-scriptable/OpenFNO.js`. It draws the small and medium home-screen
+widgets and the rectangular and inline Lock Screen widgets. The install steps
+for the phone are in `ios-scriptable/README.md`.
+
+iOS decides when a widget refreshes, so these are snapshots with their time on
+them, not tickers. The key is asked for once inside Scriptable and kept in the
+iOS Keychain.
+
+```sh
+node widgets/ios-scriptable/test/run.mjs   # the script's logic, against the mock responses
+```
