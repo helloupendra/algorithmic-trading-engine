@@ -161,8 +161,9 @@ Then, in the new account:
   Grafana and Prometheus are bound to `127.0.0.1` in `docker-compose.yml` as well, so a firewall
   slip cannot expose them. SSH is key-only with fail2ban.
 - **Every API route requires a signed-in user** by default (a fallback policy); the only anonymous
-  routes are sign-in, token refresh, the broker's OAuth callback, invite acceptance and the
-  backend status ping. Admin-only routes carry the Admin policy; module routes check the
+  routes are sign-in, token refresh, the broker's OAuth callback, invite acceptance, the
+  backend status ping, and the price widgets' feed (`/api/widget/quotes`), which takes a
+  per-device key from `WIDGET_KEYS` and answers with index prices only. Admin-only routes carry the Admin policy; module routes check the
   caller's grants. Sign-in is rate-limited in Production.
 - **Security headers on every response** (`Program.cs`): a strict Content-Security-Policy
   (only the console's own bundles may run; no third-party script anywhere; the console cannot be

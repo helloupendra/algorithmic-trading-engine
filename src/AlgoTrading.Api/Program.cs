@@ -156,6 +156,8 @@ builder.Services.AddSingleton<AlgoTrading.Api.Services.StrategyLabGate>();
 builder.Services.AddSingleton<AlgoTrading.Api.Services.AlertsSupervisor>();
 builder.Services.AddHttpClient(nameof(AlgoTrading.Api.Services.InstrumentMasterService));
 builder.Services.AddSingleton<AlgoTrading.Api.Services.InstrumentMasterService>();
+// The price widgets' feed (docs/widget-api.md): one shared answer, cached for a second.
+builder.Services.AddSingleton<AlgoTrading.Api.Services.Widget.WidgetQuotesService>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.WatchlistPruneService>();
 // The Telegram notifier, same shape. Started with the API rather than by hand:
 // it used to be a sidecar, and the day nobody remembered to start it the
