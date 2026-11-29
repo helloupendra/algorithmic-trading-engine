@@ -557,8 +557,8 @@ class PlanTests(unittest.TestCase):
         # came off the plan on 15 Nov 2026: its runs loaded the box's CPU. From 18 Nov admin
         # runs TrendRider V2 on NIFTY (the owner, 17 Nov evening), and V2BE beside it from the 18 Nov
         # night. From 23 Nov all four TrendRider versions run on NIFTY (a688136d); from 26 Nov Ghost V2
-        # on 1-hour candles beside them: 5.
-        self.assertEqual({"admin": 5}, by_account)
+        # on 1-hour candles beside them: 5. From 30 Nov Spark (the 09:20 range break) on NIFTY too: 6.
+        self.assertEqual({"admin": 6}, by_account)
 
 
 class SeenBeforeTests(unittest.TestCase):

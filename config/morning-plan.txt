@@ -56,6 +56,14 @@
 # 2026-11-28: the owner's names for the trend family, shown on the console and in
 # Telegram: TrendRider = Opener, TrendRiderV2 = Breaker, TrendRiderV2BE = Guard,
 # TrendRiderV2OB = Sniper. The lines below keep the ids, which the job sends.
+#
+# 2026-11-29 night, on the owner's word ("iski strategy banao aur kal k liye
+# chalu karo live market mai"): Spark (the 09:20 + 09:25 range, broken by a wick
+# from 09:30; stop at the range's other side; sold at 15:15; one trade a day)
+# runs on NIFTY from 30 Nov, 2 lots, no leg target, on paper: 6 runs. It has its
+# tested rules only, so no day_stop: its stop is the range's other side. In the
+# lab it made +Rs 73,742 over 28 Nov 2025 - 27 Nov 2026 but -Rs 56,160 over
+# 17 Aug 2020 - 27 Nov 2025, so it is here to be watched, not as a proven edge.
 
 accounts: admin
 
@@ -64,6 +72,7 @@ TrendRiderV2             NIFTY                   2  -   day_filters=off  day_sto
 TrendRiderV2BE           NIFTY                   2  -   day_filters=off  day_stop=4000
 TrendRiderV2OB           NIFTY                   2  -   day_filters=off  day_stop=4000
 GhostTangentCrossingsV2  NIFTY                   2  50  timeframe=60m    day_stop=4000
+Spark                    NIFTY                   2  -
 
 #
 # 2026-11-25 evening, on the owner's word: from 26 Nov the four TrendRider runs
