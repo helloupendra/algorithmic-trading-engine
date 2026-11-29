@@ -39,6 +39,7 @@ LOG="$REPO_ROOT/logs/session-keeper.log"
 mkdir -p "$REPO_ROOT/logs"
 # shellcheck source=scripts/lib/desk-common.sh
 . scripts/lib/desk-common.sh
+# shellcheck disable=SC2034  # read by say() in desk-common.sh
 DESK_LOG_ONLY=1   # detached: say() writes to the log alone
 
 FROM="${KEEPER_FROM:-0917}"              # HHMM IST: the open's first prices are in

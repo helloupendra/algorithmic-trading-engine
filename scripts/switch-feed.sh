@@ -14,6 +14,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 REPO_ROOT="$PWD"
+# shellcheck disable=SC2034  # read by say() in desk-common.sh
 LOG="$REPO_ROOT/logs/switch-feed.log"
 mkdir -p "$REPO_ROOT/logs"
 # shellcheck source=scripts/lib/desk-common.sh
