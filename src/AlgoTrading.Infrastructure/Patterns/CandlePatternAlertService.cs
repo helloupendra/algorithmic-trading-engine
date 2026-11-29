@@ -199,7 +199,7 @@ public sealed class CandlePatternAlertService : BackgroundService
     /// Sends one message to the channel the setting names (<see cref="ReadChannel"/>).
     /// </summary>
     internal Task<bool> SendAsync(string text, CancellationToken cancellationToken) =>
-        _telegram.SendHtmlAsync(text, ReadChannel(), cancellationToken);
+        _telegram.SendHtmlAsync(text, ReadChannel(), "Patterns", "info", cancellationToken);
 
     /// <summary>
     /// <c>PatternAlerts:TelegramChannel</c>, read at every send as the Telegram

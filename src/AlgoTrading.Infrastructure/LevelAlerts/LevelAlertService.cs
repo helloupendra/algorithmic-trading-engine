@@ -155,7 +155,7 @@ public sealed class LevelAlertService : BackgroundService
             _logger.LogWarning("Level alerts: {Count} alert(s) not sent to Telegram — {Reason}", due.Count, skipped);
             _state.TelegramSuppressed(skipped);
         }
-        else if (await _telegram.SendHtmlAsync(LevelAlertText.TelegramMessage(due), TelegramChannel.System, cancellationToken))
+        else if (await _telegram.SendHtmlAsync(LevelAlertText.TelegramMessage(due), TelegramChannel.System, "Levels", "info", cancellationToken))
         {
             _state.TelegramSent(DateTime.UtcNow);
         }

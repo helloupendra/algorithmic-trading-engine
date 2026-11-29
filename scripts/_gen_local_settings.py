@@ -253,6 +253,11 @@ def build_api_settings(env: dict[str, str]) -> dict:
             # since 28 Sep unless PatternAlerts:TelegramChannel says system.
             "SystemChatId": env.get("TELEGRAM_SYSTEM_CHAT_ID", ""),
         },
+        # The owner's Ira feed: a copy of every Telegram message, posted to Ira (IraFeedMirror). Off when empty.
+        "Ira": {
+            "FeedUrl": env.get("IRA_FEED_URL", ""),
+            "FeedKey": env.get("IRA_FEED_KEY", ""),
+        },
         # Angel One SmartAPI. Four values, because its session is client code +
         # PIN + a TOTP code rather than a browser sign-in; the console cannot
         # hold them yet, so .env is where they live.

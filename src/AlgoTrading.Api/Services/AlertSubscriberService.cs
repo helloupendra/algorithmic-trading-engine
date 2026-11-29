@@ -152,7 +152,19 @@ public class AlertSubscriberService : BackgroundService
     /// Telegram:BotToken / Telegram:ChatId and logs failures without the token.
     /// </summary>
     private Task<bool> SendToTelegramAsync(AlertEventPayload payload)
-        => _telegram.SendHtmlAsync(TelegramText(payload), ChannelFor(payload.Source));
+        => _telegram.SendHtmlAsync(TelegramText(payload), ChannelFor(payload.Source), IraSectionFor(payload.Source),
+            payload.Severity);
+
+    /// <summary>
+    /// The section of the owner's Ira feed an event goes to: the same split as the Telegram channels, with risk
+    /// (stops, the kill switch) on its own.
+    /// </summary>
+    public static string IraSectionFor(string? source) => (source ?? "").Trim().ToLowerInvariant() switch
+    {
+        "risk" => "Risk",
+        "process" or "connector" or "system" => "System",
+        _ => "Trades",
+    };
 
     /// <summary>
     /// The Telegram message (parse_mode HTML) for an event. Whatever is published

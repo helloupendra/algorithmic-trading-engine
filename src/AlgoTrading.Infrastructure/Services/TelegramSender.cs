@@ -123,7 +123,11 @@ public sealed class TelegramSender : IDisposable
         _time = time ?? TimeProvider.System;
         _delay = delay ?? ((span, ct) => Task.Delay(span, _time, ct));
         _callerWait = callerWait ?? CallerWait;
+        _ira = new IraFeedMirror(httpClientFactory, configuration, logger);
     }
+
+    // The owner's Ira feed gets a copy of every message (IraFeedMirror); off unless Ira:FeedUrl/FeedKey are set.
+    private readonly IraFeedMirror _ira;
 
     public bool IsConfigured =>
         !string.IsNullOrWhiteSpace(_configuration["Telegram:BotToken"]) &&
@@ -171,8 +175,18 @@ public sealed class TelegramSender : IDisposable
     /// configured, the message was lost within the wait, or it was dropped from
     /// a full queue.
     /// </returns>
-    public async Task<bool> SendHtmlAsync(string text, TelegramChannel channel, CancellationToken cancellationToken = default)
+    public Task<bool> SendHtmlAsync(string text, TelegramChannel channel, CancellationToken cancellationToken = default)
+        => SendHtmlAsync(text, channel, null, null, cancellationToken);
+
+    /// <summary>
+    /// As above, naming the section of the owner's Ira feed the copy goes to (the channel's own name when null) and
+    /// the message's severity. The copy is queued first and whatever Telegram does, so it keeps going after
+    /// Telegram is switched off.
+    /// </summary>
+    public async Task<bool> SendHtmlAsync(string text, TelegramChannel channel, string? section, string? severity,
+        CancellationToken cancellationToken = default)
     {
+        _ira.Mirror(text, section ?? IraFeedMirror.SectionFor(channel), severity);
         var token = _configuration["Telegram:BotToken"];
         var chatId = ChatIdFor(channel);
         if (string.IsNullOrWhiteSpace(token) || string.IsNullOrWhiteSpace(chatId)) return false;
@@ -199,7 +213,11 @@ public sealed class TelegramSender : IDisposable
         => ChatIdFor(channel) is { } chatId && _queues.TryGetValue(chatId, out var queue) ? queue.Value.Count : 0;
 
     /// <summary>Stops the pumps at shutdown; whatever is still queued is not sent.</summary>
-    public void Dispose() => _stopping.Cancel();
+    public void Dispose()
+    {
+        _stopping.Cancel();
+        _ira.Dispose();
+    }
 
     private sealed class Outgoing(string text, TelegramChannel channel)
     {

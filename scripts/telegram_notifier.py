@@ -75,6 +75,13 @@ from typing import Any
 import redis
 import requests
 
+# The owner's Ira feed (messaging/ira_feed.py, in the engine). Optional: without it the notifier works as before.
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src" / "AlgoTrading.PythonEngine"))
+try:
+    from messaging import ira_feed
+except ImportError:  # pragma: no cover - a checkout without the engine
+    ira_feed = None
+
 # The API stamps every timestamp in UTC; the desk reads IST. Fixed offset rather
 # than a tz database lookup: India has no DST, and this must not depend on the
 # tzdata package being installed.
@@ -330,10 +337,13 @@ class Telegram:
         self._lock = threading.Lock()
         self._last_sent = 0.0
 
-    def send(self, text: str) -> bool:
+    def send(self, text: str, section: str = "System", severity: str = "info") -> bool:
         if self._dry_run:
             log.info("[dry-run] would send:\n%s", text)
             return True
+        # The same message to the owner's Ira feed; off unless IRA_FEED_URL/KEY are set (messaging/ira_feed.py).
+        if ira_feed is not None:
+            ira_feed.mirror(section, text, severity)
         if not self._config.telegram_configured:
             log.warning("Telegram is not configured; dropping a message")
             return False
@@ -1047,6 +1057,17 @@ def is_record_only(payload: dict[str, Any]) -> bool:
 OWN_HEADINGS = ("▶️", "⏹️", "🔁", "🟢", "🔴", "✅", "🔻", "⚪", "📡", "🛑", "🔔", "🌙")
 
 
+def ira_section(payload: dict[str, Any]) -> tuple[str, str]:
+    """(section, severity) of an alerts:new payload in the owner's Ira feed, by the API's own routing (strategy
+    runs and risk to the trades side, the rest to the system side)."""
+    source = str(payload.get("Source") or payload.get("source") or "").lower()
+    severity = str(payload.get("Severity") or payload.get("severity") or "info").lower()
+    section = {"strategyrun": "Trades", "risk": "Risk", "process": "System", "connector": "System",
+               "system": "System"}.get(source, "Trades")
+    level = "high" if severity in ("critical", "high", "error") else "warn" if severity.startswith("warn") else "info"
+    return section, level
+
+
 def render_for_telegram(payload: dict[str, Any]) -> str:
     """
     Turn an alerts:new payload into a Telegram message.
@@ -1121,7 +1142,7 @@ def forwarder_loop(
                 if is_superseded(payload):
                     log.debug("suppressed (the poller reports this in full): %s", title)
                     continue
-                if telegram.send(render_for_telegram(payload)):
+                if telegram.send(render_for_telegram(payload), *ira_section(payload)):
                     log.info("delivered to Telegram: %s", title)
                 else:
                     log.error("NOT delivered to Telegram: %s", title)

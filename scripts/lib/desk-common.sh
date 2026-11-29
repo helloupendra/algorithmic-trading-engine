@@ -46,6 +46,15 @@ _notify_to() {  # system|trades, title, message
   if [ -z "${TELEGRAM_BOT_TOKEN:-}" ] || [ -z "${TELEGRAM_CHAT_ID:-}" ]; then
     if [ -f "$REPO_ROOT/.env" ]; then set -a; . "$REPO_ROOT/.env"; set +a; fi
   fi
+  # The same words to the owner's Ira feed (messaging/ira_feed.py), in the background and quietly: it is off
+  # unless IRA_FEED_URL/IRA_FEED_KEY are set, and it never holds or breaks the Telegram send below.
+  if { [ -n "${IRA_FEED_URL:-}" ] || grep -qs '^IRA_FEED_URL=.' "$REPO_ROOT/.env"; } && [ -x "$REPO_ROOT/.venv/bin/python" ]; then
+    local section=System
+    [ "$channel" = trades ] && section=Trades
+    ( cd "$REPO_ROOT/src/AlgoTrading.PythonEngine" && "$REPO_ROOT/.venv/bin/python" -c \
+        'import sys; from messaging import ira_feed; ira_feed.mirror(sys.argv[1], sys.argv[2]); ira_feed.flush(8)' \
+        "$section" "$1 — $2" >/dev/null 2>&1 & )
+  fi
   [ -n "${TELEGRAM_BOT_TOKEN:-}" ] && [ -n "${TELEGRAM_CHAT_ID:-}" ] || return 0
   # Chosen after .env is read, so the system chat is known; without one the
   # message goes to the one chat the desk has.

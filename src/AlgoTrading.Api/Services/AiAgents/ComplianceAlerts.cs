@@ -92,7 +92,7 @@ public sealed class ComplianceAlerts(TradingDbContext db, TelegramSender telegra
             return null;
         }
 
-        row.AlertDelivered = await telegram.SendHtmlAsync(ComplianceAlertText.Html(circular, facts, report.Id), TelegramChannel.System, cancellationToken);
+        row.AlertDelivered = await telegram.SendHtmlAsync(ComplianceAlertText.Html(circular, facts, report.Id), TelegramChannel.System, "Compliance", "warn", cancellationToken);
         await db.SaveChangesAsync(cancellationToken);
         logger.LogInformation("Compliance alert for circular {Circular} (report {Report}) {How}", circularId, report.Id,
             row.AlertDelivered ? "went to the Desk System channel" : "did not reach Telegram; Ira and the checkup still have it");

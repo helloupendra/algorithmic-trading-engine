@@ -289,7 +289,7 @@ public sealed class IndicatorAlertService : BackgroundService
     /// Sends one message to the channel the setting names (<see cref="ReadChannel"/>).
     /// </summary>
     internal Task<bool> SendAsync(string text, CancellationToken cancellationToken) =>
-        _telegram.SendHtmlAsync(text, ReadChannel(), cancellationToken);
+        _telegram.SendHtmlAsync(text, ReadChannel(), "Indicators", "info", cancellationToken);
 
     /// <summary>
     /// <c>IndicatorAlerts:TelegramChannel</c>, else <c>PatternAlerts:TelegramChannel</c>,

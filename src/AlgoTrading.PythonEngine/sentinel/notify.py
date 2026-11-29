@@ -17,6 +17,8 @@ from typing import Optional
 
 import requests
 
+from messaging import ira_feed
+
 from sentinel.clock import to_ist
 from sentinel.model import CONTEXT_PREFIX, FLAP_PREFIX, FLAP_WINDOW, HISTORY_PREFIX, Finding, Severity
 
@@ -244,6 +246,8 @@ class TelegramNotifier(Notifier):
     def send(self, text: str) -> bool:
         self.retry_after = None
         self.refused = False
+        # The same words to the owner's Ira feed (messaging/ira_feed.py); off unless IRA_FEED_URL/KEY are set.
+        ira_feed.mirror("Sentinel", text, severity="warn")
         wait = 1.1 - (time.monotonic() - self._last_sent)
         if wait > 0:
             time.sleep(wait)

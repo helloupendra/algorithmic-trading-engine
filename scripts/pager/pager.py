@@ -88,6 +88,11 @@ if _ENGINE not in sys.path:
     sys.path.insert(0, _ENGINE)
 from sentinel.clock import IST, ask_calendar, remember_day, session_from_answers  # noqa: E402
 
+try:  # the owner's Ira feed (messaging/ira_feed.py): optional, the pager works without it
+    from messaging import ira_feed  # noqa: E402
+except ImportError:  # pragma: no cover
+    ira_feed = None
+
 log = logging.getLogger("pager")
 
 CHECK_EVERY = 60
@@ -1016,6 +1021,8 @@ def telegram_sender(env: dict[str, str]) -> Callable[[str], bool]:
 
     def send(message: str) -> bool:
         log.info("TEXT %s", message)
+        if ira_feed is not None:
+            ira_feed.mirror("Pager", message, severity="high")
         if not token or not chat:
             return False
         try:
