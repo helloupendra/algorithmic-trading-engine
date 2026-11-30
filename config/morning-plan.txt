@@ -64,6 +64,14 @@
 # tested rules only, so no day_stop: its stop is the range's other side. In the
 # lab it made +Rs 73,742 over 28 Nov 2025 - 27 Nov 2026 but -Rs 56,160 over
 # 17 Aug 2020 - 27 Nov 2025, so it is here to be watched, not as a proven edge.
+#
+# 2026-11-30, on the owner's ask to make Spark profitable: from 1 Dec its own
+# defaults are the rule the 30 Nov research kept. It trades only after a narrow
+# day (yesterday's range at most 0.8 x ADR10), the break must reach 0.15 x ADR10
+# beyond the range, and the stop trails one range width behind. The line below
+# is unchanged. Its run reads ADR10 from the warm-up and writes the day's
+# decision in its log; without the history it does not trade that day. The
+# first version is max_prev_range=0 entry_offset_adr=0 stop=range.
 
 accounts: admin
 
