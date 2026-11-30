@@ -29,6 +29,24 @@ public static class WidgetQuotes
 
     public static readonly TimeOnly SessionStart = new(9, 15);
 
+    /// <summary>The end of the regular session: after it, a trading day's prices are that day's close.</summary>
+    public static readonly TimeOnly SessionEnd = new(15, 30);
+
+    /// <summary>
+    /// The session a widget's prices belong to. While the market is open, and after the close on a
+    /// trading day, that is today, even before the night's archive has written today's candles (until
+    /// then the feed's last price is the close). Otherwise it is the last day with a close, or today
+    /// when none is known.
+    /// </summary>
+    public static DateOnly SessionDate(WidgetState state, MarketSessionInfo session, IEnumerable<DateOnly> closeDates)
+    {
+        var today = DateOnly.FromDateTime(session.LocalNow);
+        if (state == WidgetState.Open) return today;
+        if (state == WidgetState.Evening && session.IsTradingDay && TimeOnly.FromDateTime(session.LocalNow) >= SessionEnd)
+            return today;
+        return closeDates.Where(d => d <= today).Select(d => (DateOnly?)d).LastOrDefault() ?? today;
+    }
+
     public static WidgetState StateOf(MarketSessionInfo session, TimeOnly sessionOpenIst)
     {
         if (session.IsMarketOpen) return WidgetState.Open;

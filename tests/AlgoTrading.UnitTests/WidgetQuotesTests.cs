@@ -75,6 +75,33 @@ public class WidgetQuotesTests
         Assert.Equal((new DateOnly(2026, 11, 20), 25800.60m), weekBase);
     }
 
+    [Theory]
+    // Monday 30 Nov, after the close, before the night's archive wrote Monday's candles: still Monday.
+    [InlineData("2026-11-30 20:45", true, "2026-11-30")]
+    // A trading day before the pre-open: the last close the widget has (here Friday's).
+    [InlineData("2026-12-01 07:00", true, "2026-11-27")]
+    // A Saturday: the last close.
+    [InlineData("2026-11-28 12:00", false, "2026-11-27")]
+    public void After_the_close_the_session_is_today_even_before_its_candles_are_written(string ist, bool tradingDay, string expected)
+    {
+        var session = Session(DateTime.Parse(ist), tradingDay);
+        var state = WidgetQuotes.StateOf(session, Open);
+
+        var date = WidgetQuotes.SessionDate(state, session, Nifty.Select(c => c.Date));
+
+        Assert.Equal(DateOnly.Parse(expected), date);
+        if (date == DateOnly.FromDateTime(session.LocalNow))
+            Assert.Equal("Close", WidgetQuotes.Chip(state, date, date, null));
+    }
+
+    [Fact]
+    public void While_open_the_session_is_today()
+    {
+        var session = Session(new DateTime(2026, 11, 30, 11, 0, 0), open: true);
+
+        Assert.Equal(new DateOnly(2026, 11, 30), WidgetQuotes.SessionDate(WidgetState.Open, session, Nifty.Select(c => c.Date)));
+    }
+
     [Fact]
     public void The_day_change_is_against_the_close_before_the_session()
     {

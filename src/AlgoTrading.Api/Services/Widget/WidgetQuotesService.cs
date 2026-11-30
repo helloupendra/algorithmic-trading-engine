@@ -95,9 +95,7 @@ public sealed class WidgetQuotesService
 
         var closes = await ClosesAsync(db, now, cancellationToken);
         var nifty = closes.GetValueOrDefault(Indices[0].Symbol) ?? [];
-        var sessionDate = state == WidgetState.Open
-            ? today
-            : nifty.Where(c => c.Date <= today).Select(c => (DateOnly?)c.Date).LastOrDefault() ?? today;
+        var sessionDate = WidgetQuotes.SessionDate(state, session, nifty.Select(c => c.Date));
         var lines = await IntradayAsync(db, sessionDate, state, now, cancellationToken);
 
         var indices = new List<WidgetIndexQuote>();
