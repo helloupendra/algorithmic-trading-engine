@@ -124,12 +124,17 @@ def mirror(section: str, text: str, severity: str = "info", category: str = "Mar
         return False
 
 
+USER_AGENT = "OpenFNO-desk/1.0"
+
+
 def post(url: str, key: str, body: dict, opener=urllib.request.urlopen) -> bool:
     """One message, with retries. True on any 2xx."""
     data = json.dumps(body).encode("utf-8")
     for attempt in range(TRIES):
         request = urllib.request.Request(url, data=data, method="POST", headers={
-            "Authorization": f"Bearer {key}", "Content-Type": "application/json"})
+            "Authorization": f"Bearer {key}", "Content-Type": "application/json",
+            # Cloudflare in front of Ira refuses urllib's default agent ("Python-urllib/3.x") with 403 / error 1010.
+            "User-Agent": USER_AGENT})
         try:
             with opener(request, timeout=TIMEOUT_SECONDS) as response:
                 if 200 <= response.status < 300:

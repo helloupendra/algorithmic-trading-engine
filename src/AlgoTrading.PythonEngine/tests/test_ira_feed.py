@@ -63,6 +63,15 @@ class IraFeedTest(unittest.TestCase):
         self.assertEqual(sent[0][0], "Bearer k")
         self.assertEqual(sent[1][1]["section"], "Pager")
 
+    def test_names_itself_so_cloudflare_lets_it_through(self):
+        agents = []
+
+        def opener(request, timeout):
+            agents.append(request.get_header("User-agent"))
+            return Answer(202)
+        self.assertTrue(ira_feed.post("https://ira.example.com/x", "k", ira_feed.item("Trades", "x"), opener=opener))
+        self.assertEqual(agents, ["OpenFNO-desk/1.0"])
+
     def test_a_refusal_is_not_retried(self):
         calls = []
 
