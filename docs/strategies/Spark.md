@@ -27,7 +27,15 @@ then looked for the piece that holds:
   2 Sep 2020 – 27 Nov 2026 it matched on every one of the 1,538 sessions: the same days, sides, entry minutes and
   exit minutes.
 
-These are research results in simple P&L (sell minus buy), before costs. Spark runs on paper.
+These are research results in simple P&L (sell minus buy), before costs, for 2 lots (130 units) of the ATM option
+priced from 1-minute option data. Spark runs on paper.
+
+| Rule | Period | Trades | P&L |
+|---|---|---:|---:|
+| Current (filter, offset, trail) | 2 Sep 2020 – 31 Dec 2023 (chosen here) | 263 | +₹1,46,998 |
+| Current (filter, offset, trail) | 1 Jan 2024 – 27 Nov 2026 (checked) | 241 | +₹1,61,661 |
+| First version | 28 Nov 2025 – 27 Nov 2026 | 245 | +₹73,742 |
+| First version | 17 Aug 2020 – 27 Nov 2025 | 1,305 | −₹56,160 |
 
 The first version is still there: `max_prev_range: 0`, `entry_offset_adr: 0`, `stop: range`.
 
@@ -177,9 +185,11 @@ From the research replay on 1-minute NIFTY data, in index points. These are not 
 | Range (09:20 + 09:25) | high 25,894.10, low 25,803.60, width 90.50 |
 | Offset | 0.15 × 316.30 = 47.45 points |
 | Break levels | call above 25,941.55, put below 25,756.15 |
-| Entry | 10:35, NIFTY 25,755.15: buy the ATM put (25750) |
+| Entry | 10:35, NIFTY 25,755.15: buy the ATM put (25750) at ₹165.50 |
 | Stop | starts at 25,894.10; by the close it had trailed to 25,656.65 (the day's low 25,566.15 + 90.50) |
-| Exit | 15:15 square-off, NIFTY 25,593.85 |
+| Exit | 15:15 square-off, NIFTY 25,593.85, put at ₹242.10 |
+
+P&L = (242.10 − 165.50) × 130 = **+₹9,958**.
 
 The first version, with no offset, bought its put at 10:29 when NIFTY first traded below 25,803.60.
 
@@ -192,8 +202,8 @@ The first version, with no offset, bought its put at 10:29 when NIFTY first trad
 | Day filter | 342.95 / 327.55 = 1.05 > 0.8: no trade |
 
 The run's log says: `yesterday's (2026-11-27) range 342.95 is 1.05 x ADR10 327.55 (at most 0.8 trades): skipping
-today`. The first version ran on paper that day (run 1068). It bought the call at 09:30 and was stopped at the
-range's other side at 10:03.
+today`. The first version ran on paper that day (run 1068). It bought the call 25850 at ₹121.30 at 09:30 and was
+stopped at the range's other side at 10:03, the call at ₹93.65: (93.65 − 121.30) × 130 = **−₹3,594.50**.
 
 ## Limitations
 
