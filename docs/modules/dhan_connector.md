@@ -30,6 +30,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Expired options history import (into `option_history_bars`) | **Built**: unit-tested, migration applied locally; a full local import not yet run |
 | Daily sign-in with the API key (Connect, like FYERS) | **Working** |
 | Unattended daily sign-in (PIN + TOTP) | **Built** 2026-09-27: runs once `DHAN_PIN` and `DHAN_TOTP_SECRET` are set on the server |
+| News headlines with sentiment, and market movers (₹999 plan) | **Built** 2026-12-02, off until `DHAN_NEWS_ENABLED` / `DHAN_MOVERS_ENABLED`. Parsing tested against Dhan's own sample answers; no live call made yet. See [News and market movers](#news-and-market-movers). |
 | Closing auction recorder (CAS Live Feed, ₹999 plan) | **Built** 2026-12-02, off until `DHAN_CAS_ENABLED=true`. Parser tested against Dhan's documented layout only: the auction starts on 7 Dec 2026, so nothing could be recorded before it. See [Closing auction](#closing-auction-cas-live-feed). |
 | Orders | Not built |
 
@@ -43,6 +44,8 @@ backup. The Dhan connector page shows each of these as on or off, live.
 | Ticks: last price, best bid and ask with sizes, 5-level depth, volume, OI, day OHLC | Live feed, Full mode for F&O and MCX, Quote mode for indices and equities | `live_ticks`, `live_quotes_latest`, 1-minute bars, the Redis tick stream |
 | Option chain: every strike's OI, previous OI, volume, IV, delta, gamma, theta, vega, bid and ask | Chain recorder, once a minute, nearest expiry; for NIFTY, BANKNIFTY and SENSEX also the next expiry and the nearest monthly, every 5 minutes | `option_chain_snapshots` with source `dhan`: the chain page, OI history and replay read it (the nearest unless an expiry is named) |
 | History with OI | History router (fallback behind FYERS and TrueData) | `candles` |
+| News headlines: title, summary, Dhan's sentiment, category, publish time, ISIN and NSE/BSE codes | News recorder, every 5 minutes 08:00–16:00 IST on trading days, every 30 minutes otherwise | `dhan_news_items`; Ira's "News" section; the overnight line of Ira's morning briefing |
+| Market movers: price gainers and losers, OI gainers and losers, top volume, highest OI, with PCR for options | Movers recorder, every quarter hour of the session, eight rankings | `dhan_market_movers`; Ira's "Movers" section on the hour and at the close |
 | NSE's closing auction: IEP, quantities at it, 5-level depth, imbalance, reference price; each index's indicative close | Closing-auction recorder, 15:28–15:42 IST on trading days from 7 Dec 2026, its own socket | `dhan_cas_packets`, every packet with its bytes |
 
 ## Setting it up
@@ -270,6 +273,8 @@ works clears the saved stop. To take the automatic sign-in off for longer, set
 | `GET /api/Dhan/cas` | The closing-auction recorder: on or off, today's window, how many processes started today and what the last one did, and today's stored packets by kind. |
 | `GET /api/Dhan/cas/universe` | What the recorder subscribes: the F&O stocks as NSE_EQ instruments, then the NSE indices, with a warning for any stock that has no Dhan id. |
 | `POST /api/Dhan/cas/packets` | The recorder's packets, about two seconds' worth a post. A batch with one bad packet is refused whole (400). |
+| `GET /api/Dhan/news?limit=50` | The latest headlines recorded, newest first, each with `heardAs`: `watchlist`, `F&O`, `index`, or null when Ira is not told about it. |
+| `GET /api/Dhan/movers` | The latest movers snapshot, by query and rank. |
 
 All of them are admin-only, except `session`, `resolve`, `universe`, `cas/universe`
 and `cas/packets`, which the Service account behind the live feed and the
@@ -638,6 +643,84 @@ First MCX capture, 2026-09-14 18:24 IST:
 - CRUDEOIL: 402 rows. 24 strikes Dhan lists had no platform contract and were skipped.
 - NATURALGAS: 184 rows.
 
+## News and market movers
+
+Two of the ₹999 plan's Market Analytics APIs, recorded by the API itself (REST, no
+socket). Both go through `DhanApiClient` and its process-wide `DhanRateGate` as data
+calls: Dhan allows 5 a second and 100,000 a day per account, shared with history and
+the chain. These two make about 100 news and 200 movers calls on a trading day.
+
+### News headlines (`POST /data/newsheadline`)
+
+- **When.** Every 5 minutes from 08:00 to 16:00 IST on an NSE trading day, and every
+  30 minutes at every other time (evenings, nights, weekends, holidays), so the
+  morning has the night's news. Each poll asks for the latest 50 in every category
+  (Dhan's most). `Dhan:News:SessionEveryMinutes` and `OffHoursEveryMinutes` change it.
+- **Stored** in `dhan_news_items`, insert-only, like the RSS recorder: title,
+  summary, Dhan's sentiment (`positive`, `negative`, `neutral`), category and
+  sub-category, the publish time (read as IST), the stock's name, ISIN, NSE security
+  id and BSE code. An item seen again (same title, publish time and stock) is
+  skipped, so `FirstSeenUtc` stays the first sighting. Kept apart from the RSS
+  `news_items`, which the forecasts and the desk's own scorer read.
+- **Ira's "News" section**, 08:00–16:00 on trading days, at most one message a poll:
+  only the items about an index, an F&O stock or a stock on a watchlist (the
+  recording list's active rows and every user's own list). A stock is matched by its
+  NSE security id first, then its symbol; market-wide news counts when its title
+  names an index. Each line carries the stock, why it is told (`watchlist`, `F&O`,
+  `index`), Dhan's sentiment and the time. The message is `warn` when any item in it
+  is negative, else `info`. The first message of the day is titled "Overnight news"
+  and covers everything since the last one. At most 10 items are listed and the rest
+  counted. Where it got to is kept in `system_settings` (`dhan.news.ira.through`), so
+  a restart neither repeats nor skips; the first run ever posts nothing and starts
+  from there.
+- **Ira's morning briefing** (09:10 IST, [AI](ai.md)) ends with one sentence on the
+  news since the last NSE close: "Overnight news on F&O stocks and indices (Dhan):
+  12, 3 negative (RELIANCE, INFY, SBIN)." It comes last, so a long briefing loses it
+  before the plan, and it is left out when the recorder stored nothing overnight.
+
+### Market movers (`POST /data/marketmovers`)
+
+- **When.** On every quarter hour from 09:30 IST to the derivatives close (15:30, or
+  15:45 from 7 Dec 2026) on NSE trading days. A slot missed by more than 10 minutes
+  (the API down) is not taken late, and one taken before a restart is not taken twice.
+- **Eight rankings a snapshot** (`DhanMoverQueries.Default`), `Dhan:Movers:Limit`
+  rows each (50; Dhan's most is 100):
+
+  | Query | Asks for |
+  | --- | --- |
+  | `EQUITY PRICE_GAINERS`, `EQUITY PRICE_LOSERS` | The F&O stocks (`universe: FNO_STOCKS`) by price change |
+  | `FUTSTK OI_GAINERS`, `FUTSTK OI_LOSERS`, `FUTSTK TOP_VOLUME` | Stock futures, the nearest expiry |
+  | `OPTSTK OI_GAINERS` | Stock options, the nearest (monthly) expiry |
+  | `OPTIDX HIGHEST_OI`, `OPTIDX TOP_VOLUME` | Index options, NIFTY's nearest expiry; these rows carry the PCR |
+
+  Dhan wants an expiry for futures and options; it is the nearest one the instrument
+  table lists. A query whose expiry is not listed is skipped and said, and one Dhan
+  refuses costs only its own rows.
+- **Stored** in `dhan_market_movers`, one row per rank with every field Dhan sends
+  (LTP, change, volume, traded value, OI and its change, premium or discount, PCR).
+- **Ira's "Movers" section**: one compact summary on the hour from 10:00 to 15:00 IST
+  and one at the close, seven a day at most, never one per snapshot: gainers, losers,
+  OI up and down in stock futures, the most traded futures, OI up in stock options,
+  and the index options' PCR with their highest-OI strikes.
+
+### Turning them on (server)
+
+In the server's `.env`, either or both: `DHAN_NEWS_ENABLED=true`,
+`DHAN_MOVERS_ENABLED=true`. The next deploy writes `"Dhan": { "News": { "Enabled": true },
+"Movers": { "Enabled": true } }` into `appsettings.Local.json`, and both read the setting
+every half minute, so no restart is needed. Ira's sections need `IRA_FEED_URL` and
+`IRA_FEED_KEY` (set already for the Telegram copy); `Dhan:News:ToIra` and
+`Dhan:Movers:ToIra` set to false keep recording without posting.
+
+### Not verified live
+
+The parsing is pinned to Dhan's sample answers on its API pages. No live call was
+made: the desk was being moved to a new server. To check after turning them on:
+`GET /api/Dhan/news` has items and `heardAs` set on the F&O ones; `GET /api/Dhan/movers`
+has eight queries with rows; and the log says nothing like "not taken" for a query.
+If Dhan refuses a query (for example a category it does not allow for that
+instrument), the log line names it and the others still record.
+
 ## Closing auction (CAS Live Feed)
 
 From **7 Dec 2026** NSE's cash market ends its continuous session at 15:30 IST and
@@ -989,6 +1072,9 @@ is.
 | `Providers/Dhan/DhanUniverse.cs` | What the live feed streams beyond the recording list |
 | `Providers/Dhan/DhanInstruments.cs`, `DhanInstrumentMaster.cs`, `DhanInstrumentImporter.cs` | Symbol vocabulary, master parsing and matching, bulk import |
 | `Providers/Dhan/DhanCas.cs` | Closing-auction recorder, API side: the window and the retry rule (`DhanCasSchedule`), the day's state, the universe, the store |
+| `Providers/Dhan/DhanMarketAnalytics.cs` | News and movers: reading Dhan's answers, the recorders, which news the owner hears about, the Ira texts, the schedule |
+| `Api/Services/DhanMarketAnalyticsServices.cs` | The two hosted loops, and the Ira posts with their mark |
+| `tests/AlgoTrading.UnitTests/DhanMarketAnalyticsTests.cs` | Dhan's sample answers read, insert-only news, relevance, the watched stocks, the Ira texts, the overnight line, the movers snapshot end to end, the schedule |
 | `Api/Services/DhanCasScheduler.cs` | Starts `python -m market_data.live.dhan_cas` in the window; the System message for a day not recorded |
 | `market_data/live/dhan_cas.py`, `tests/test_dhan_cas.py` (Python engine) | The recorder: packet parser, subscriptions, the socket, the writer, exit codes |
 | `tests/AlgoTrading.UnitTests/DhanCasTests.cs` | The window, holidays, the days before 7 Dec, retries, the command line, the universe, the store |

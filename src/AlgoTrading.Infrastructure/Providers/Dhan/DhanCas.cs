@@ -199,18 +199,8 @@ public sealed class DhanCasUniverseBuilder
     {
         var warnings = new List<string>();
 
-        var underlyings = await _db.Instruments.AsNoTracking()
-            .Where(i => i.Exchange == "NSE" && i.InstrumentType == "FUT" && i.ExpiryDate != null && i.ExpiryDate >= today)
-            .Select(i => i.Underlying)
-            .Distinct()
-            .ToListAsync(cancellationToken);
-
-        var wanted = underlyings
-            .Where(u => !string.IsNullOrWhiteSpace(u))
-            .Select(u => u.Trim().ToUpperInvariant())
-            .Where(u => !UnderlyingCatalog.IsIndex(u))
-            .Distinct(StringComparer.Ordinal)
-            .Select(u => $"NSE:{u}-EQ")
+        var wanted = (await DhanFnoStocks.NamesAsync(_db, today, cancellationToken))
+            .Select(DhanFnoStocks.EquitySymbol)
             .ToList();
 
         var mapped = (await _db.InstrumentVendorSymbols.AsNoTracking()

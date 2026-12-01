@@ -73,6 +73,49 @@ public class DhanSettings
 
     /// <summary>Recording NSE's closing auction from Dhan's CAS feed (₹999 plan).</summary>
     public DhanCasSettings Cas { get; set; } = new();
+
+    /// <summary>Recording Dhan's news headlines (₹999 plan).</summary>
+    public DhanNewsSettings News { get; set; } = new();
+
+    /// <summary>Recording Dhan's market movers (₹999 plan).</summary>
+    public DhanMoversSettings Movers { get; set; } = new();
+}
+
+/// <summary>"Dhan:News" in configuration.</summary>
+public class DhanNewsSettings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_NEWS_ENABLED=true in .env on the server). The
+    /// calls count against the account's data-API budget, which every host
+    /// signed in to it shares: only the one host that records turns it on.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Minutes between polls from 08:00 to 16:00 IST on an NSE trading day.</summary>
+    public int SessionEveryMinutes { get; set; } = 5;
+
+    /// <summary>
+    /// Minutes between polls at every other time: evenings, nights, weekends and
+    /// holidays, so the morning's overnight block has the night's news. Each poll
+    /// asks for the latest 50, Dhan's most.
+    /// </summary>
+    public int OffHoursEveryMinutes { get; set; } = 30;
+
+    /// <summary>Post the news about indices, F&amp;O stocks and the watchlist to Ira's "News" section, 08:00–16:00 IST on trading days.</summary>
+    public bool ToIra { get; set; } = true;
+}
+
+/// <summary>"Dhan:Movers" in configuration.</summary>
+public class DhanMoversSettings
+{
+    /// <summary>Off unless configured (DHAN_MOVERS_ENABLED=true in .env on the server), for the reason given for news.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Rows asked for per query; Dhan's most is 100.</summary>
+    public int Limit { get; set; } = 50;
+
+    /// <summary>One summary to Ira's "Movers" section on the hour (10:00–15:00 IST) and one at the close.</summary>
+    public bool ToIra { get; set; } = true;
 }
 
 /// <summary>"Dhan:Cas" in configuration.</summary>

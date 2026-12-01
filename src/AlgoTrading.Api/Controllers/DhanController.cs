@@ -5,6 +5,7 @@ using AlgoTrading.Domain.Constants;
 using AlgoTrading.Infrastructure.Providers.Dhan;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
 namespace AlgoTrading.Api.Controllers;
@@ -476,6 +477,53 @@ public class DhanController : ControllerBase
         {
             return BadRequest(new { message = ex.Message });
         }
+    }
+
+    /// <summary>
+    /// The latest Dhan headlines recorded, newest first, each with why the owner
+    /// hears about it (watchlist, F&amp;O, index) or null when he does not.
+    /// </summary>
+    [HttpGet("news")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> News(
+        [FromServices] AlgoTrading.Infrastructure.Persistence.TradingDbContext db,
+        [FromServices] DhanWatchedStocks watched,
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromQuery] int limit = 50,
+        CancellationToken cancellationToken = default)
+    {
+        var items = await db.DhanNewsItems.AsNoTracking().OrderByDescending(n => n.Id).Take(Math.Clamp(limit, 1, 500)).ToListAsync(cancellationToken);
+        var scope = await watched.BuildAsync(AlgoTrading.Infrastructure.Services.IstTime.DateOf(DateTime.UtcNow), cancellationToken);
+        return Ok(new
+        {
+            enabled = settings.CurrentValue.News.Enabled,
+            items = items.Select(n => new
+            {
+                n.Id, n.FirstSeenUtc, n.PublishedUtc, n.Title, n.Summary, n.Sentiment, n.Category, n.SubCategory,
+                n.StockName, n.Symbol, n.Isin, n.NseSecurityId, n.BseScripCode,
+                heardAs = DhanNewsRelevance.Tag(n, scope),
+            }),
+        });
+    }
+
+    /// <summary>The latest movers snapshot, by query and rank.</summary>
+    [HttpGet("movers")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> Movers(
+        [FromServices] AlgoTrading.Infrastructure.Persistence.TradingDbContext db,
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        CancellationToken cancellationToken)
+    {
+        var latest = await db.DhanMarketMovers.MaxAsync(m => (DateTime?)m.SnapshotUtc, cancellationToken);
+        var rows = latest is null
+            ? []
+            : await db.DhanMarketMovers.AsNoTracking().Where(m => m.SnapshotUtc == latest).OrderBy(m => m.Query).ThenBy(m => m.Rank).ToListAsync(cancellationToken);
+        return Ok(new
+        {
+            enabled = settings.CurrentValue.Movers.Enabled,
+            snapshotUtc = latest,
+            queries = rows.GroupBy(r => r.Query).Select(g => new { query = g.Key, rows = g }),
+        });
     }
 
     /// <summary>An expired options import. Offsets as [-3,…,3] or "-3..3"; types default to CE and PE.</summary>

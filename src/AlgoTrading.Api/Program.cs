@@ -380,6 +380,10 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.ForecastScheduler>();
 // NSE's closing auction from Dhan's CAS feed: `python -m market_data.live.dhan_cas`
 // from 15:28 to 15:42 IST on trading days from 7 Dec 2026, off unless Dhan:Cas:Enabled.
 builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanCasScheduler>();
+// Dhan's news headlines and market movers (₹999 plan), REST through the rate gate,
+// each off unless Dhan:News:Enabled / Dhan:Movers:Enabled; their Ira sections too.
+builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanNewsService>();
+builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanMoversService>();
 // Market intelligence: what moves the market, each row stamped with when the
 // desk first knew it (docs/modules/market_intelligence.md). Every recorder has
 // its own MarketIntelligence:*Enabled switch; none opens a broker or feed.

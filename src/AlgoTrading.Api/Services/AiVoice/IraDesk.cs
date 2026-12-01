@@ -39,7 +39,14 @@ public sealed record IraMarketNow(decimal? NiftyPercent, decimal? CrudePercent);
 /// <param name="Options">Each index the Options/OI Analyst read, its stance; null with no report today.</param>
 /// <param name="Plan">The morning plan's runs per account, started of planned; null when the plan could not be read.</param>
 public sealed record IraMorning(IraMacro? Macro, IReadOnlyList<IraIndexView>? Technical, IReadOnlyList<IraIndexView>? Options,
-    IReadOnlyList<IraPlanAccount>? Plan);
+    IReadOnlyList<IraPlanAccount>? Plan)
+{
+    /// <summary>
+    /// Dhan's headlines since the last NSE close about indices, F&amp;O stocks and the watchlist; null when the
+    /// Dhan news recorder stored nothing in that time (off, or not signed in), and then the briefing says nothing.
+    /// </summary>
+    public AlgoTrading.Infrastructure.Providers.Dhan.DhanOvernightNews? OvernightNews { get; init; }
+}
 
 /// <summary>The Macro Analyst's bias band and its checked size modifier, as its report states them ("0.80").</summary>
 public sealed record IraMacro(string Band, string Size);
@@ -129,7 +136,8 @@ public sealed class IraDesk(
     DeskPlanBuilder? plan = null,
     IMarketPulseService? pulse = null,
     IOptionsMonitor<AiSettings>? settings = null,
-    AlgoTrading.Infrastructure.Services.MarketFactors.MarketFactorsQueries? factors = null) : IIraDesk
+    AlgoTrading.Infrastructure.Services.MarketFactors.MarketFactorsQueries? factors = null,
+    IMarketSessionService? sessions = null) : IIraDesk
 {
     /// <summary>Rows read from a source in one pass at most; the rest wait for the next minute.</summary>
     public const int Batch = 200;
@@ -552,7 +560,43 @@ public sealed class IraDesk(
             : null;
         var technical = Views(latest, AiCatalog.TechnicalAnalyst, i => $"{AiJson.Str(i, "bias")} {AiJson.Str(i, "grade")}");
         var options = Views(latest, AiCatalog.OptionsAnalyst, i => AiJson.Str(i, "stance") ?? string.Empty);
-        return new IraMorning(macro, technical, options, await PlanAsync(cancellationToken));
+        return new IraMorning(macro, technical, options, await PlanAsync(cancellationToken))
+        {
+            OvernightNews = await OvernightNewsAsync(nowUtc, cancellationToken),
+        };
+    }
+
+    /// <summary>
+    /// Dhan's headlines first seen since the last NSE close, counted for the ones about indices, F&amp;O stocks and the
+    /// watchlist. Null when none at all was recorded, or when they could not be read: the briefing goes without them.
+    /// </summary>
+    private async Task<AlgoTrading.Infrastructure.Providers.Dhan.DhanOvernightNews?> OvernightNewsAsync(DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var since = LastNseCloseUtc(nowUtc);
+            if (!await db.DhanNewsItems.AsNoTracking().AnyAsync(n => n.FirstSeenUtc >= since && n.FirstSeenUtc <= nowUtc, cancellationToken)) return null;
+            var scope = await new AlgoTrading.Infrastructure.Providers.Dhan.DhanWatchedStocks(db).BuildAsync(IstTime.DateOf(nowUtc), cancellationToken);
+            return await AlgoTrading.Infrastructure.Providers.Dhan.DhanNewsReader.OvernightAsync(db, scope, since, nowUtc, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>The last NSE cash close before today, from the exchange calendar; 18 hours back without one.</summary>
+    private DateTime LastNseCloseUtc(DateTime nowUtc)
+    {
+        if (sessions is null) return nowUtc.AddHours(-18);
+        var day = IstTime.DateOf(nowUtc);
+        for (int back = 1; back <= 10; back++)
+        {
+            var info = sessions.GetSessionInfo(IstTime.MiddayUtc(day.AddDays(-back)), "NSE", "CM");
+            if (info.IsTradingDay) return info.SessionCloseUtc;
+        }
+
+        return nowUtc.AddHours(-18);
     }
 
     private static List<IraIndexView>? Views(Dictionary<string, DeskAnalysts.LatestReport> latest, string agent, Func<JsonObject, string> view)

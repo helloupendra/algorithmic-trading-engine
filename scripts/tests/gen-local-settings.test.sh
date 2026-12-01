@@ -45,6 +45,9 @@ check "the closing-auction recorder's switch is a boolean" \
 check "and is left out when unset" \
   '{}' \
   "$(dhan DHAN_CAS_ENABLED=)"
+check "the news and movers switches are booleans of their own" \
+  '{"Movers": {"Enabled": false}, "News": {"Enabled": true}}' \
+  "$(dhan DHAN_NEWS_ENABLED=true DHAN_MOVERS_ENABLED=False)"
 
 echo "Portfolio section"
 portfolio() {  # key=value ... -> the Portfolio section as sorted JSON

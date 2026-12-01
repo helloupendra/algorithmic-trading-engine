@@ -181,6 +181,11 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
     cas = env.get("DHAN_CAS_ENABLED", "").strip().lower()
     if cas in ("true", "false"):
         dhan["Cas"] = {"Enabled": cas == "true"}
+    # News headlines and market movers (REST, Rs 999 plan), each to its Ira section.
+    for key, section in (("DHAN_NEWS_ENABLED", "News"), ("DHAN_MOVERS_ENABLED", "Movers")):
+        value = env.get(key, "").strip().lower()
+        if value in ("true", "false"):
+            dhan[section] = {"Enabled": value == "true"}
     return dhan
 
 

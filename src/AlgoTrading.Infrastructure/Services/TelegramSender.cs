@@ -208,6 +208,16 @@ public sealed class TelegramSender : IDisposable
         }
     }
 
+    /// <summary>
+    /// Posts to the owner's Ira feed only, never to Telegram: for what belongs in an Ira section and would
+    /// flood a channel (the Dhan news and movers). Queued and fire-and-forget like every copy; false when the
+    /// feed is off or the text is empty.
+    /// </summary>
+    public bool PostToIra(string text, string section, string? severity = null) => _ira.Mirror(text, section, severity);
+
+    /// <summary>Whether the Ira feed is set up (<c>Ira:FeedUrl</c> and <c>Ira:FeedKey</c>).</summary>
+    public bool IsIraConfigured => _ira.IsConfigured;
+
     /// <summary>Messages waiting for <paramref name="channel"/>'s chat, the one being sent included.</summary>
     public int QueuedFor(TelegramChannel channel)
         => ChatIdFor(channel) is { } chatId && _queues.TryGetValue(chatId, out var queue) ? queue.Value.Count : 0;

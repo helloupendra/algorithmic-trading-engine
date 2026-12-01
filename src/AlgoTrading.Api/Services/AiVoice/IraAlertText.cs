@@ -134,7 +134,20 @@ public static partial class IraAlertText
         parts.Add(Indices("Technical", m.Technical, "not graded"));
         parts.Add(Indices("Options", m.Options, "not read"));
         parts.Add(Plan(m.Plan));
+        // Last, so a long briefing loses this sentence rather than the plan.
+        if (m.OvernightNews is { } news) parts.Add(Overnight(news));
         return Fit(string.Join(' ', parts));
+    }
+
+    /// <summary>
+    /// "Overnight news on F&amp;O stocks and indices (Dhan): 12, 3 negative (RELIANCE, INFY, SBIN)." Counted from Dhan's
+    /// own sentiment; the stocks named are the negative ones, at most three.
+    /// </summary>
+    public static string Overnight(AlgoTrading.Infrastructure.Providers.Dhan.DhanOvernightNews n)
+    {
+        if (n.Count == 0) return "No overnight news on F&O stocks or indices (Dhan).";
+        string named = n.NegativeStocks.Count > 0 ? $" ({string.Join(", ", n.NegativeStocks)})" : string.Empty;
+        return $"Overnight news on F&O stocks and indices (Dhan): {n.Count}, {n.Negative} negative{named}.";
     }
 
     /// <summary>

@@ -47,6 +47,12 @@ public class TradingDbContext : DbContext
 
     /// <summary>NSE's closing auction as Dhan streams it, every packet with its bytes. See <see cref="DhanCasPacket"/>.</summary>
     public DbSet<DhanCasPacket> DhanCasPackets => Set<DhanCasPacket>();
+
+    /// <summary>Dhan's news headlines with its own sentiment and stock codes. See <see cref="DhanNewsItem"/>.</summary>
+    public DbSet<DhanNewsItem> DhanNewsItems => Set<DhanNewsItem>();
+
+    /// <summary>Dhan's market movers, a snapshot every quarter hour of the session. See <see cref="DhanMarketMover"/>.</summary>
+    public DbSet<DhanMarketMover> DhanMarketMovers => Set<DhanMarketMover>();
     public DbSet<SimulationRun> SimulationRuns => Set<SimulationRun>();
 
     public DbSet<SimulationSignal> SimulationSignals => Set<SimulationSignal>();

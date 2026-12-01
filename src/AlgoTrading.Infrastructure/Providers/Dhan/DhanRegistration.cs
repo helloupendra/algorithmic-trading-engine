@@ -31,6 +31,10 @@ public static class DhanRegistration
                 s.ChainPoller.Enabled = poll;
             if (bool.TryParse(configuration["DHAN_CAS_ENABLED"], out bool cas) && section.GetSection("Cas")["Enabled"] is null)
                 s.Cas.Enabled = cas;
+            if (bool.TryParse(configuration["DHAN_NEWS_ENABLED"], out bool news) && section.GetSection("News")["Enabled"] is null)
+                s.News.Enabled = news;
+            if (bool.TryParse(configuration["DHAN_MOVERS_ENABLED"], out bool movers) && section.GetSection("Movers")["Enabled"] is null)
+                s.Movers.Enabled = movers;
         });
 
         catalog.Add(DhanProvider.Descriptor);
@@ -91,6 +95,13 @@ public static class DhanRegistration
         services.AddScoped<DhanCasUniverseBuilder>();
         services.AddScoped<DhanCasStore>();
         services.AddSingleton<DhanCasState>();
+
+        // News headlines and market movers (₹999 plan), REST through the rate
+        // gate; the hosted loops that call them are in the API, off unless
+        // Dhan:News:Enabled / Dhan:Movers:Enabled.
+        services.AddScoped<DhanNewsRecorder>();
+        services.AddScoped<DhanMoversRecorder>();
+        services.AddScoped<DhanWatchedStocks>();
 
         // Expired options history: imports queued from the console, run in the
         // background one at a time, idle until one is posted.
