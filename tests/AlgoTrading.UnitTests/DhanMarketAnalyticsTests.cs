@@ -364,14 +364,14 @@ public class DhanMarketAnalyticsTests
         var rows = new List<DhanMarketMover>
         {
             Row("EQUITY PRICE_GAINERS", 1, "TATAMOTORS", 4.2m), Row("EQUITY PRICE_GAINERS", 2, "M&M", 3.1m),
-            Row("EQUITY PRICE_LOSERS", 1, "INFY", -2.456m),
-            Row("FUTSTK OI_GAINERS", 1, "SBIN-Dec2026-FUT", oi: 12.3m),
+            Row("EQUITY PRICE_LOSERS", 1, "INFY", -2.456m), Row("EQUITY PRICE_LOSERS", 2, "BAJAJ-AUTO", -1.5m),
+            Row("FUTSTK OI_GAINERS", 1, "SBIN-Dec2026-FUT", oi: 12.3m), Row("FUTSTK OI_GAINERS", 2, "BAJAJ-AUTO-Dec2026-FUT", oi: 9m),
             Row("OPTIDX HIGHEST_OI", 1, "NIFTY-Dec2026-24500-CE", pcr: 1.12m, display: "NIFTY 24500 CE"),
         };
 
         Assert.Equal(
-            "<b>Movers</b> · 11:00 IST (Dhan)\nGainers: TATAMOTORS +4.20%, M&amp;M +3.10%\nLosers: INFY -2.46%\n"
-            + "OI up, stock futures: SBIN +12.30%\nIndex options: PCR 1.12; most OI: NIFTY 24500 CE",
+            "<b>Movers</b> · 11:00 IST (Dhan)\nGainers: TATAMOTORS +4.20%, M&amp;M +3.10%\nLosers: INFY -2.46%, BAJAJ-AUTO -1.50%\n"
+            + "OI up, stock futures: SBIN +12.30%, BAJAJ-AUTO +9.00%\nIndex options: PCR 1.12; most OI: NIFTY 24500 CE",
             DhanMoversText.Summary(Ist(Monday, 11, 0), close: false, rows));
         Assert.StartsWith("<b>Movers at the close</b> · 15:45 IST", DhanMoversText.Summary(Ist(Monday, 15, 45), close: true, rows));
     }

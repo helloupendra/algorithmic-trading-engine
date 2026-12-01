@@ -566,7 +566,7 @@ public sealed class DhanMoversRecorder
 }
 
 /// <summary>The movers summary Ira gets: compact, a line per ranking.</summary>
-public static class DhanMoversText
+public static partial class DhanMoversText
 {
     public const int Top = 5;
 
@@ -611,13 +611,18 @@ public static class DhanMoversText
         }
     }
 
-    /// <summary>The stock a row is about: the trading symbol up to its first "-" (a future's month and "FUT" dropped).</summary>
+    /// <summary>
+    /// The stock a row is about: its trading symbol, with a future's month and "FUT" dropped
+    /// ("BAJAJ-AUTO-Dec2026-FUT" is BAJAJ-AUTO; a share's own dash stays).
+    /// </summary>
     private static string Name(DhanMarketMover r)
     {
         string s = r.TradingSymbol.Length > 0 ? r.TradingSymbol : r.DisplayName;
-        int dash = s.IndexOf('-', StringComparison.Ordinal);
-        return Html(dash > 0 ? s[..dash] : s);
+        return Html(FutureSuffix().Replace(s, string.Empty));
     }
+
+    [GeneratedRegex(@"-[A-Za-z]{3}\d{4}-FUT$", RegexOptions.CultureInvariant)]
+    private static partial Regex FutureSuffix();
 
     private static string Label(DhanMarketMover r) => r.DisplayName.Length > 0 ? r.DisplayName : r.TradingSymbol;
 
