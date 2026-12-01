@@ -1991,6 +1991,82 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanCasPacket", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime>("ReceivedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("BuyQuantity")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("DepthJson")
+                        .HasColumnType("text");
+
+                    b.Property<string>("ExchangeSegment")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal?>("Iep")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<long?>("ImbalanceQuantity")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("IndexName")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<decimal?>("IndicativeClose")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<byte[]>("Raw")
+                        .IsRequired()
+                        .HasColumnType("bytea");
+
+                    b.Property<int?>("ReasonCode")
+                        .HasColumnType("integer");
+
+                    b.Property<decimal?>("ReferencePrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<short?>("ResponseCode")
+                        .HasColumnType("smallint");
+
+                    b.Property<long?>("SecurityId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("SellQuantity")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateOnly>("SessionDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Symbol")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id", "ReceivedUtc");
+
+                    b.HasIndex("SessionDate", "SecurityId", "ReceivedUtc")
+                        .HasDatabaseName("ix_dhan_cas_packets_session_security_time");
+
+                    b.ToTable("dhan_cas_packets", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.EquityGroup", b =>
                 {
                     b.Property<long>("Id")

@@ -290,6 +290,9 @@ public sealed class ForecastScheduler : BackgroundService
 public sealed record ForecastRunResult(string? Failure, string? LastLine)
 {
     public bool Succeeded => Failure is null;
+
+    /// <summary>The process's exit code; null when it was never started or was stopped before it exited.</summary>
+    public int? ExitCode { get; init; }
 }
 
 /// <summary>
@@ -297,7 +300,8 @@ public sealed record ForecastRunResult(string? Failure, string? LastLine)
 /// directory, with the interpreter and environment the strategy runners get,
 /// its output drained into the API log, and stopped after a time limit. The
 /// forecasts' issue and score jobs use it, and so does the news scorer
-/// (<see cref="NewsScoringScheduler"/>).
+/// (<see cref="NewsScoringScheduler"/>). <see cref="RunModuleAsync"/> runs any
+/// other engine module the same way (the Dhan closing-auction recorder).
 /// </summary>
 /// <remarks>
 /// The environment is the runners': <c>PYTHONPATH</c> is the engine
@@ -338,17 +342,37 @@ public sealed class ForecastJobRunner
     /// Run it below normal priority (nice 10 on Linux): for background work
     /// that must never slow down the strategies sharing the machine.
     /// </param>
-    public async Task<ForecastRunResult> RunAsync(string label, IReadOnlyList<string> arguments, TimeSpan timeout, bool lowPriority, CancellationToken cancellationToken)
+    public Task<ForecastRunResult> RunAsync(string label, IReadOnlyList<string> arguments, TimeSpan timeout, bool lowPriority, CancellationToken cancellationToken)
+        => RunAsync("Analysis job", "analysis", label, arguments, timeout, lowPriority, cancellationToken);
+
+    /// <summary>
+    /// Runs any engine module the same way, <c>python -m &lt;package&gt;.&lt;module&gt; …</c>,
+    /// and waits for it: the Dhan closing-auction recorder (<see cref="DhanCasScheduler"/>).
+    /// Its lines in the log say "Engine job" where an analysis job's say "Analysis job".
+    /// </summary>
+    public Task<ForecastRunResult> RunModuleAsync(string label, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
+        => RunAsync("Engine job", PackageOf(arguments), label, arguments, timeout, lowPriority: false, cancellationToken);
+
+    /// <summary>The top-level package of a <c>-m</c> module ("market_data" for <c>-m market_data.live.dhan_cas</c>).</summary>
+    public static string PackageOf(IReadOnlyList<string> arguments)
+    {
+        int at = arguments.ToList().IndexOf("-m");
+        if (at < 0 || at + 1 >= arguments.Count || string.IsNullOrWhiteSpace(arguments[at + 1]))
+            throw new ArgumentException("An engine job is run as python -m <module>.", nameof(arguments));
+        return arguments[at + 1].Split('.')[0];
+    }
+
+    private async Task<ForecastRunResult> RunAsync(string job, string packageName, string label, IReadOnlyList<string> arguments, TimeSpan timeout, bool lowPriority, CancellationToken cancellationToken)
     {
         string command = "python " + string.Join(' ', arguments);
         string engineDirectory = _engine.EngineDirectory;
 
         // Said plainly rather than left to Python's "No module named analysis".
-        string package = Path.Combine(engineDirectory, "analysis");
+        string package = Path.Combine(engineDirectory, packageName);
         if (!Directory.Exists(package))
         {
-            _logger.LogError("Analysis job not run: {Command} needs the analysis package at {Path}, and it is not there.", command, package);
-            return new ForecastRunResult($"was not run: the analysis package is not at {package}", null);
+            _logger.LogError("{Job} not run: {Command} needs the {Package} package at {Path}, and it is not there.", job, command, packageName, package);
+            return new ForecastRunResult($"was not run: the {packageName} package is not at {package}", null);
         }
 
         var info = new ProcessStartInfo
@@ -401,7 +425,7 @@ public sealed class ForecastJobRunner
         };
 
         var stopwatch = Stopwatch.StartNew();
-        _logger.LogInformation("Analysis job starting: {Command} (in {Directory}).", command, engineDirectory);
+        _logger.LogInformation("{Job} starting: {Command} (in {Directory}).", job, command, engineDirectory);
 
         try
         {
@@ -415,7 +439,7 @@ public sealed class ForecastJobRunner
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Analysis job could not be started: {Command}.", command);
+            _logger.LogError(ex, "{Job} could not be started: {Command}.", job, command);
             return new ForecastRunResult($"could not be started ({ex.Message})", null);
         }
 
@@ -447,22 +471,22 @@ public sealed class ForecastJobRunner
 
             if (cancellationToken.IsCancellationRequested)
             {
-                _logger.LogWarning("Analysis job stopped because the API is shutting down: {Command}.", command);
+                _logger.LogWarning("{Job} stopped because the API is shutting down: {Command}.", job, command);
                 throw;
             }
 
-            _logger.LogError("Analysis job did not finish in {Minutes} minutes and was stopped: {Command}.", timeout.TotalMinutes, command);
+            _logger.LogError("{Job} did not finish in {Minutes} minutes and was stopped: {Command}.", job, timeout.TotalMinutes, command);
             return new ForecastRunResult($"did not finish in {timeout.TotalMinutes:0} minutes and was stopped", lastLine);
         }
 
         int exitCode = process.ExitCode;
         if (exitCode == 0)
         {
-            _logger.LogInformation("Analysis job finished in {Seconds:0.0} s: {Command}.", stopwatch.Elapsed.TotalSeconds, command);
-            return new ForecastRunResult(null, lastLine);
+            _logger.LogInformation("{Job} finished in {Seconds:0.0} s: {Command}.", job, stopwatch.Elapsed.TotalSeconds, command);
+            return new ForecastRunResult(null, lastLine) { ExitCode = 0 };
         }
 
-        _logger.LogError("Analysis job exited with code {Code} after {Seconds:0.0} s: {Command}.", exitCode, stopwatch.Elapsed.TotalSeconds, command);
-        return new ForecastRunResult($"exited with code {exitCode}", lastLine);
+        _logger.LogError("{Job} exited with code {Code} after {Seconds:0.0} s: {Command}.", job, exitCode, stopwatch.Elapsed.TotalSeconds, command);
+        return new ForecastRunResult($"exited with code {exitCode}", lastLine) { ExitCode = exitCode };
     }
 }

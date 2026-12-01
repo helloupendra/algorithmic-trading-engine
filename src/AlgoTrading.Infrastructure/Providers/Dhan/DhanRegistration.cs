@@ -29,6 +29,8 @@ public static class DhanRegistration
             if (string.IsNullOrWhiteSpace(s.TotpSecret)) s.TotpSecret = configuration["DHAN_TOTP_SECRET"] ?? string.Empty;
             if (bool.TryParse(configuration["DHAN_CHAIN_POLLER_ENABLED"], out bool poll) && section.GetSection("ChainPoller")["Enabled"] is null)
                 s.ChainPoller.Enabled = poll;
+            if (bool.TryParse(configuration["DHAN_CAS_ENABLED"], out bool cas) && section.GetSection("Cas")["Enabled"] is null)
+                s.Cas.Enabled = cas;
         });
 
         catalog.Add(DhanProvider.Descriptor);
@@ -82,6 +84,13 @@ public static class DhanRegistration
         services.AddHostedService<DhanChainPoller>();
         services.AddSingleton<DhanUniverseCache>();
         services.AddScoped<DhanUniverseBuilder>();
+
+        // The closing auction recorder's halves inside the API: what it subscribes
+        // and where its packets go. The socket itself is a Python process the API
+        // starts at 15:28 on trading days (DhanCasScheduler), off unless Dhan:Cas:Enabled.
+        services.AddScoped<DhanCasUniverseBuilder>();
+        services.AddScoped<DhanCasStore>();
+        services.AddSingleton<DhanCasState>();
 
         // Expired options history: imports queued from the console, run in the
         // background one at a time, idle until one is posted.

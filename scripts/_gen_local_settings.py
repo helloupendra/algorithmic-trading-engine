@@ -177,6 +177,10 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
     poller = env.get("DHAN_CHAIN_POLLER_ENABLED", "").strip().lower()
     if poller in ("true", "false"):
         dhan["ChainPoller"] = {"Enabled": poller == "true"}
+    # The closing-auction recorder (its own Dhan socket, 15:28-15:42 IST).
+    cas = env.get("DHAN_CAS_ENABLED", "").strip().lower()
+    if cas in ("true", "false"):
+        dhan["Cas"] = {"Enabled": cas == "true"}
     return dhan
 
 

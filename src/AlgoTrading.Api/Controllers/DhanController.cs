@@ -403,6 +403,81 @@ public class DhanController : ControllerBase
         return Ok(new { outcomes });
     }
 
+    /// <summary>
+    /// The closing-auction recorder: whether it is on, today's window, what its
+    /// last process did, and how many packets of each kind today has stored.
+    /// </summary>
+    [HttpGet("cas")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> CasStatus(
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromServices] IMarketSessionService sessions,
+        [FromServices] DhanCasState state,
+        [FromServices] DhanCasStore store,
+        CancellationToken cancellationToken)
+    {
+        var today = AlgoTrading.Infrastructure.Services.IstTime.DateOf(DateTime.UtcNow);
+        var window = AlgoTrading.Api.Services.DhanCasScheduler.WindowFor(sessions, today);
+        var day = state.Today(today);
+        var cas = settings.CurrentValue.Cas;
+        return Ok(new
+        {
+            enabled = cas.Enabled,
+            subscribeIndices = cas.SubscribeIndices,
+            firstAuctionDay = AlgoTrading.Infrastructure.Services.EquityMarketHours.ClosingAuctionFrom,
+            today,
+            window = window is null ? null : new
+            {
+                connectIst = AlgoTrading.Infrastructure.Services.IstTime.ToIst(window.ConnectUtc).ToString("HH:mm", CultureInfo.InvariantCulture),
+                disconnectIst = AlgoTrading.Infrastructure.Services.IstTime.ToIst(window.DisconnectUtc).ToString("HH:mm", CultureInfo.InvariantCulture),
+            },
+            starts = day.Starts,
+            running = day.Running,
+            stoppedForToday = day.Stopped,
+            lastOutcome = state.LastOutcome,
+            lastEndedUtc = state.LastEndedUtc,
+            storedToday = await store.CountsAsync(today, cancellationToken),
+        });
+    }
+
+    /// <summary>
+    /// What the closing-auction recorder subscribes: the F&amp;O stocks as NSE_EQ
+    /// instruments, and the NSE indices. Read by the recorder as it starts.
+    /// </summary>
+    [HttpGet("cas/universe")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    public async Task<IActionResult> CasUniverse([FromServices] DhanCasUniverseBuilder builder, CancellationToken cancellationToken)
+    {
+        var universe = await builder.BuildAsync(AlgoTrading.Infrastructure.Services.IstTime.DateOf(DateTime.UtcNow), cancellationToken);
+        return Ok(new
+        {
+            instruments = universe.Instruments.Select(i => new { symbol = i.Symbol, segment = i.Segment, securityId = i.SecurityId, kind = i.Kind }),
+            stocks = universe.Stocks,
+            indices = universe.Indices,
+            warnings = universe.Warnings,
+        });
+    }
+
+    /// <summary>
+    /// The recorder's packets, a couple of seconds' worth at a time, stored as
+    /// they came. A batch that does not validate is refused whole.
+    /// </summary>
+    [HttpPost("cas/packets")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    [RequestSizeLimit(16 * 1024 * 1024)]
+    public async Task<IActionResult> CasPackets([FromBody] DhanCasBatch? batch, [FromServices] DhanCasStore store, CancellationToken cancellationToken)
+    {
+        if (batch is null) return BadRequest(new { message = "No batch." });
+        try
+        {
+            return Ok(new { stored = await store.StoreAsync(batch, cancellationToken) });
+        }
+        catch (DhanCasBatchException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
     /// <summary>An expired options import. Offsets as [-3,…,3] or "-3..3"; types default to CE and PE.</summary>
     public sealed record OptionHistoryImportRequest(
         string? Underlying,

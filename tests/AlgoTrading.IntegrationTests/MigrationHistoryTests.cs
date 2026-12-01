@@ -31,9 +31,12 @@ public sealed class MigrationHistoryTests
             db.MarketSpecialSessions.Add(new() { Exchange = "NSE", Date = new(2026, 11, 8), Name = "Muhurat", OpenIst = new(14, 20), CloseIst = new(15, 40), CashCloseIst = new(15, 30) });
             db.ManualOrderReceipts.Add(new ManualOrderReceipt { UserId = 7, ClientOrderId = Guid.NewGuid(), RequestHash = "migration-probe", FillJson = "{}", CreatedUtc = DateTime.UtcNow });
             await db.SaveChangesAsync();
+            // Back to just before SpecialSessionCashClose, over every migration
+            // after it (each Down runs on a real TimescaleDB), and forward again.
             var migrations = db.Database.GetMigrations().ToArray();
-            Assert.EndsWith("SpecialSessionCashClose", migrations[^1]);
-            await db.GetService<IMigrator>().MigrateAsync(migrations[^2]);
+            int special = Array.FindIndex(migrations, m => m.EndsWith("SpecialSessionCashClose", StringComparison.Ordinal));
+            Assert.True(special > 0, "SpecialSessionCashClose is in the migration history");
+            await db.GetService<IMigrator>().MigrateAsync(migrations[special - 1]);
             db.ChangeTracker.Clear();
             Assert.Equal("rollback-sentinel", (await db.AppUsers.SingleAsync()).UserName);
             Assert.Single(await db.ManualOrderReceipts.ToListAsync());

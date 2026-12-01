@@ -39,6 +39,12 @@ check "the chain poller switch is a boolean" \
 check "anything else for the switch is ignored" \
   '{}' \
   "$(dhan DHAN_CHAIN_POLLER_ENABLED=yes)"
+check "the closing-auction recorder's switch is a boolean" \
+  '{"Cas": {"Enabled": true}}' \
+  "$(dhan DHAN_CAS_ENABLED=true)"
+check "and is left out when unset" \
+  '{}' \
+  "$(dhan DHAN_CAS_ENABLED=)"
 
 echo "Portfolio section"
 portfolio() {  # key=value ... -> the Portfolio section as sorted JSON

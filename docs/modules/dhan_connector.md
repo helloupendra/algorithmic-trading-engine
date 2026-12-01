@@ -30,6 +30,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Expired options history import (into `option_history_bars`) | **Built**: unit-tested, migration applied locally; a full local import not yet run |
 | Daily sign-in with the API key (Connect, like FYERS) | **Working** |
 | Unattended daily sign-in (PIN + TOTP) | **Built** 2026-09-27: runs once `DHAN_PIN` and `DHAN_TOTP_SECRET` are set on the server |
+| Closing auction recorder (CAS Live Feed, ₹999 plan) | **Built** 2026-12-02, off until `DHAN_CAS_ENABLED=true`. Parser tested against Dhan's documented layout only: the auction starts on 7 Dec 2026, so nothing could be recorded before it. See [Closing auction](#closing-auction-cas-live-feed). |
 | Orders | Not built |
 
 ## What the platform takes from Dhan
@@ -42,6 +43,7 @@ backup. The Dhan connector page shows each of these as on or off, live.
 | Ticks: last price, best bid and ask with sizes, 5-level depth, volume, OI, day OHLC | Live feed, Full mode for F&O and MCX, Quote mode for indices and equities | `live_ticks`, `live_quotes_latest`, 1-minute bars, the Redis tick stream |
 | Option chain: every strike's OI, previous OI, volume, IV, delta, gamma, theta, vega, bid and ask | Chain recorder, once a minute, nearest expiry; for NIFTY, BANKNIFTY and SENSEX also the next expiry and the nearest monthly, every 5 minutes | `option_chain_snapshots` with source `dhan`: the chain page, OI history and replay read it (the nearest unless an expiry is named) |
 | History with OI | History router (fallback behind FYERS and TrueData) | `candles` |
+| NSE's closing auction: IEP, quantities at it, 5-level depth, imbalance, reference price; each index's indicative close | Closing-auction recorder, 15:28–15:42 IST on trading days from 7 Dec 2026, its own socket | `dhan_cas_packets`, every packet with its bytes |
 
 ## Setting it up
 
@@ -265,9 +267,13 @@ works clears the saved stop. To take the automatic sign-in off for longer, set
 | `GET /api/Dhan/chain-poller` | Is the chain recorder on, and what each underlying's last round did (recorded, idle because its market is closed, or failed and why). `laterOutcomes` is today's last attempt at each later expiry, kept apart from the nearest's `outcomes`. |
 | `POST /api/Dhan/chain-poller/start` and `/stop` | Turns the recorder on or off until the end of the IST day, surviving API restarts. The next day starts from `Dhan:ChainPoller:Enabled` again. |
 | `POST /api/Dhan/chain-poller/capture?underlyings=CRUDEOIL` | One round now. Closed markets are skipped unless `evenIfClosed=true`. |
+| `GET /api/Dhan/cas` | The closing-auction recorder: on or off, today's window, how many processes started today and what the last one did, and today's stored packets by kind. |
+| `GET /api/Dhan/cas/universe` | What the recorder subscribes: the F&O stocks as NSE_EQ instruments, then the NSE indices, with a warning for any stock that has no Dhan id. |
+| `POST /api/Dhan/cas/packets` | The recorder's packets, about two seconds' worth a post. A batch with one bad packet is refused whole (400). |
 
-All of them are admin-only, except `session`, `resolve` and `universe`, which the
-Service account behind the live feed may call too.
+All of them are admin-only, except `session`, `resolve`, `universe`, `cas/universe`
+and `cas/packets`, which the Service account behind the live feed and the
+closing-auction recorder may call too.
 
 ## Every trading day
 
@@ -632,6 +638,124 @@ First MCX capture, 2026-09-14 18:24 IST:
 - CRUDEOIL: 402 rows. 24 strikes Dhan lists had no platform contract and were skipped.
 - NATURALGAS: 184 rows.
 
+## Closing auction (CAS Live Feed)
+
+From **7 Dec 2026** NSE's cash market ends its continuous session at 15:30 IST and
+runs a closing auction to 15:40, with a random close between 15:38 and 15:40
+(SEBI circular of 15 Oct 2026, para 4.2.1; see the [desk timetable](desk_timetable.md)).
+Dhan's ₹999 "Data APIs for Pro Traders" plan streams it as the
+[CAS Live Feed](https://docs.dhanhq.co/api/v2/cas-live-feed), on the same endpoint as
+the live feed. The recorder keeps every packet of it for research: does the
+auction's imbalance tell us anything about the next open?
+
+### How it runs
+
+- **A process of its own.** At 15:28 IST on an NSE trading day the API starts
+  `python -m market_data.live.dhan_cas` (`DhanCasScheduler`). It opens one socket,
+  subscribes, records, and at 15:42 sends Dhan's disconnect (code 12) and exits.
+  The live feed's process and socket are not touched.
+- **The window** is read from the day's cash close in the session service (CM),
+  not written as 15:28/15:42: two minutes before the close to twelve after it, so
+  a special session moves it with its own close. Holidays and weekends come from
+  the exchange calendar (`market_holidays`). Nothing runs before 7 Dec
+  (`EquityMarketHours.ClosingAuctionFrom`).
+- **What it subscribes** (`GET /api/Dhan/cas/universe`): every NSE stock with a
+  future still listed in the instrument table (about 210), as its NSE_EQ
+  instrument with the Dhan id from the morning's import; then the five NSE
+  indices (NIFTY 50, NIFTY BANK, FINNIFTY, MIDCPNIFTY, NIFTY NEXT 50), last and in
+  a message of their own. Request code 23, at most 100 instruments a message.
+  Dhan's page shows a stock being subscribed and says the index packet comes
+  "along with" the instrument packets, so whether an index may be named is not
+  settled: a socket that closes within 15 s of the index message with no auction
+  packet yet is reconnected without them. `Dhan:Cas:SubscribeIndices=false`
+  leaves them out from the start.
+- **The token** comes the way the live feed takes it: the API's Dhan session
+  (`GET /api/Dhan/session`, the day's sign-in), then `.env`. A token past its own
+  expiry is passed over. It is never printed: every line is redacted, and the
+  socket's address is never logged.
+- **Starts and reconnects are bounded.** At most three processes a day, 30 s
+  apart, none after 15:39; inside one, at most five connects, 5 s apart. Never
+  another connect after a disconnect code 805 (too many sockets), 806 (no data
+  plan) or 807–810 (token or client id refused): the process exits 4 and the day
+  is not tried again. A file lock (`$DESK_STATE_DIR/dhan-cas.lock`) keeps it to
+  one process even if an API died without stopping its child.
+- **A day without a recording** is said once to the System channel ("Closing
+  auction not recorded"), with the process's last line: Dhan sent nothing (exit
+  3), Dhan refused it (exit 4), or it failed (exit 1, after the day's three tries).
+
+### Dhan's socket limit
+
+Dhan allows **five** market-feed sockets per client id, and a sixth disconnects
+the **oldest** with code 805. The oldest is usually the live feed. Counted on
+2 Dec 2026:
+
+| Socket | Who | When |
+| --- | --- | --- |
+| 1 | The Python live feed (`run_feed.py --vendor dhan`), one process, held to one by its Redis lock `feed:dhan:lock` | 08:45 to the MCX close |
+| 2 | The closing-auction recorder | 15:28–15:42 on trading days, when enabled |
+
+Two of five. Nothing else in this repository opens a Dhan socket (the chain
+recorder, history and the ₹999 analytics calls are REST). The plan for the
+2xlarge server adds stock sockets 2–3, the 200-level depth socket and the global
+stocks socket at night: the recorder's socket must be counted in that budget,
+which then reaches five between 15:28 and 15:42.
+
+### What is stored
+
+`dhan_cas_packets`, a TimescaleDB hypertable (week-long chunks, compressed after
+a week, no retention), one row per packet:
+
+| Column | |
+| --- | --- |
+| `ReceivedUtc`, `SessionDate` | When the frame arrived; the IST trading day |
+| `Kind` | `instrument` (128 bytes), `index` (33 bytes), `disconnect`, or `unknown` |
+| `ResponseCode`, `ExchangeSegment`, `SecurityId`, `Symbol` | From the header; `Symbol` is the platform's (`NSE:RELIANCE-EQ`) |
+| `Iep`, `BuyQuantity`, `SellQuantity`, `ImbalanceQuantity`, `ReferencePrice` | The instrument packet |
+| `DepthJson` | Five rows of `[bidQty, askQty, bidOrders, askOrders, bid, ask]`, best first |
+| `IndexName`, `IndicativeClose` | The index packet |
+| `ReasonCode` | A disconnect's code |
+| `Raw` | The packet's bytes, header included |
+
+**The layout is Dhan's documentation only**: no auction had run when this was
+written. That is why `Raw` is kept for every row and why bytes the parser cannot
+place are stored whole as `unknown`. If Dhan's real packets differ, the day is
+parsed again from `Raw` (`parse_frame` in `dhan_cas.py` is pure: bytes in,
+packets out). What the parser does not know and handles defensively:
+
+- the feed response code of the CAS packets (the annexure does not list one): any
+  code is accepted for a 128-byte packet;
+- whether the header's message length counts the header: 128 and 120 both read
+  as a 128-byte packet;
+- whether frames stack: each packet in a frame is read with its own bytes;
+- the index packet's length-first header (Dhan's page warns the order differs):
+  it is told by its first two bytes reading 33.
+
+Packets the API cannot take are not lost: the recorder retries every 5 s, and
+what is still unstored at the end is written to
+`logs/dhan-cas/dhan-cas-<day>-unstored-<n>.jsonl` (and the run exits 1).
+
+### Turning it on (server)
+
+1. In the server's `.env`: `DHAN_CAS_ENABLED=true`. The next deploy regenerates
+   `appsettings.Local.json` with `"Dhan": { "Cas": { "Enabled": true } }`; the
+   setting is read on every check, so no restart is needed once it is there.
+2. The account needs the ₹999 plan, and the morning's Dhan instrument import must
+   have run (it maps the stocks' NSE_EQ ids).
+3. On the day: `GET /api/Dhan/cas` at 15:29 shows `running: true`; after 15:42,
+   `storedToday` counts the packets and `lastOutcome` the process's own summary.
+
+### Verifying on 7 Dec 2026
+
+The first auction is the first real test. Expected from the documentation: from
+15:30 about one instrument packet per stock as the IEP changes, and index packets
+for the five indices. To check, in this order:
+
+1. `storedToday` has `instrument` rows. If it has only `unknown` rows, the
+   layout differs: read `Raw` and fix `parse_frame`.
+2. The `ResponseCode` the packets carry, for the annexure.
+3. Whether `index` rows came with the indices subscribed, or only without.
+4. One stock's IEP against NSE's published closing price.
+
 ## How symbols are translated
 
 Dhan identifies an instrument by an **exchange segment** and a numeric
@@ -819,7 +943,7 @@ Where Dhan's answers differ from its documentation, the answers win.
 | Data APIs (history) | 5 requests/s, 100,000/day | paced to one call per 220 ms |
 | Market quote | 1 request/s, 1,000 instruments per call | paced to one per 1.1 s |
 | Option chain | one request per 3 s | paced to one per 3.1 s |
-| Live feed | 5 connections, 5,000 instruments each, 100 per subscribe message | enforced in the Python adapter |
+| Live feed | 5 connections, 5,000 instruments each, 100 per subscribe message; a sixth socket disconnects the oldest with 805 | enforced in the Python adapter; the closing-auction recorder adds one socket for 14 minutes and never reconnects after 805 |
 | Orders (not built) | 10/s, static IP required | — |
 
 Pacing is process-wide, because Dhan's limits are per account.
@@ -864,6 +988,10 @@ is.
 | `Providers/Dhan/DhanOptionHistoryJobs.cs` | Import request validation, the resume plan, job state, the background worker |
 | `Providers/Dhan/DhanUniverse.cs` | What the live feed streams beyond the recording list |
 | `Providers/Dhan/DhanInstruments.cs`, `DhanInstrumentMaster.cs`, `DhanInstrumentImporter.cs` | Symbol vocabulary, master parsing and matching, bulk import |
+| `Providers/Dhan/DhanCas.cs` | Closing-auction recorder, API side: the window and the retry rule (`DhanCasSchedule`), the day's state, the universe, the store |
+| `Api/Services/DhanCasScheduler.cs` | Starts `python -m market_data.live.dhan_cas` in the window; the System message for a day not recorded |
+| `market_data/live/dhan_cas.py`, `tests/test_dhan_cas.py` (Python engine) | The recorder: packet parser, subscriptions, the socket, the writer, exit codes |
+| `tests/AlgoTrading.UnitTests/DhanCasTests.cs` | The window, holidays, the days before 7 Dec, retries, the command line, the universe, the store |
 | `Api/Controllers/DhanController.cs` | The endpoints above, and `GET`/`POST /api/Dhan/auto-sign-in` |
 | `tests/AlgoTrading.UnitTests/DhanConnectorTests.cs` | Rules pinned against real answers and master rows |
 | `tests/AlgoTrading.UnitTests/DhanLoginTests.cs` | Sign-in, account pin, 24-hour expiry, and the FYERS session guard |

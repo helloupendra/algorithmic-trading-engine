@@ -70,6 +70,29 @@ public class DhanSettings
 
     /// <summary>What the live feed streams beyond the watchlist.</summary>
     public DhanUniverseSettings Universe { get; set; } = new();
+
+    /// <summary>Recording NSE's closing auction from Dhan's CAS feed (₹999 plan).</summary>
+    public DhanCasSettings Cas { get; set; } = new();
+}
+
+/// <summary>"Dhan:Cas" in configuration.</summary>
+public class DhanCasSettings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_CAS_ENABLED=true in .env on the server). The
+    /// recorder opens a socket of its own on the account's client id, and Dhan
+    /// allows five: only the one host that records turns it on.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// Subscribe the NSE indices in CAS mode as well as the F&amp;O stocks. Dhan's
+    /// page shows a stock being subscribed, and says the indicative index close
+    /// comes "along with" the instrument packets, so whether an index may be
+    /// named is not settled. The indices go last, in their own message; a socket
+    /// dropped right after it is reconnected without them. False leaves them out.
+    /// </summary>
+    public bool SubscribeIndices { get; set; } = true;
 }
 
 /// <summary>"Dhan:ChainPoller" in configuration.</summary>

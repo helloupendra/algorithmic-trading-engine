@@ -42,6 +42,12 @@ public static class EquityMarketHours
     /// <summary>The derivatives close from <see cref="LaterDerivativesCloseFrom"/>.</summary>
     public static readonly TimeOnly LaterDerivativesClose = new(15, 45);
 
+    /// <summary>
+    /// The first IST day of the cash market's closing auction, 15:30–15:40 with a
+    /// random close from 15:38 (para 4.2.1): the same circular, the same date.
+    /// </summary>
+    public static readonly DateOnly ClosingAuctionFrom = LaterDerivativesCloseFrom;
+
     /// <summary>When NSE and BSE options and futures stop trading on <paramref name="istDay"/>.</summary>
     public static TimeOnly DerivativesCloseOn(DateOnly istDay)
         => istDay >= LaterDerivativesCloseFrom ? LaterDerivativesClose : CashClose;

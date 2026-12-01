@@ -377,6 +377,9 @@ builder.Services.AddScoped<AlgoTrading.Api.Services.MutualFunds.MutualFundSummar
 // `score` at 15:50 IST on NSE trading days, plus a catch-up score after start-up.
 builder.Services.AddSingleton<AlgoTrading.Api.Services.ForecastJobRunner>();
 builder.Services.AddHostedService<AlgoTrading.Api.Services.ForecastScheduler>();
+// NSE's closing auction from Dhan's CAS feed: `python -m market_data.live.dhan_cas`
+// from 15:28 to 15:42 IST on trading days from 7 Dec 2026, off unless Dhan:Cas:Enabled.
+builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanCasScheduler>();
 // Market intelligence: what moves the market, each row stamped with when the
 // desk first knew it (docs/modules/market_intelligence.md). Every recorder has
 // its own MarketIntelligence:*Enabled switch; none opens a broker or feed.
