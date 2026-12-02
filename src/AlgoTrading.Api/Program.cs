@@ -622,13 +622,9 @@ if (app.Environment.IsDevelopment())
 // tunnel forwarded, not the plain HTTP hop between cloudflared and Kestrel.
 app.UseForwardedHeaders();
 
-// Security headers on every response — the console and the API share one
-// origin, so one policy covers both. The content-security policy is built
-// for what the SPA actually loads: its own bundles, fonts and images, inline
-// styles (React and Excalidraw set style attributes), blob workers
-// (Excalidraw), same-origin fetch and websockets (SignalR). Nothing is
-// loaded from a third party, so nothing else is allowed — a script injected
-// through any future XSS cannot run, and no other site may frame the console.
+// Security headers on every response. The content-security policy is strict on
+// the console and the API, and lets the public pages load Cloudflare Web
+// Analytics' beacon: see SecurityHeaders for both and why.
 app.Use(async (context, next) =>
 {
     var h = context.Response.Headers;
@@ -639,26 +635,8 @@ app.Use(async (context, next) =>
     // asks the viewer first).
     h["Permissions-Policy"] = "camera=(), microphone=(self), geolocation=(), payment=(), usb=()";
     h["Cross-Origin-Opener-Policy"] = "same-origin";
-    h["Content-Security-Policy"] =
-        "default-src 'self'; " +
-        "script-src 'self'; " +
-        "style-src 'self' 'unsafe-inline'; " +
-        "img-src 'self' data: blob:; " +
-        // Excalidraw registers a CDN (esm.sh) fallback for every font family
-        // it knows; the families the board uses ship in wwwroot/excalidraw,
-        // so the fallback is refused here on purpose — the whiteboard's
-        // console shows the refusals, and the 12 MB Chinese handwriting
-        // family it would otherwise fetch never leaves the CDN.
-        "font-src 'self' data:; " +
-        "connect-src 'self' ws: wss:; " +
-        "worker-src 'self' blob:; " +
-        // A spoken reply plays from a blob: URL of the MP3 the API returned (AI → Assistant).
-        "media-src 'self' blob:; " +
-        "manifest-src 'self'; " +
-        "object-src 'none'; " +
-        "base-uri 'self'; " +
-        "form-action 'self'; " +
-        "frame-ancestors 'none'";
+    // Strict everywhere; the public pages also allow Cloudflare Web Analytics (see SecurityHeaders).
+    h["Content-Security-Policy"] = AlgoTrading.Api.Services.SecurityHeaders.ContentSecurityPolicy(context.Request.Path.Value);
     if (context.Request.IsHttps)
     {
         // A year, subdomains included: the console is only ever served over
