@@ -229,16 +229,18 @@ DISCONNECT_REASONS = {
     810: (FeedEvent.CREDENTIALS_REJECTED, "client id invalid"),
 }
 
-#: What Dhan's trade times are ahead of the wall clock by: they are IST
-#: wall-clock time written as an epoch.
+#: What Dhan's trade times were ahead of the wall clock by until at least
+#: 13 Nov 2026: IST wall-clock time written as an epoch. By 2 Dec 2026 they were
+#: true UTC epochs, so the feed reads whichever the stamps prove.
 IST_OFFSET_SECONDS = 19800
 
 #: How far ahead of our clock a converted stamp may be before it is called wrong.
 #: The two clocks need not agree to the second; no exchange prints minutes ahead.
 MAX_STAMP_AHEAD_SECONDS = 120
 
-#: Fresh-looking true-UTC stamps, with no IST one seen, before the feed says so.
-UTC_LOOKING_STAMPS_BEFORE_WARNING = 100
+#: Fresh true-UTC-looking stamps, with no IST one seen, before the feed reads
+#: every stamp as UTC. One liquid contract sends this many within seconds.
+UTC_STAMPS_BEFORE_SWITCH = 100
 
 
 def ltt_encodes_ist(ltt_epoch, now_utc: datetime) -> bool:
@@ -253,24 +255,24 @@ def ltt_encodes_ist(ltt_epoch, now_utc: datetime) -> bool:
     return 4 * 3600 < ahead < 7 * 3600
 
 
-def ltt_to_utc(ltt_epoch, now_utc: datetime) -> str | None:
+def ltt_to_utc(ltt_epoch, now_utc: datetime, ist: bool = True) -> str | None:
     """
     A Dhan trade time as ISO-8601 UTC, like every other adapter's stamp.
 
-    Always read as IST wall-clock time, which is what Dhan sends (and what its
-    SDK assumes when it formats these with timezone.utc as a time of day). This
-    used to be proved per process by the first stamp sitting 5h30m ahead, so a
-    feed restarted during the session read every stamp as UTC until a fresh trade
-    came: the snapshot of a contract that last traded at 10:00 went out stamped
-    15:30, the API then refused its real ticks as older, and the quote froze for
-    the day.
+    Read as IST wall-clock time unless `ist` is False. IST is the default because
+    it is what Dhan sent for months (and what its SDK assumes when it formats
+    these with timezone.utc as a time of day). Defaulting to UTC until a stamp
+    proved IST once froze quotes: a feed restarted during the session stamped the
+    snapshot of a contract that last traded at 10:00 as 15:30, and the API then
+    refused its real ticks as older. The feed passes ist=False only once fresh
+    stamps have shown that Dhan now sends true UTC (2 Dec 2026).
 
     None for a stamp that is still ahead of the clock after that: it is wrong,
     and the API files a tick with no stamp under the moment it arrived.
     """
     if not ltt_epoch or ltt_epoch <= 0:
         return None
-    seconds = ltt_epoch - IST_OFFSET_SECONDS
+    seconds = ltt_epoch - IST_OFFSET_SECONDS if ist else ltt_epoch
     if seconds > now_utc.timestamp() + MAX_STAMP_AHEAD_SECONDS:
         return None
     try:
@@ -581,10 +583,12 @@ class DhanFeed(VendorFeed):
         self._subscribed: dict[str, DhanInstrument] = {}
         self._canonical_by_key: dict[tuple[int, int], str] = {}
         self._state: dict[tuple[int, int], dict] = {}
-        # Whether any stamp has proved the IST reading, and how many have looked
-        # like true UTC while none has. Only for the warning in _note_encoding.
+        # Whether any stamp has proved the IST reading, how many fresh ones have
+        # looked like true UTC while none has, and whether that count has turned
+        # the feed to reading every stamp as UTC. See _note_encoding.
         self._ist_seen = False
         self._utc_looking = 0
+        self._read_as_utc = False
         # Things worth saying once per connection, not once per packet.
         self._said: set = set()
         self._lock = threading.Lock()
@@ -1412,7 +1416,11 @@ class DhanFeed(VendorFeed):
             return None
         now = self._now()
         self._note_encoding(ltt, now)
-        stamp = ltt_to_utc(ltt, now)
+        if self._undecided_and_fresh_as_utc(ltt, now):
+            # Read as IST this would land 5h30m in the past, and nothing has said
+            # yet which reading is right: the API files it under its arrival.
+            return None
+        stamp = ltt_to_utc(ltt, now, ist=not self._read_as_utc)
         if stamp is None:
             self._once("future-stamp", FeedEvent.ERROR,
                        f"Dhan sent a trade time ahead of the clock even when read as IST ({ltt}); "
@@ -1421,21 +1429,38 @@ class DhanFeed(VendorFeed):
 
     def _note_encoding(self, ltt, now):
         """
-        Says once if Dhan's stamps stop being IST: every stamp would then read
-        5h30m old and fall outside the session, with nothing else to show why.
-        One stamp cannot say so, since a trade exactly 5h30m old looks just like
-        a fresh true-UTC one, but one fresh IST stamp settles it the other way.
+        Works out whether Dhan's stamps are IST or true UTC. Read wrongly, every
+        stamp lands 5h30m off and outside the session: on 2 Dec 2026 the desk saw
+        "no price since the open" and dropped a feed that was delivering.
+
+        One fresh IST stamp (5h30m ahead of the clock) proves IST. One stamp
+        cannot prove UTC, since an IST trade exactly 5h30m old looks just like a
+        fresh true-UTC one, so the feed turns to UTC only after
+        UTC_STAMPS_BEFORE_SWITCH fresh ones with no IST one among them. An IST
+        stamp after that turns it back.
         """
-        if self._ist_seen:
-            return
         if ltt_encodes_ist(ltt, now):
+            if self._read_as_utc:
+                self._read_as_utc = False
+                self._event(FeedEvent.ERROR,
+                            "a Dhan trade time sits 5h30m ahead again, so Dhan sends IST once more; "
+                            "reading every stamp as IST")
             self._ist_seen = True
-        elif abs(ltt - now.timestamp()) <= MAX_STAMP_AHEAD_SECONDS:
+            return
+        if self._ist_seen or self._read_as_utc:
+            return
+        if abs(ltt - now.timestamp()) <= MAX_STAMP_AHEAD_SECONDS:
             self._utc_looking += 1
-            if self._utc_looking >= UTC_LOOKING_STAMPS_BEFORE_WARNING:
-                self._once("utc-stamps", FeedEvent.ERROR,
-                           f"{self._utc_looking} Dhan trade times read as true UTC and none as IST; the feed "
-                           f"assumes IST, so these are stamped 5h30m old. Check before trusting the bars")
+            if self._utc_looking >= UTC_STAMPS_BEFORE_SWITCH:
+                self._read_as_utc = True
+                self._once("utc-stamps", FeedEvent.INFO,
+                           f"{self._utc_looking} fresh Dhan trade times read as true UTC and none as IST; "
+                           f"reading every stamp as UTC from now")
+
+    def _undecided_and_fresh_as_utc(self, ltt, now):
+        """A stamp that looks fresh as true UTC while neither reading is proved yet."""
+        return (not self._ist_seen and not self._read_as_utc
+                and abs(ltt - now.timestamp()) <= MAX_STAMP_AHEAD_SECONDS)
 
     def _once(self, what, event, detail):
         if what in self._said:

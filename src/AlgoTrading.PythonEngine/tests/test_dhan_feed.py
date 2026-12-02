@@ -228,24 +228,57 @@ class LttEncodingTests(unittest.TestCase):
         self.assertEqual([134.25, 134.5], [t["lastTradedPrice"] for t in ticks])
         self.assertEqual(1, sum(1 for e, d in events if e == FeedEvent.ERROR and "ahead of the clock" in d))
 
-    def test_stamps_that_keep_reading_as_true_utc_are_said_once(self):
-        feed, _, events, _ = _feed()
+    def test_a_true_utc_stamp_can_be_read_as_utc(self):
+        self.assertEqual("2026-09-14T04:59:58Z", ltt_to_utc(TRADE_UTC, NOW, ist=False))
+        self.assertIsNone(ltt_to_utc(int(NOW.timestamp()) + 10 * 60, NOW, ist=False))
+
+    def test_stamps_that_keep_reading_as_true_utc_turn_the_feed_to_utc(self):
+        """
+        The 2 Dec 2026 finding: Dhan sent true UTC, the feed read it as IST, and
+        every price landed 5h30m in the past, so the desk saw no price since the
+        open and dropped a feed that was delivering.
+        """
+        feed, ticks, events, _ = _feed()
         feed.subscribe([OPTION])
-        said = lambda: sum(1 for e, d in events if e == FeedEvent.ERROR and "true UTC" in d)
-        for second in range(dhan.UTC_LOOKING_STAMPS_BEFORE_WARNING - 1):
+        said = lambda: sum(1 for e, d in events if e == FeedEvent.INFO and "true UTC" in d)
+        for second in range(dhan.UTC_STAMPS_BEFORE_SWITCH - 1):
             feed._on_message(ticker(NSE_FNO, OPTION_ID, 134.25 + second, TRADE_UTC))
         self.assertEqual(0, said(), "a few could be IST trades exactly 5h30m old")
+        self.assertEqual({None}, {t["exchangeTimestampUtc"] for t in ticks},
+                         "undecided, they go out unstamped, never 5h30m old")
         feed._on_message(ticker(NSE_FNO, OPTION_ID, 300.0, TRADE_UTC))
         feed._on_message(ticker(NSE_FNO, OPTION_ID, 301.0, TRADE_UTC))
         self.assertEqual(1, said())
+        self.assertEqual("2026-09-14T04:59:58Z", ticks[-1]["exchangeTimestampUtc"])
+        self.assertFalse(any(e == FeedEvent.ERROR and "ahead of the clock" in d for e, d in events))
+
+    def test_after_the_turn_to_utc_an_older_stamp_is_read_as_utc_too(self):
+        feed, ticks, _, _ = _feed()
+        feed.subscribe([OPTION])
+        for second in range(dhan.UTC_STAMPS_BEFORE_SWITCH):
+            feed._on_message(ticker(NSE_FNO, OPTION_ID, 134.25, TRADE_UTC))
+        feed._on_message(ticker(NSE_FNO, OPTION_ID, 120.0, TRADE_UTC - 2 * 3600))
+        self.assertEqual("2026-09-14T02:59:58Z", ticks[-1]["exchangeTimestampUtc"])
+
+    def test_an_ist_stamp_after_the_turn_to_utc_turns_it_back(self):
+        feed, ticks, events, _ = _feed()
+        feed.subscribe([OPTION])
+        for second in range(dhan.UTC_STAMPS_BEFORE_SWITCH):
+            feed._on_message(ticker(NSE_FNO, OPTION_ID, 134.25, TRADE_UTC))
+        feed._on_message(ticker(NSE_FNO, OPTION_ID, 140.0, TRADE_IST))
+        self.assertEqual("2026-09-14T04:59:58Z", ticks[-1]["exchangeTimestampUtc"])
+        self.assertEqual(1, sum(1 for e, d in events if e == FeedEvent.ERROR and "IST once more" in d))
+        feed._on_message(ticker(NSE_FNO, OPTION_ID, 141.0, TRADE_IST - 2 * 3600))
+        self.assertEqual("2026-09-14T02:59:58Z", ticks[-1]["exchangeTimestampUtc"])
 
     def test_one_fresh_ist_stamp_ends_the_doubt(self):
-        feed, _, events, _ = _feed()
+        feed, ticks, events, _ = _feed()
         feed.subscribe([OPTION])
         feed._on_message(ticker(NSE_FNO, OPTION_ID, 134.25, TRADE_IST))
-        for second in range(dhan.UTC_LOOKING_STAMPS_BEFORE_WARNING + 5):
+        for second in range(dhan.UTC_STAMPS_BEFORE_SWITCH + 5):
             feed._on_message(ticker(NSE_FNO, OPTION_ID, 134.25 + second, TRADE_UTC))
         self.assertEqual(0, sum(1 for e, d in events if "true UTC" in d))
+        self.assertEqual("2026-09-13T23:29:58Z", ticks[-1]["exchangeTimestampUtc"], "an IST trade 5h30m old")
 
 
 class PacketTests(unittest.TestCase):
