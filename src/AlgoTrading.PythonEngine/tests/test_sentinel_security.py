@@ -10,8 +10,8 @@ from urllib.parse import parse_qs, urlsplit
 import _bootstrap  # noqa: F401
 
 from sentinel.agents.security import (
-    GIT_PATTERNS, SecurityAgent, is_literal_password, is_test_or_doc, parse_dotnet_table, parse_npm_audit,
-    parse_secret_allowlist,
+    GIT_PATTERNS, SecurityAgent, is_literal_password, is_test_or_doc, parse_bridge_networks, parse_dotnet_table,
+    parse_npm_audit, parse_secret_allowlist,
 )
 from sentinel.clock import to_ist
 from sentinel.context import READ_ONLY_TOOLS, _ALLOWED_SUBCOMMANDS
@@ -38,6 +38,17 @@ LISTEN 0      4096       127.0.0.1:5310  0.0.0.0:*
 LISTEN 0      512            [::1]:5025     [::]:*
 LISTEN 0      4096            [::]:22       [::]:*
 """
+# The server's /proc/net/route as the kernel writes it (hex, host byte order): the VPC subnet 172.31.16.0/20 and
+# the default route on ens5, docker0 on 172.17.0.0/16 and a compose network's bridge on 172.18.0.0/16.
+SERVER_ROUTE = """\
+Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT
+ens5\t00000000\t01101FAC\t0003\t0\t0\t100\t00000000\t0\t0\t0
+ens5\t00101FAC\t00000000\t0001\t0\t0\t100\t00F0FFFF\t0\t0\t0
+ens5\t02001FAC\t01101FAC\t0007\t0\t0\t100\tFFFFFFFF\t0\t0\t0
+docker0\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
+br-3f2a9c1d7e4b\t000012AC\t00000000\t0001\t0\t0\t0\t0000FFFF\t0\t0\t0
+"""
+
 SERVER_DOCKER = """\
 openfno-broker-broker-1\t127.0.0.1:5310->8080/tcp
 openfno-broker-postgres-1\t5432/tcp
@@ -209,12 +220,14 @@ class SecurityTestCase(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.shell = FakeShell()
+        self.route_table = self.tmp / "proc-net-route"   # never the test machine's own
+        self.route_table.write_text(SERVER_ROUTE)
 
     def check(self, api=None, now=THURSDAY_MARKET, env=None, auth_logs=(), monotonic=None):
         ctx = make_context(self.tmp, api=api if api is not None else activity_api(), now=now, env=env)
         ctx.run = self.shell
-        agent = SecurityAgent(auth_logs=auth_logs) if monotonic is None else \
-            SecurityAgent(auth_logs=auth_logs, monotonic=monotonic)
+        agent = SecurityAgent(auth_logs=auth_logs, route_table=self.route_table) if monotonic is None else \
+            SecurityAgent(auth_logs=auth_logs, monotonic=monotonic, route_table=self.route_table)
         return agent.check(ctx)
 
     def engine(self, env=None, auth_logs=()):
@@ -231,7 +244,8 @@ class SecurityTestCase(unittest.TestCase):
         ctx.clock = lambda: box["now"]
         ctx.run = self.shell
         self.store, self.ctx = MemoryIncidentStore(), ctx
-        engine = SentinelEngine([SecurityAgent(auth_logs=auth_logs)], self.store, notifier, ctx)
+        engine = SentinelEngine([SecurityAgent(auth_logs=auth_logs, route_table=self.route_table)], self.store,
+                                notifier, ctx)
 
         def run(now, api=None):
             box["now"] = now
@@ -718,6 +732,37 @@ class OpenPortTests(SecurityTestCase):
         self.assertEqual(["Port 9000 is open to the internet on the server"],
                          [f.title for f in self.by_rule(self.check(), "open-port")])
 
+    def test_the_runners_metrics_ports_on_the_docker_bridge_are_not_public(self):
+        # Incident #480 (30 Nov 2026) and thirteen before it: METRICS_BIND_ADDRESS=172.17.0.1 so the Prometheus
+        # container can scrape the runners, and every trading day opened "open to the internet" for 8000-8005.
+        self.shell.outputs["ss"] = (0, SERVER_SS + "".join(f"LISTEN 0 5 172.17.0.1:{p} 0.0.0.0:*\n"
+                                                           for p in range(8000, 8006))
+                                    + "LISTEN 0 5 172.18.0.1:9100 0.0.0.0:*\n")
+        self.shell.outputs["docker"] = (0, SERVER_DOCKER + "exporter\t172.17.0.1:9091->9091/tcp\n")
+        self.assertEqual([], self.by_rule(self.check(), "open-port"))
+
+    def test_beside_the_bridge_every_address_and_the_vpc_address_still_count(self):
+        self.shell.outputs["ss"] = (0, "LISTEN 0 5 172.17.0.1:8000 0.0.0.0:*\n"
+                                       "LISTEN 0 5 0.0.0.0:8001 0.0.0.0:*\n"
+                                       "LISTEN 0 5 [::]:8002 [::]:*\n"
+                                       "LISTEN 0 5 172.31.16.109:8003 0.0.0.0:*\n"
+                                       "LISTEN 0 5 127.0.0.1:8004 0.0.0.0:*\n")
+        found = self.by_rule(self.check(), "open-port")
+        self.assertEqual(["3 ports are open to the internet on the server: 8001-8003"], [f.title for f in found])
+
+    def test_without_the_route_table_only_docker0s_own_address_is_internal(self):
+        self.route_table.unlink()
+        self.shell.outputs["ss"] = (0, "LISTEN 0 5 172.17.0.1:8000 0.0.0.0:*\n"
+                                       "LISTEN 0 5 172.18.0.1:8001 0.0.0.0:*\n")
+        self.assertEqual(["Port 8001 is open to the internet on the server"],
+                         [f.title for f in self.by_rule(self.check(), "open-port")])
+
+    def test_other_internal_addresses_can_be_declared(self):
+        self.shell.outputs["ss"] = (0, "LISTEN 0 5 10.8.0.1:9000 0.0.0.0:*\n")
+        self.assertEqual(1, len(self.by_rule(self.check(), "open-port")))
+        self.assertEqual([], self.by_rule(self.check(env={"SENTINEL_INTERNAL_BINDS": "10.8.0.0/24, junk"}),
+                                          "open-port"))
+
     def test_ports_declared_public_are_fine(self):
         self.shell.outputs["ss"] = (0, SERVER_SS + "LISTEN 0 511 0.0.0.0:443 0.0.0.0:*\n")
         self.assertEqual([], self.by_rule(self.check(env={"SENTINEL_PUBLIC_PORTS": "22, 443"}), "open-port"))
@@ -768,6 +813,13 @@ class OpenPortTests(SecurityTestCase):
         # As observed when ss last answered: an incident a person resolved since is not reopened by it (30 Sep).
         self.assertEqual([None], [f.observed_utc for f in first])
         self.assertEqual([THURSDAY_MARKET], [f.observed_utc for f in again])
+
+    def test_the_bridges_are_read_from_the_route_table(self):
+        self.assertEqual(["172.17.0.0/16", "172.18.0.0/16"], [str(n) for n in parse_bridge_networks(SERVER_ROUTE)])
+        # A default route on a bridge, or a line the kernel never writes, is not a bridge's network.
+        self.assertEqual([], parse_bridge_networks("docker0\t00000000\t00000000\t0001\t0\t0\t0\t00000000\n"
+                                                   "docker0\tzz\t00000000\t0001\t0\t0\t0\t0000FFFF\n"
+                                                   "veth12ab\t000011AC\t00000000\t0001\t0\t0\t0\t0000FFFF\n"))
 
     def test_a_closed_port_clears_the_finding(self):
         self.shell.outputs["ss"] = (0, "LISTEN 0 128 0.0.0.0:6379 0.0.0.0:*\n")

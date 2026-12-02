@@ -38,7 +38,11 @@ Every five minutes it reads the platform's own activity log and the machine:
 * ``open-port`` (HIGH): TCP listeners, or Docker-published ports, on a
   public address and not in SENTINEL_PUBLIC_PORTS (default 22; ranges such as
   ``22,8000-8019`` work) — one finding listing every such port, so twenty
-  runners' metrics ports are one incident, not twenty.
+  runners' metrics ports are one incident, not twenty. Loopback is not public,
+  and neither is a Docker bridge (docker0, br-…, read from /proc/net/route;
+  172.17.0.1 when that cannot be read) or an address or range in
+  SENTINEL_INTERNAL_BINDS. The machine's own VPC address is public: the
+  Elastic IP is forwarded to it.
 * ``secret-file-permissions`` (HIGH): .env or an appsettings.Local.json that
   other users on the machine can open.
 * ``secret-in-git`` (CRITICAL, once a day): a private key, AWS key, Telegram
@@ -90,6 +94,7 @@ import logging
 import os
 import re
 import stat
+import struct
 import time as time_module
 import traceback
 import zlib
@@ -500,13 +505,48 @@ def _learn_key(known: dict[str, str], login: _Login, instance_connect: list) -> 
 _DOCKER_PORT = re.compile(r"(?P<ip>\[?[0-9A-Fa-f:.]*\]?):(?P<p1>\d+)(?:-(?P<p2>\d+))?->(?P<target>[\d-]+)/tcp")
 
 
-def _public_bind(host: str) -> bool:
-    """Whether a listener's local address is reachable from outside this machine."""
+DEFAULT_ROUTE_TABLE = "/proc/net/route"
+# docker0's own address, counted when the route table cannot be read.
+DOCKER_BRIDGE = ipaddress.ip_network("172.17.0.1/32")
+_BRIDGE_IFACE = re.compile(r"docker\d+|br-[0-9a-f]+")
+
+
+def parse_bridge_networks(text: str) -> list[ipaddress.IPv4Network]:
+    """
+    The networks ``/proc/net/route`` puts on a Docker bridge (docker0, br-…).
+    Only this machine and its containers reach them. The runners' metrics
+    ports sit on 172.17.0.1 so the Prometheus container can scrape them, and
+    every trading day that was a false "open to the internet" incident (#480
+    and thirteen before it). Addresses and masks are hex in host byte order;
+    a default route is never a bridge's network.
+    """
+    out = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 8 or not _BRIDGE_IFACE.fullmatch(parts[0]):
+            continue
+        try:
+            dest, mask = (ipaddress.IPv4Address(struct.pack("<I", int(x, 16))) for x in (parts[1], parts[7]))
+            net = ipaddress.ip_network(f"{dest}/{mask}", strict=False)
+        except (ValueError, struct.error):
+            continue
+        if net.prefixlen > 0:
+            out.append(net)
+    return out
+
+
+def _public_bind(host: str, internal: list = ()) -> bool:
+    """
+    Whether a listener's local address is reachable from outside this machine:
+    not loopback and not in ``internal`` (the Docker bridges and
+    SENTINEL_INTERNAL_BINDS). The VPC address counts: the Elastic IP is forwarded to it.
+    """
     ip = _ip(host)
-    return ip is None or not ip.is_loopback   # "*", "0.0.0.0", "::" — and a name we cannot read — count
+    # "*", "0.0.0.0", "::" — and a name we cannot read — count
+    return ip is None or not (ip.is_loopback or _in_networks(host, internal))
 
 
-def parse_ss(text: str) -> list[tuple[int, str]]:
+def parse_ss(text: str, internal: list = ()) -> list[tuple[int, str]]:
     """(port, local address) for every public TCP listener in ``ss -tlnH``."""
     out = []
     for line in text.splitlines():
@@ -517,18 +557,18 @@ def parse_ss(text: str) -> list[tuple[int, str]]:
         if ":" not in local:
             continue
         host, _, port = local.rpartition(":")
-        if port.isdigit() and _public_bind(host):
+        if port.isdigit() and _public_bind(host, internal):
             out.append((int(port), local))
     return out
 
 
-def parse_docker_ports(text: str) -> list[tuple[int, str]]:
+def parse_docker_ports(text: str, internal: list = ()) -> list[tuple[int, str]]:
     """(host port, 'container publishes …') for every public published TCP port in ``docker ps``."""
     out = []
     for line in text.splitlines():
         name, _, ports = line.partition("\t")
         for m in _DOCKER_PORT.finditer(ports):
-            if not _public_bind(m.group("ip")):
+            if not _public_bind(m.group("ip"), internal):
                 continue
             first = int(m.group("p1"))
             last = int(m.group("p2") or first)
@@ -753,8 +793,10 @@ class SecurityAgent(Agent):
     resolve_after = 1
 
     def __init__(self, auth_logs: Optional[Iterable[str | Path]] = None,
-                 monotonic: Callable[[], float] = time_module.monotonic) -> None:
+                 monotonic: Callable[[], float] = time_module.monotonic,
+                 route_table: str | Path = DEFAULT_ROUTE_TABLE) -> None:
         self._auth_logs = tuple(Path(p) for p in (DEFAULT_AUTH_LOGS if auth_logs is None else auth_logs))
+        self._route_table = Path(route_table)   # where the Docker bridges are read from
         self._monotonic = monotonic   # the dependency scan's time budget
 
     def check(self, ctx: SentinelContext) -> list[Finding]:
@@ -1228,12 +1270,13 @@ class SecurityAgent(Agent):
         rc, out = ctx.run(["ss", "-tlnH"])
         if rc != 0:
             return _carry(st, "open_ports")
+        internal = self._internal_networks(ctx)
         exposed: dict[int, list[str]] = {}
-        for port, local in parse_ss(out):
+        for port, local in parse_ss(out, internal):
             exposed.setdefault(port, []).append(f"listening on {local}")
         rc, out = ctx.run(["docker", "ps", "--format", "{{.Names}}\t{{.Ports}}"])
         if rc == 0:
-            for port, line in parse_docker_ports(out):
+            for port, line in parse_docker_ports(out, internal):
                 exposed.setdefault(port, []).append(line)
 
         unexpected = sorted(p for p in exposed if p not in allowed)
@@ -1259,8 +1302,9 @@ class SecurityAgent(Agent):
         advice = []
         if runners:
             advice.append(f"{_port_ranges(runners)}: strategy runners' Prometheus metrics (core/metrics.py). They "
-                          "bind 127.0.0.1 unless METRICS_BIND_ADDRESS says otherwise; a runner started before "
-                          "that change keeps its public port until it is restarted.")
+                          "bind 127.0.0.1 unless METRICS_BIND_ADDRESS says otherwise (the Docker bridge, "
+                          "172.17.0.1, is not public); a runner started before that change keeps its public "
+                          "port until it is restarted.")
         if docker:
             advice.append(f"{_port_ranges(docker)}: publish on loopback only — \"127.0.0.1:{docker[0]}:{docker[0]}\" "
                           "in docker-compose, as the database, Redis and Grafana already are — then recreate the "
@@ -1282,6 +1326,14 @@ class SecurityAgent(Agent):
             where=f"tcp/{_trim_list(listing, 60)}", evidence=evidence,
             suggestion=" ".join(advice),
         )], now)
+
+    def _internal_networks(self, ctx: SentinelContext) -> list:
+        """The Docker bridges (docker0's address when the route table cannot be read) and SENTINEL_INTERNAL_BINDS."""
+        try:
+            bridges: list = parse_bridge_networks(self._route_table.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            bridges = [DOCKER_BRIDGE]
+        return bridges + _networks(ctx.env.get("SENTINEL_INTERNAL_BINDS", ""))
 
     # ── secret-file-permissions ──
 

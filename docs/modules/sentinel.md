@@ -347,16 +347,23 @@ channel; `TELEGRAM_CHAT_ID`, the trades channel, when it is not set).
 Thresholds can be tuned with
 `SENTINEL_MAX_TRADES`, `SENTINEL_MAX_TRADES_<STRATEGY>`, `SENTINEL_MAX_DAY_LOSS`,
 `SENTINEL_PUBLIC_URL`, `SENTINEL_PUBLIC_PORTS` (ports and ranges,
-`22,8000-8019`), `SENTINEL_CONTAINERS`, `SENTINEL_SSH_ALLOWED` and
-`SENTINEL_SECRET_ALLOW`.
+`22,8000-8019`), `SENTINEL_INTERNAL_BINDS` (addresses or ranges that are not
+public, beside loopback and the Docker bridges), `SENTINEL_CONTAINERS`,
+`SENTINEL_SSH_ALLOWED` and `SENTINEL_SECRET_ALLOW`.
 
 Strategy runners serve their Prometheus metrics on `127.0.0.1` since 28 Sep
 (`METRICS_BIND_ADDRESS` overrides it). They listened on every address, and the
 first trading day would have opened an incident for each of the twenty ports.
 The Prometheus container reaches the host through Docker's bridge, so it no
 longer scrapes a runner unless `METRICS_BIND_ADDRESS` is set to that bridge
-address (and the ports added to `SENTINEL_PUBLIC_PORTS`); it only ever scraped
-the first runner's port.
+address; it only ever scraped the first runner's port.
+
+The open-port rule does not count a Docker bridge as public: the networks on
+`docker0` and `br-…` in `/proc/net/route` (just `172.17.0.1` when that file
+cannot be read). Until 2 Dec 2026 it did, and the runners' ports on
+`172.17.0.1` opened a false "open to the internet" incident every trading day
+(#480 and thirteen before it). The server's own VPC address still counts as
+public, because the Elastic IP is forwarded to it.
 
 **Status (27 Sep 2026):** running on the server as the `algotrading-sentinel`
 service, started 27 Sep 2026.
