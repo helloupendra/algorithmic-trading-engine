@@ -26,12 +26,23 @@ UTC) and MCX (03:30-18:25 UTC) both sit inside one UTC day. A day is archived
 only once it is over in UTC (05:30 IST the next morning), so nothing still
 being written is ever copied.
 
+The daily database backup (scripts/backup-db-to-drive.sh) leans on this: from
+2 Dec 2026 it carries the option chain only from the first day this archive does
+not hold, proved (--first-unarchived: verified here, the database's rows for the
+day still equal the archived ones, and the file is on Drive at its size),
+instead of all of it every day. On
+2 Dec that was 2.3 GB of a 4.9 GB backup, copied whole every morning although
+every closed day of it was already here. A restore loads the days before that
+from here (--restore-before).
+
 Usage (on the server, from the repository root):
   scripts/archive_to_drive.py                         # archive every closed day
   scripts/archive_to_drive.py --day 2026-09-15        # one day
   scripts/archive_to_drive.py --dry-run               # what would be done
   scripts/archive_to_drive.py --drop-older-than 14    # also free disk: days older than 14 days
   scripts/archive_to_drive.py --restore live_ticks 2026-09-15
+  scripts/archive_to_drive.py --first-unarchived option_chain_snapshots   # "CapturedUtc 2026-12-02"
+  scripts/archive_to_drive.py --restore-before option_chain_snapshots 2026-12-02
 """
 
 from __future__ import annotations
@@ -128,6 +139,86 @@ def droppable_days(candidates: Iterable[date], verified: Dict[str, set], tables:
     """Days every archived table has verified on Drive; anything else is kept."""
     tables = list(tables)
     return [d for d in candidates if all(d.isoformat() in verified.get(t, set()) for t in tables)]
+
+
+def verified_entries(entries: Iterable[dict], table: str) -> Dict[str, dict]:
+    """day -> the manifest's latest verified entry for `table` on that day."""
+    latest: Dict[str, dict] = {}
+    for e in entries:
+        if e.get("table") == table and e.get("verified") is True:
+            latest[e["day"]] = e
+    return latest
+
+
+def drive_sizes(listing: Iterable[dict]) -> Dict[str, int]:
+    """
+    day -> file size, from `rclone lsjson -R` of the archive: paths like
+    2026/09/15/option_chain_snapshots.csv.gz. Anything not under a year/month/day folder
+    (recovery/, research/) is not a day.
+    """
+    sizes: Dict[str, int] = {}
+    for f in listing:
+        parts = str(f.get("Path", "")).split("/")
+        if len(parts) != 4:
+            continue
+        try:
+            day = date(int(parts[0]), int(parts[1]), int(parts[2]))
+        except ValueError:
+            continue
+        sizes[day.isoformat()] = int(f.get("Size", -1))
+    return sizes
+
+
+def archived_days(entries: Iterable[dict], table: str, on_drive: Dict[str, int], in_db: Dict[str, int]) -> set:
+    """
+    The days of `table` a database dump may leave to this archive, each proved three ways:
+      - verified in the manifest (MD5 matched, every row read back);
+      - the database holds exactly as many rows for it as were archived, so nothing came
+        in for that day afterwards that only the dump would have carried;
+      - unless it had no rows, found under the archive's present remote at the size the
+        manifest recorded. The remote has moved before: 49 of the chain's days were
+        archived to openfno-drive and copied to openfno-new later, and the manifest
+        still names the old one.
+    """
+    days = set()
+    for day, e in verified_entries(entries, table).items():
+        rows = int(e.get("rows") or 0)
+        if in_db.get(day, 0) != rows:
+            continue
+        if rows == 0 or on_drive.get(day) == int(e.get("bytes") or 0):
+            days.add(day)
+    return days
+
+
+def first_unarchived(days: Iterable[date], archived: set, today: date) -> date:
+    """
+    The first day a database dump must still carry for a table this archive holds: the
+    earliest closed day with rows that is not archived (archived_days), else today, whose UTC
+    day is still being written. Every day before it is on Drive, proved; a day that failed
+    keeps it, and everything after it, in the dump.
+    """
+    for d in sorted(days):
+        if d >= today:
+            break
+        if d.isoformat() not in archived:
+            return d
+    return today
+
+
+def days_to_restore(entries: Iterable[dict], table: str, before: date) -> Dict[date, int]:
+    """The days of `table` verified on Drive with rows, before `before`: day -> rows, oldest first."""
+    days = {date.fromisoformat(d): int(e.get("rows") or 0) for d, e in verified_entries(entries, table).items()}
+    return {d: rows for d, rows in sorted(days.items()) if rows > 0 and d < before}
+
+
+def copy_columns(header: str) -> str:
+    """
+    An archived CSV's header as a quoted column list for COPY: the file's columns go into
+    the columns of those names, and one added to the table since the day was archived takes
+    its default, instead of a load that fails on the count or puts values in the wrong place.
+    """
+    names = next(csv.reader([header.rstrip("\r\n")]))
+    return ", ".join('"' + name.replace('"', '""') + '"' for name in names)
 
 
 def count_csv_rows(stream: io.BufferedIOBase) -> int:
@@ -321,27 +412,118 @@ def drop_local(days: List[date], dry_run: bool, tables: Iterable[str] = ()) -> N
                 say(f"freed {table} {day}")
 
 
-def restore(table: str, day: date) -> None:
+def restore(table: str, day: date, expected: Optional[int] = None, skip_present: bool = False) -> bool:
+    """
+    Loads one archived day into its table. A day the table already holds rows for is
+    refused (or, with skip_present, left as it is: False). With `expected`, the load must
+    take exactly that many rows.
+    """
     column = TABLES[table]
     lo, hi = day_bounds(day)
     present = int(psql(f'select count(*) from {table} where "{column}" >= \'{lo}\' and "{column}" < \'{hi}\'') or 0)
     if present:
+        if skip_present:
+            say(f"{table} {day}: already holds {present:,} rows; left as it is")
+            return False
         raise SystemExit(f"{table} already holds {present:,} rows for {day}; refusing to load a second copy.")
     target = remote_path(REMOTE, table, day)
     say(f"restoring {target} into {table}")
     cat = subprocess.Popen(["rclone", *RCLONE_FLAGS, "cat", target], stdout=subprocess.PIPE)
-    load = subprocess.Popen(
-        ["docker", "exec", "-i", DB_CONTAINER, "psql", "-U", DB_USER, "-d", DB_NAME, "-c",
-         f"COPY {table} FROM STDIN WITH (FORMAT csv, HEADER)"],
-        stdin=subprocess.PIPE,
-    )
     with gzip.open(cat.stdout, mode="rb") as gz:
-        for block in iter(lambda: gz.read(1 << 20), b""):
-            load.stdin.write(block)
-    load.stdin.close()
+        header = gz.readline()
+        if not header.strip():
+            cat.kill()
+            cat.wait()
+            raise SystemExit(f"nothing could be read from {target}")
+        load = subprocess.Popen(
+            ["docker", "exec", "-i", DB_CONTAINER, "psql", "-U", DB_USER, "-d", DB_NAME, "-v", "ON_ERROR_STOP=1", "-c",
+             f"COPY {table} ({copy_columns(header.decode('utf-8'))}) FROM STDIN WITH (FORMAT csv, HEADER)"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        )
+        try:
+            load.stdin.write(header)
+            for block in iter(lambda: gz.read(1 << 20), b""):
+                load.stdin.write(block)
+        except BrokenPipeError:  # psql stopped (its error is on stderr): the checks below report it
+            cat.kill()
+    try:
+        load.stdin.close()
+    except BrokenPipeError:
+        pass
+    answer = load.stdout.read().decode(errors="replace").strip()
     if load.wait() != 0 or cat.wait() != 0:
-        raise SystemExit("restore failed")
-    say(f"restored {table} {day}")
+        raise SystemExit(f"restore of {table} {day} failed")
+    took = int(answer.split()[-1]) if answer.startswith("COPY ") else None
+    if expected is not None and took != expected:
+        # The day held no rows before this load (checked above), so what is there now came
+        # from it: taken back, a second run loads the day again instead of passing it as present.
+        psql(f'delete from {table} where "{column}" >= \'{lo}\' and "{column}" < \'{hi}\'')
+        raise SystemExit(f"{table} {day}: the load took {took} row(s) of the archive's {expected:,}; "
+                         "they were taken back out")
+    say(f"restored {table} {day}" + (f": {took:,} rows" if took is not None else ""))
+    return True
+
+
+def read_remote_manifest() -> List[dict]:
+    """The manifest's copy on Drive (a new server has none of its own); [] when it cannot be read."""
+    out = rclone("cat", f"{REMOTE.rstrip('/')}/manifest.jsonl")
+    if out.returncode != 0:
+        say(f"cannot read the manifest on {REMOTE}: {out.stderr.strip()[:200]}")
+        return []
+    return [json.loads(line) for line in out.stdout.splitlines() if line.strip()]
+
+
+def rows_by_day(table: str, column: str, before: date) -> Dict[str, int]:
+    """day -> rows of `table` on each UTC day before `before` (27 s for the chain's 53 days, 2 Dec 2026)."""
+    out = psql(f"""select ("{column}" at time zone 'UTC')::date, count(*) from {table} """
+               f"""where "{column}" < '{before.isoformat()} 00:00:00+00' group by 1 order by 1""")
+    counts: Dict[str, int] = {}
+    for line in out.splitlines():
+        day, _, n = line.partition("|")
+        if day.strip():
+            counts[day.strip()] = int(n)
+    return counts
+
+
+def list_drive(table: str) -> Dict[str, int]:
+    """day -> size of every archived file of `table` under the present remote, in one listing."""
+    out = rclone("lsjson", "-R", "--files-only", "--fast-list", "--include", f"/*/*/*/{table}.csv.gz", REMOTE)
+    if out.returncode != 0:
+        raise RuntimeError(f"cannot list {REMOTE}: {out.stderr.strip()[:200]}")
+    return drive_sizes(json.loads(out.stdout or "[]"))
+
+
+def reset_identity(table: str) -> None:
+    """After rows came in with their own ids, the next id the table gives is past them."""
+    sequence = psql(f"select pg_get_serial_sequence('{table}', 'Id')")
+    if sequence:
+        psql(f"select setval('{sequence}', (select coalesce(max(\"Id\"), 0) from {table}) + 1, false)")
+
+
+def restore_before(table: str, before: date) -> int:
+    """
+    Every day of `table` the archive holds verified before `before`, loaded: what a database
+    backup made with migrate-db.sh dump --leave-archived leaves to this archive. Days the
+    table already holds are left as they are, so a second run after a failure carries on.
+    Returns the number of days that failed.
+    """
+    # Both copies: this server's (it may be newer than the last upload) and Drive's
+    # (all there is on a new server); a day's latest verified entry wins.
+    entries = read_remote_manifest() + read_manifest()
+    if not entries:
+        raise SystemExit(f"no archive manifest here or on {REMOTE}: nothing says which days are archived")
+    days = days_to_restore(entries, table, before)
+    say(f"{table}: {len(days)} archived day(s) before {before} to load from {REMOTE}")
+    failures = 0
+    for day, rows in days.items():
+        try:
+            restore(table, day, expected=rows, skip_present=True)
+        except (Exception, SystemExit) as ex:  # one failed day must not stop the rest
+            failures += 1
+            say(f"FAILED {table} {day}: {str(ex)[:300]}")
+    reset_identity(table)
+    say(f"{table}: {len(days) - failures} of {len(days)} archived day(s) in place, {failures} failed")
+    return failures
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -352,11 +534,36 @@ def main(argv: Optional[List[str]] = None) -> int:
                         help="after archiving, free days older than DAYS that are verified on Drive")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--restore", nargs=2, metavar=("TABLE", "DAY"))
+    parser.add_argument("--first-unarchived", metavar="TABLE",
+                        help='print "COLUMN DAY": every closed day of TABLE before DAY is verified on Drive')
+    parser.add_argument("--restore-before", nargs=2, metavar=("TABLE", "DAY"),
+                        help="load every archived day of TABLE before DAY (after a restore of a backup that left them out)")
     args = parser.parse_args(argv)
 
     if args.restore:
         restore(args.restore[0], date.fromisoformat(args.restore[1]))
         return 0
+
+    if args.first_unarchived:
+        table = args.first_unarchived
+        if table not in TABLES:
+            parser.error(f"{table} is not archived here (archived: {', '.join(TABLES)})")
+        today = datetime.now(timezone.utc).date()
+        try:
+            in_db = rows_by_day(table, TABLES[table], today)
+            days = [date.fromisoformat(d) for d in in_db]
+            archived = archived_days(read_manifest(), table, list_drive(table), in_db)
+        except (RuntimeError, ValueError) as ex:  # the caller then keeps the whole table
+            print(f"cannot tell which days of {table} are archived: {ex}", file=sys.stderr)
+            return 2
+        print(f"{TABLES[table]} {first_unarchived(days, archived, today).isoformat()}")
+        return 0
+
+    if args.restore_before:
+        table = args.restore_before[0]
+        if table not in TABLES:
+            parser.error(f"{table} is not archived here (archived: {', '.join(TABLES)})")
+        return 1 if restore_before(table, date.fromisoformat(args.restore_before[1])) else 0
 
     reach = rclone("mkdir", REMOTE)
     if reach.returncode != 0:

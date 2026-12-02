@@ -10,8 +10,11 @@
 # already has its dump there is skipped, so a second run the same day does nothing.
 #
 # The raw ticks reach Drive every morning through archive-to-drive.sh, so the
-# two jobs together cover what the database holds. Secrets in .env are not
-# copied. Restore: ./scripts/aws/migrate-db.sh restore <file.tar>
+# two jobs together cover what the database holds. So does the option chain
+# since 2 Dec 2026: the dump (--leave-archived) carries only the days that
+# archive does not hold yet, and leaves the rest to it (2.3 GB a day less).
+# Secrets in .env are not copied. Restore: ./scripts/aws/migrate-db.sh restore
+# <file.tar>, which loads the chain's earlier days back from the archive.
 #
 # Run every morning by archive-to-drive.sh (cron, 06:00 IST), right after the
 # day's market-data archive, so both backups happen together while no market is
@@ -23,6 +26,8 @@ LOG="$REPO_ROOT/logs/db-backup-$(date +%F).log"
 mkdir -p "$REPO_ROOT/logs"
 . scripts/lib/desk-common.sh
 load_env >/dev/null 2>&1 || true
+# The archive's manifest lives where the desk keeps its state (as in archive-to-drive.sh).
+export DESK_STATE_DIR
 
 REMOTE="${DB_BACKUP_REMOTE:-openfno-new:OpenFNO/database}"
 KEEP="${DB_BACKUP_KEEP:-30}"
@@ -46,7 +51,7 @@ fi
 
 # The dump reads the database through docker; nice and ionice keep the live
 # desk ahead of it. </dev/null so docker exec -i never reads this script's stdin.
-nice -n 10 ionice -c3 ./scripts/aws/migrate-db.sh dump </dev/null >>"$LOG" 2>&1 || fail "the dump did not finish"
+nice -n 10 ionice -c3 ./scripts/aws/migrate-db.sh dump --leave-archived </dev/null >>"$LOG" 2>&1 || fail "the dump did not finish"
 file="$(ls -t algotrading-*.tar 2>/dev/null | head -1)"
 [ -n "$file" ] || fail "no dump file was written"
 size="$(du -h "$file" | cut -f1)"

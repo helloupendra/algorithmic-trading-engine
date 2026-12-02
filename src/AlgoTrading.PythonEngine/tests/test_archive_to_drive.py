@@ -112,5 +112,227 @@ class ArchiveRuleTests(unittest.TestCase):
         self.assertIn('delete from live_bars where "BarStartUtc"', sql[1])
 
 
+CHAIN = "option_chain_snapshots"
+
+
+def entry(day, rows=100, size=5000, verified=True, table=CHAIN):
+    return {"table": table, "day": day, "rows": rows, "bytes": size, "verified": verified}
+
+
+class DumpLeavesArchivedDaysTests(unittest.TestCase):
+    """
+    The daily database dump (migrate-db.sh dump --leave-archived) leaves out the chain's
+    days this archive holds, from 2 Dec 2026. A day may be left out only when it is proved
+    on Drive; a restore loads them back.
+    """
+
+    def test_drive_listing_gives_the_size_of_each_days_file(self):
+        listing = [
+            {"Path": "2026/09/15/option_chain_snapshots.csv.gz", "Size": 47040839},
+            {"Path": "2026/11/30/option_chain_snapshots.csv.gz", "Size": 3639991},
+            {"Path": "recovery/x/option_chain_snapshots.csv.gz", "Size": 1},
+            {"Path": "research/2026/09/15/option_chain_snapshots.csv.gz", "Size": 2},
+        ]
+        self.assertEqual({"2026-09-15": 47040839, "2026-11-30": 3639991}, ad.drive_sizes(listing))
+
+    def test_a_day_counts_as_archived_only_when_verified_and_on_drive_at_its_size(self):
+        entries = [
+            entry("2026-11-24"),                                # verified, on Drive at its size
+            entry("2026-11-25"),                                # verified, but Drive has another size
+            entry("2026-11-26"),                                # verified, but not on this remote
+            entry("2026-11-27", verified=False),                # failed
+            entry("2026-11-28", rows=0, size=0),                # no rows: nothing to lose
+            entry("2026-11-24", table="live_ticks"),            # another table
+        ]
+        on_drive = {"2026-11-24": 5000, "2026-11-25": 4999, "2026-11-27": 5000}
+        in_db = {"2026-11-24": 100, "2026-11-25": 100, "2026-11-26": 100, "2026-11-27": 100}
+        self.assertEqual({"2026-11-24", "2026-11-28"}, ad.archived_days(entries, CHAIN, on_drive, in_db))
+
+    def test_a_day_whose_rows_changed_since_it_was_archived_stays_in_the_dump(self):
+        entries = [entry("2026-11-24"), entry("2026-11-25"), entry("2026-11-28", rows=0, size=0)]
+        on_drive = {"2026-11-24": 5000, "2026-11-25": 5000}
+        # 25 Nov gained a row after the archive; 28 Nov had none then and has some now.
+        in_db = {"2026-11-24": 100, "2026-11-25": 101, "2026-11-28": 7}
+        self.assertEqual({"2026-11-24"}, ad.archived_days(entries, CHAIN, on_drive, in_db))
+
+    def test_a_day_that_failed_and_was_archived_later_counts(self):
+        entries = [entry("2026-11-27", verified=False), entry("2026-11-27", size=6000)]
+        self.assertEqual({"2026-11-27"}, ad.archived_days(entries, CHAIN, {"2026-11-27": 6000}, {"2026-11-27": 100}))
+
+    def test_the_dump_starts_today_when_every_closed_day_is_archived(self):
+        days = [date(2026, 11, 27), date(2026, 11, 30), date(2026, 12, 2)]
+        archived = {"2026-11-27", "2026-11-30"}
+        self.assertEqual(date(2026, 12, 2), ad.first_unarchived(days, archived, date(2026, 12, 2)))
+
+    def test_the_dump_starts_at_the_first_day_not_archived_and_keeps_all_after_it(self):
+        # 28 Nov failed: it and everything after it stay in the dump, archived or not.
+        days = [date(2026, 11, 30), date(2026, 11, 27), date(2026, 11, 28)]
+        archived = {"2026-11-27", "2026-11-30"}
+        self.assertEqual(date(2026, 11, 28), ad.first_unarchived(days, archived, date(2026, 12, 2)))
+
+    def test_with_nothing_archived_the_whole_table_travels(self):
+        days = [date(2026, 9, 6), date(2026, 9, 7)]
+        self.assertEqual(date(2026, 9, 6), ad.first_unarchived(days, set(), date(2026, 12, 2)))
+
+    def test_the_days_to_load_back_are_the_verified_ones_with_rows_before_the_dumps_first(self):
+        entries = [
+            entry("2026-11-30", rows=82000),
+            entry("2026-09-15", rows=1581668),
+            entry("2026-11-28", rows=0, size=0),
+            entry("2026-11-29", verified=False),
+            entry("2026-12-02", rows=5),                         # in the dump itself
+            entry("2026-09-15", table="live_ticks"),
+        ]
+        self.assertEqual({date(2026, 9, 15): 1581668, date(2026, 11, 30): 82000},
+                         ad.days_to_restore(entries, CHAIN, date(2026, 12, 2)))
+        self.assertEqual([date(2026, 9, 15), date(2026, 11, 30)],
+                         list(ad.days_to_restore(entries, CHAIN, date(2026, 12, 2))))
+
+    def test_an_archived_header_becomes_a_quoted_column_list(self):
+        self.assertEqual('"Id", "CapturedUtc", "Underlying"', ad.copy_columns("Id,CapturedUtc,Underlying\r\n"))
+        self.assertEqual('"a""b", "c,d"', ad.copy_columns('"a""b","c,d"\n'))
+
+    def test_first_unarchived_prints_the_column_and_day(self):
+        in_db = {"2026-11-27": 100, "2026-11-30": 100}
+        with mock.patch.object(ad, "rows_by_day", return_value=in_db) as rows, \
+                mock.patch.object(ad, "read_manifest", return_value=[entry("2026-11-27"), entry("2026-11-30")]), \
+                mock.patch.object(ad, "list_drive", return_value={"2026-11-27": 5000}), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(0, ad.main(["--first-unarchived", CHAIN]))
+        self.assertEqual("CapturedUtc 2026-11-30\n", out.getvalue())
+        self.assertEqual((CHAIN, "CapturedUtc"), rows.call_args[0][:2])
+
+    def test_rows_are_counted_per_utc_day_before_today(self):
+        with mock.patch.object(ad, "psql", return_value="2026-11-27|1200\n2026-11-30|82000") as psql:
+            self.assertEqual({"2026-11-27": 1200, "2026-11-30": 82000},
+                             ad.rows_by_day(CHAIN, "CapturedUtc", date(2026, 12, 2)))
+        sql = psql.call_args[0][0]
+        self.assertIn("""("CapturedUtc" at time zone 'UTC')::date""", sql)
+        self.assertIn(""""CapturedUtc" < '2026-12-02 00:00:00+00'""", sql)
+
+    def test_first_unarchived_answers_nothing_when_drive_cannot_be_listed(self):
+        with mock.patch.object(ad, "rows_by_day", return_value={"2026-11-27": 100}), \
+                mock.patch.object(ad, "read_manifest", return_value=[entry("2026-11-27")]), \
+                mock.patch.object(ad, "list_drive", side_effect=RuntimeError("token expired")), \
+                mock.patch("sys.stdout", new_callable=io.StringIO) as out, \
+                mock.patch("sys.stderr", new_callable=io.StringIO):
+            self.assertEqual(2, ad.main(["--first-unarchived", CHAIN]))
+        self.assertEqual("", out.getvalue())
+
+    def test_a_table_the_archive_does_not_hold_is_refused(self):
+        with mock.patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
+            ad.main(["--first-unarchived", "option_history_bars"])
+
+    def test_restore_before_loads_each_day_carries_on_past_a_failure_and_resets_the_ids(self):
+        remote = [entry("2026-09-15", rows=10), entry("2026-11-30", rows=30)]
+        local = [entry("2026-11-29", rows=20)]
+        loaded = []
+
+        def restore(table, day, expected=None, skip_present=False):
+            loaded.append((table, day.isoformat(), expected, skip_present))
+            if day == date(2026, 11, 29):
+                raise SystemExit("the load took 19 row(s) of the archive's 20")
+            return True
+
+        with mock.patch.object(ad, "read_remote_manifest", return_value=remote), \
+                mock.patch.object(ad, "read_manifest", return_value=local), \
+                mock.patch.object(ad, "restore", side_effect=restore), \
+                mock.patch.object(ad, "reset_identity") as reset, \
+                mock.patch.object(ad, "say"):
+            failures = ad.restore_before(CHAIN, date(2026, 12, 2))
+        self.assertEqual(1, failures)
+        self.assertEqual([(CHAIN, "2026-09-15", 10, True), (CHAIN, "2026-11-29", 20, True),
+                          (CHAIN, "2026-11-30", 30, True)], loaded)
+        reset.assert_called_once_with(CHAIN)
+
+    def test_restore_before_with_no_manifest_anywhere_refuses(self):
+        with mock.patch.object(ad, "read_remote_manifest", return_value=[]), \
+                mock.patch.object(ad, "read_manifest", return_value=[]), \
+                mock.patch.object(ad, "restore") as restore, \
+                self.assertRaises(SystemExit):
+            ad.restore_before(CHAIN, date(2026, 12, 2))
+        restore.assert_not_called()
+
+
+class _Cat:
+    def __init__(self, data: bytes):
+        self.stdout = io.BytesIO(data)
+
+    def wait(self):
+        return 0
+
+    def kill(self):
+        pass
+
+
+class _Sink(io.BytesIO):
+    def close(self):
+        self.data = self.getvalue()
+        super().close()
+
+
+class _Load:
+    def __init__(self, args, answer=b"COPY 2\n"):
+        self.args = args
+        self.stdin = _Sink()
+        self.stdout = io.BytesIO(answer)
+
+    def wait(self):
+        return 0
+
+
+class RestoreOneDayTests(unittest.TestCase):
+    CSV = b'Id,CapturedUtc,Note\n1,2026-09-15 04:00:00+00,"two\nlines"\n2,2026-09-15 04:01:00+00,x\n'
+
+    def run_restore(self, data, answer=b"COPY 2\n", present="0", **kwargs):
+        loads = []
+
+        def popen(args, **_):
+            if args[0] == "rclone":
+                return _Cat(data)
+            loads.append(_Load(args, answer))
+            return loads[-1]
+
+        with mock.patch.object(ad.subprocess, "Popen", side_effect=popen), \
+                mock.patch.object(ad, "psql", return_value=present) as psql, \
+                mock.patch.object(ad, "say"):
+            self.sql = psql.call_args_list
+            result = ad.restore(CHAIN, date(2026, 9, 15), **kwargs)
+        return result, loads
+
+    def test_a_day_loads_into_the_columns_its_header_names_and_is_counted(self):
+        result, loads = self.run_restore(gzip.compress(self.CSV), expected=2)
+        self.assertTrue(result)
+        self.assertEqual(
+            'COPY option_chain_snapshots ("Id", "CapturedUtc", "Note") FROM STDIN WITH (FORMAT csv, HEADER)',
+            loads[0].args[-1])
+        self.assertEqual(self.CSV, loads[0].stdin.data)
+
+    def test_a_load_that_took_fewer_rows_than_the_archive_fails_and_is_taken_back(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_restore(gzip.compress(self.CSV), answer=b"COPY 1\n", expected=2)
+        self.assertIn("took 1 row(s) of the archive's 2", str(caught.exception))
+        self.assertEqual(
+            """delete from option_chain_snapshots where "CapturedUtc" >= '2026-09-15T00:00:00+00:00' """
+            """and "CapturedUtc" < '2026-09-16T00:00:00+00:00'""",
+            self.sql[-1][0][0])
+
+    def test_a_load_that_took_every_row_deletes_nothing(self):
+        self.run_restore(gzip.compress(self.CSV), expected=2)
+        self.assertFalse(any("delete" in c[0][0] for c in self.sql))
+
+    def test_a_file_that_reads_empty_loads_nothing(self):
+        with self.assertRaises(SystemExit) as caught:
+            self.run_restore(b"")
+        self.assertIn("nothing could be read", str(caught.exception))
+
+    def test_a_day_already_present_is_left_as_it_is_or_refused(self):
+        result, loads = self.run_restore(gzip.compress(self.CSV), present="5", skip_present=True)
+        self.assertFalse(result)
+        self.assertEqual([], loads)
+        with self.assertRaises(SystemExit):
+            self.run_restore(gzip.compress(self.CSV), present="5")
+
+
 if __name__ == "__main__":
     unittest.main()

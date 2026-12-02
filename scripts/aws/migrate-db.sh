@@ -8,9 +8,24 @@
 #          FYERS tokens are encrypted with. Without the keys the target could
 #          not read them and you would re-enter the FYERS app credentials.
 #
+#   ./scripts/aws/migrate-db.sh dump --leave-archived
+#       -> the same, but the hypertables in DUMP_LEAVE_ARCHIVED (default:
+#          option_chain_snapshots) carry only the days the Drive archive
+#          (scripts/archive_to_drive.py) does not hold: verified, the database
+#          still holding exactly the rows archived, and found on Drive at the
+#          recorded size. The daily backup (backup-db-to-drive.sh)
+#          uses it: the chain was 2.3 GB of a 4.9 GB dump on 2 Dec 2026, copied
+#          whole every morning although its closed days were already on Drive,
+#          one file a day. Whenever the archive cannot answer, the whole table is
+#          dumped, as without the flag. A move between servers wants the plain dump.
+#
 #   ./scripts/aws/migrate-db.sh restore <file.tar> [--wipe algotrading]
 #       -> starts the API once so the migrations create the schema, empties
 #          every table but the raw ticks, loads the dump, installs the keys.
+#          A table the dump left to the archive then has its earlier days loaded
+#          from Drive (archive_to_drive.py --restore-before). If that cannot be
+#          done, the rest stays loaded, it exits 4, and it prints the command to
+#          run once Drive can be reached.
 #
 # restore REPLACES the database. On one that holds any row it refuses, before it
 # stops anything, unless --wipe is given with the database's name. A fresh server
@@ -74,12 +89,35 @@ hypertable_columns() {
   sql "select string_agg(quote_ident(column_name), ', ' order by ordinal_position) from information_schema.columns where table_schema='public' and table_name='$1' and is_generated='NEVER'"
 }
 
+# The Drive archive's own script, with .env's ARCHIVE_REMOTE (which Drive folder
+# it is), in a subshell so nothing else of .env reaches this script.
+archive_py() {
+  ( if [ -f .env ]; then set -a; . ./.env; set +a; fi
+    python3 scripts/archive_to_drive.py "$@" )
+}
+
+# "COLUMN DAY" for a table the archive holds: every closed day before DAY is on
+# Drive. Anything else (the script failed, or answered something unreadable) is a
+# failure, and the caller dumps the whole table.
+first_unarchived() {
+  local answer
+  answer="$(archive_py --first-unarchived "$1" </dev/null | tail -1)" || return 1
+  [[ "$answer" =~ ^[A-Za-z_]+\ [0-9]{4}-[0-9]{2}-[0-9]{2}$ ]] || return 1
+  printf '%s\n' "$answer"
+}
+
 dump() {
+  local leave_archived=0
+  case "${1:-}" in
+    "") ;;
+    --leave-archived) leave_archived=1 ;;
+    *) echo "usage: $0 dump [--leave-archived]" >&2; exit 2 ;;
+  esac
   local stamp; stamp="$(date '+%Y%m%d-%H%M')"
   local work; work="$(mktemp -d)"
   # Asked for first, as an assignment: set -e does not see a failure inside a
   # `for` list, and the rows would be left out without a word.
-  local tables table columns rows
+  local tables table columns rows where from column day
   tables="$(hypertables)"
 
   # A hypertable's own (empty) table is left out of pg_dump's data too, so the
@@ -95,7 +133,19 @@ dump() {
   for table in $tables; do
     columns="$(hypertable_columns "$table")"
     printf '%s\n' "$columns" >"$work/hypertables/$table.columns"
-    db psql -U postgres -d "$DB_NAME" -v ON_ERROR_STOP=1 -c "COPY (SELECT $columns FROM public.\"$table\") TO STDOUT" \
+    where=""
+    if [ "$leave_archived" = 1 ] && [[ ",${DUMP_LEAVE_ARCHIVED:-option_chain_snapshots}," == *",$table,"* ]]; then
+      if from="$(first_unarchived "$table")"; then
+        read -r column day <<<"$from"
+        where=" WHERE \"$column\" >= '$day 00:00:00+00'"
+        # What the restore needs to fetch the rest: the first day in here, and its column.
+        printf '%s %s\n' "$day" "$column" >"$work/hypertables/$table.archived-before"
+        say "  hypertable $table: the days before $day are on Drive in the archive, verified; this carries $day on"
+      else
+        say "  hypertable $table: the archive could not say which days it holds, so the whole table is dumped"
+      fi
+    fi
+    db psql -U postgres -d "$DB_NAME" -v ON_ERROR_STOP=1 -c "COPY (SELECT $columns FROM public.\"$table\"$where) TO STDOUT" \
       | gzip -1 >"$work/hypertables/$table.copy.gz"
     # COPY's text format is one line a row, so this is the number that left.
     rows="$(gzip -dc "$work/hypertables/$table.copy.gz" | wc -l | tr -d ' ')"
@@ -202,7 +252,8 @@ restore() {
   db pg_restore -U postgres -d "$DB_NAME" --data-only --disable-triggers --no-owner < "$work/algotrading.dump" \
     || restore_failed "pg_restore reported errors (above)."
 
-  local file table columns want answer got
+  local file table columns want answer got marker day
+  local -a not_loaded=()
   if [ -d "$work/hypertables" ]; then
     for file in "$work"/hypertables/*.copy.gz; do
       [ -f "$file" ] || continue
@@ -215,6 +266,18 @@ restore() {
       [ "$got" = "$want" ] || restore_failed "the hypertable $table took '$got' row(s) of the dump's $want."
       say "  hypertable $table: $got row(s), as many as the dump holds"
     done
+    # A daily backup (dump --leave-archived) left these tables' earlier days on
+    # Drive, one file a day: they come from there, each counted against the
+    # archive's manifest. Not reaching Drive does not undo what is loaded, but the
+    # restore is then not whole, and it ends saying so.
+    for marker in "$work"/hypertables/*.archived-before; do
+      [ -f "$marker" ] || continue
+      table="$(basename "$marker" .archived-before)"
+      read -r day _ <"$marker"
+      say "  hypertable $table: loading the days before $day from the Drive archive ..."
+      archive_py --restore-before "$table" "$day" </dev/null \
+        || not_loaded+=("python3 scripts/archive_to_drive.py --restore-before $table $day")
+    done
   else
     say "  WARNING: this dump has no hypertables folder: it was made before they were carried, so their rows are NOT in it"
   fi
@@ -224,11 +287,20 @@ restore() {
     mkdir -p "$KEYS_DIR"; cp "$work/DataProtection-Keys"/*.xml "$KEYS_DIR"/; chmod 600 "$KEYS_DIR"/*.xml
     say "data protection keys installed at $KEYS_DIR"
   fi
+  if [ "${#not_loaded[@]}" -gt 0 ]; then
+    {
+      printf '\nRESTORE NOT WHOLE: everything in the dump is loaded, but some days the dump left to the Drive archive are not (above).\n'
+      printf 'The desk can run; those days of history are missing until this is run (from %s, with Drive reachable):\n' "$REPO_ROOT"
+      printf '  %s\n' "${not_loaded[@]}"
+      printf 'It loads only the days still missing, so it can be run again.\n'
+    } >&2
+    exit 4
+  fi
   say "done. Start the desk:  sudo systemctl start algotrading-desk   then  ./scripts/status.sh"
 }
 
 case "${1:-}" in
-  dump) dump;;
+  dump) shift; dump "$@";;
   restore) shift; restore "$@";;
-  *) echo "usage: $0 dump | restore <file.tar> [--wipe $DB_NAME]" >&2; exit 2;;
+  *) echo "usage: $0 dump [--leave-archived] | restore <file.tar> [--wipe $DB_NAME]" >&2; exit 2;;
 esac

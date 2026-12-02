@@ -5,7 +5,10 @@
 #   - restore refuses a database with data, before it stops anything, unless
 #     --wipe is given with the database's name; a fresh one needs no flag;
 #   - a failed pg_restore or hypertable load exits non-zero and never says "done";
-#   - dump carries the hypertables' rows, and restore loads and counts them.
+#   - dump carries the hypertables' rows, and restore loads and counts them;
+#   - dump --leave-archived (the daily backup, 2 Dec 2026) carries only the days
+#     the Drive archive does not hold, the whole table whenever the archive cannot
+#     answer, and restore loads the rest back from the archive, or says it did not.
 # This proves the script's decisions, not PostgreSQL's behaviour: its header says
 # what has and has not been run against a real TimescaleDB.
 # Run: bash scripts/tests/migrate-db.test.sh
@@ -56,7 +59,8 @@ case "$query" in
     printf '%s' "${FAKE_HOLDING:-}"; [ -z "${FAKE_HOLDING:-}" ] || echo ;;
   *timescaledb_information.hypertables*)
     if [ -n "${FAKE_HYPERTABLES_FAIL:-}" ]; then echo "ERROR: boom" >&2; exit 3; fi
-    printf '%s\n' option_history_bars mf_nav ;;
+    # shellcheck disable=SC2086  # a list of names
+    printf '%s\n' ${FAKE_HYPERTABLES:-option_history_bars mf_nav} ;;
   *information_schema.columns*) echo '"BarStartUtc", "Close"' ;;
   *string_agg*) echo 'app_user, candles, option_history_bars' ;;
   TRUNCATE*) echo "TRUNCATE" >>"$CALLS" ;;
@@ -70,7 +74,21 @@ case "$query" in
   *) echo "unexpected sql: $query" >>"$CALLS"; exit 9 ;;
 esac
 EOF
-chmod +x "$WORK/bin/sudo" "$WORK/bin/docker"
+# The Drive archive (scripts/archive_to_drive.py): which day the dump may start
+# at, and loading the days before it back.
+cat >"$WORK/bin/python3" <<'EOF'
+#!/usr/bin/env bash
+echo "python3 $* remote=${ARCHIVE_REMOTE:-}" >>"$CALLS"
+case "$*" in
+  *--first-unarchived*)
+    if [ -n "${FAKE_ARCHIVE_FAILS:-}" ]; then echo "cannot list the archive" >&2; exit 2; fi
+    printf '%s\n' "${FAKE_FIRST_UNARCHIVED:-CapturedUtc 2026-12-02}" ;;
+  *--restore-before*) echo "loading archived days"; exit "${FAKE_RESTORE_BEFORE_RC:-0}" ;;
+  *) exit 9 ;;
+esac
+EOF
+echo "ARCHIVE_REMOTE=test-drive:archive" >"$WORK/repo/.env"
+chmod +x "$WORK/bin/sudo" "$WORK/bin/docker" "$WORK/bin/python3"
 
 script() {  # arguments for migrate-db.sh; prints stdout and stderr, then rc=
   rc=0
@@ -94,10 +112,43 @@ check "each hypertable's rows, through a query that reads the chunks" \
 check "and how many left, for the restore to compare" "$(test "$(cat "$WORK/unpacked/hypertables/mf_nav.rows")" = 2; echo $?)"
 check "raw ticks and the hypertables' own empty tables are left out of pg_dump's data" \
   "$(grep -q 'pg_dump .*--exclude-table-data=live_ticks --exclude-table-data=market_ticks --exclude-table-data=option_history_bars --exclude-table-data=mf_nav' "$CALLS"; echo $?)"
+check "a plain dump asks the archive nothing and leaves nothing out" \
+  "$(! called python3 && ! ls "$WORK"/unpacked/hypertables/*.archived-before >/dev/null 2>&1 && ! called WHERE; echo $?)"
 rm -f "$WORK"/repo/algotrading-*.tar
 out="$(FAKE_HYPERTABLES_FAIL=1 script dump)"
 check "a hypertable list it cannot read fails the dump, rather than leaving their rows out" \
   "$(! says "$out" '^rc=0' && ! ls "$WORK"/repo/algotrading-*.tar >/dev/null 2>&1; echo $?)"
+out="$(script dump --everything)"
+check "an unknown dump flag is a usage error" "$(says "$out" '^rc=2' && says "$out" 'usage: .* dump \[--leave-archived\]'; echo $?)"
+
+echo "dump --leave-archived (the daily backup)"
+fresh; out="$(DUMP_LEAVE_ARCHIVED=mf_nav script dump --leave-archived)"
+TAR="$(ls "$WORK"/repo/algotrading-*.tar 2>/dev/null | head -1)"
+mkdir "$WORK/leave" && tar -xf "$TAR" -C "$WORK/leave" && mv "$TAR" "$WORK/leave.tar"
+check "it finishes" "$(says "$out" '^rc=0'; echo $?)"
+check "it asks the archive, with the Drive folder from .env" \
+  "$(called 'python3 scripts/archive_to_drive.py --first-unarchived mf_nav remote=test-drive:archive'; echo $?)"
+check "the table carries only the days from the first one the archive does not hold" \
+  "$(called "copy-out COPY (SELECT \"BarStartUtc\", \"Close\" FROM public.\"mf_nav\" WHERE \"CapturedUtc\" >= '2026-12-02 00:00:00+00') TO STDOUT"; echo $?)"
+check "and writes down that day and column for the restore" \
+  "$(test "$(cat "$WORK/leave/hypertables/mf_nav.archived-before")" = '2026-12-02 CapturedUtc'; echo $?)"
+check "a table not named stays whole, and the archive is not asked about it" \
+  "$(called 'copy-out COPY (SELECT "BarStartUtc", "Close" FROM public."option_history_bars") TO STDOUT' && ! called 'first-unarchived option_history_bars' && ! test -f "$WORK/leave/hypertables/option_history_bars.archived-before"; echo $?)"
+check "said in the log" "$(says "$out" 'hypertable mf_nav: the days before 2026-12-02 are on Drive'; echo $?)"
+rm -f "$WORK"/repo/algotrading-*.tar
+fresh; out="$(FAKE_HYPERTABLES='option_chain_snapshots option_history_bars' script dump --leave-archived)"
+check "by default the option chain is the table left to the archive" \
+  "$(called 'first-unarchived option_chain_snapshots' && ! called 'first-unarchived option_history_bars' && called 'FROM public."option_chain_snapshots" WHERE'; echo $?)"
+rm -f "$WORK"/repo/algotrading-*.tar
+fresh; out="$(DUMP_LEAVE_ARCHIVED=mf_nav FAKE_ARCHIVE_FAILS=1 script dump --leave-archived)"
+TAR="$(ls "$WORK"/repo/algotrading-*.tar 2>/dev/null | head -1)"
+check "an archive that cannot answer: the whole table is dumped, and it says so" \
+  "$(says "$out" '^rc=0' && ! called WHERE && says "$out" 'whole table is dumped' && ! tar -tf "$TAR" | grep -q archived-before; echo $?)"
+rm -f "$WORK"/repo/algotrading-*.tar
+fresh; out="$(DUMP_LEAVE_ARCHIVED=mf_nav FAKE_FIRST_UNARCHIVED="CapturedUtc 2026-12-02'; DROP TABLE x; --" script dump --leave-archived)"
+check "an answer it cannot read: the whole table, nothing of it in the query" \
+  "$(says "$out" '^rc=0' && ! called WHERE && ! called DROP; echo $?)"
+rm -f "$WORK"/repo/algotrading-*.tar
 
 ( cd "$WORK/unpacked" && tar -cf "$WORK/good.tar" . )
 mkdir "$WORK/oldstyle" && cp "$WORK/unpacked/algotrading.dump" "$WORK/oldstyle/"
@@ -148,6 +199,20 @@ check "a hypertable that took fewer rows than the dump: non-zero, and no 'done'"
 echo "A dump from before hypertables were carried"
 fresh; out="$(script restore "$WORK/old.tar")"
 check "loads, and says plainly their rows are not in it" "$(says "$out" '^rc=0' && says "$out" 'WARNING: this dump has no hypertables folder' && ! called copy-in; echo $?)"
+
+echo "A dump that left days to the Drive archive"
+fresh; out="$(script restore "$WORK/leave.tar")"
+check "loads, then the earlier days from the archive, with its Drive folder" \
+  "$(says "$out" '^rc=0' && says "$out" 'say: done' && called 'python3 scripts/archive_to_drive.py --restore-before mf_nav 2026-12-02 remote=test-drive:archive'; echo $?)"
+order="$(grep -nE '^(pg_restore|copy-in|python3)' "$CALLS" | cut -d: -f2 | cut -d' ' -f1 | uniq | tr '\n' ' ')"
+check "after the dump's own rows" "$(test "$order" = 'pg_restore copy-in python3 '; echo $?)"
+check "and only for the table it left out" "$(test "$(grep -c '^python3' "$CALLS")" = 1; echo $?)"
+fresh; out="$(FAKE_RESTORE_BEFORE_RC=1 script restore "$WORK/leave.tar")"
+check "Drive out of reach: exit 4, and no 'done'" "$(says "$out" '^rc=4' && says "$out" 'RESTORE NOT WHOLE' && ! says "$out" 'say: done'; echo $?)"
+check "with the command to run later" "$(says "$out" '^  python3 scripts/archive_to_drive.py --restore-before mf_nav 2026-12-02$'; echo $?)"
+check "the rest stays loaded and the keys installed" "$(called copy-in && says "$out" 'keys installed'; echo $?)"
+fresh; out="$(script restore "$WORK/good.tar")"
+check "a plain dump's restore asks the archive nothing" "$(says "$out" '^rc=0' && ! called python3; echo $?)"
 
 echo "Arguments"
 out="$(script restore /no/such/file.tar)"

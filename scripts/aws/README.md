@@ -103,7 +103,7 @@ Google Drive, outside AWS, refreshed every morning by `archive-to-drive.sh`:
 
 | What | On Drive | Kept |
 |---|---|---|
-| The database: every table but the raw ticks, with the data-protection keys (`backup-db-to-drive.sh`) | `openfno-new:OpenFNO/database/algotrading-<stamp>.tar` | newest 30 |
+| The database: every table but the raw ticks, with the data-protection keys (`backup-db-to-drive.sh`). Since 2 Dec 2026 the option chain in it starts at the first day the archive below does not hold (`migrate-db.sh dump --leave-archived`), so the dump is about 2.3 GB smaller | `openfno-new:OpenFNO/database/algotrading-<stamp>.tar` | newest 30 |
 | Raw ticks, chain snapshots and live bars, one folder per day (`archive_to_drive.py`) | `ARCHIVE_REMOTE/YYYY/MM/DD/` | all |
 | `.env`, `appsettings.Local.json`, `rclone.conf`, the tunnel token, the systemd units, the crontab, the pager, the broker's `.env` and database — encrypted (`backup-config-to-drive.sh`) | `openfno-new:OpenFNO/config/config-<stamp>.tar.enc` | newest 30 |
 | Code | GitHub: `algorithmic-trading-engine`, `openfno-broker` | — |
@@ -135,7 +135,13 @@ Then, in the new account:
    `tar -xf config/openfno-pager.tar -C ~`, then `sudo cp` its unit and
    `algotrading-sentinel.service` from `config/etc/systemd/` to
    `/etc/systemd/system/`, `sudo systemctl daemon-reload`, `enable --now` both.
-4. Restore the database as in section 3 and start the desk.
+4. Restore the database as in section 3 and start the desk. A daily dump left
+   the option chain's archived days on Drive: the restore loads them from
+   `ARCHIVE_REMOTE` (so `.env` and `rclone.conf` from step 3 must be in place
+   first), one day at a time, each counted against the archive's manifest. If
+   Drive cannot be reached it says `RESTORE NOT WHOLE`, exits 4 with everything
+   else loaded, and prints the `archive_to_drive.py --restore-before` command to
+   run later; the desk can start meanwhile.
 5. The broker: `git clone` `openfno-broker`, copy `config/broker/.env` in, start
    it as before (`docker compose`), then load its data:
    `docker exec -i openfno-broker-postgres-1 pg_restore -U <user> -d <db> --clean < config/broker-db.dump`.
