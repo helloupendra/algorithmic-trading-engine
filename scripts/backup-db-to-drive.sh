@@ -12,9 +12,10 @@
 # The raw ticks reach Drive every morning through archive-to-drive.sh, so the
 # two jobs together cover what the database holds. So does the option chain
 # since 2 Dec 2026: the dump (--leave-archived) carries only the days that
-# archive does not hold yet, and leaves the rest to it (2.3 GB a day less).
+# archive does not hold yet, and leaves the rest to it (2.3 GB a day less). The
+# 200-level depth (dhan_depth200_updates) is left to the archive the same way.
 # Secrets in .env are not copied. Restore: ./scripts/aws/migrate-db.sh restore
-# <file.tar>, which loads the chain's earlier days back from the archive.
+# <file.tar>, which loads those tables' earlier days back from the archive.
 #
 # Run every morning by archive-to-drive.sh (cron, 06:00 IST), right after the
 # day's market-data archive, so both backups happen together while no market is

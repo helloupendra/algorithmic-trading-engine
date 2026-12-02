@@ -90,17 +90,21 @@ RETRY_WAIT_SECONDS = int(os.environ.get("ARCHIVE_RETRY_WAIT_SECONDS", "90"))
 #: run_pnl_minutes is each live run's P&L at every minute (from 2026-09-28).
 #: It is not market data, but it is the only record of what each run card
 #: showed minute by minute, and the owner keeps every datum.
+#: dhan_depth200_updates is the NIFTY future's 200-level order book (from
+#: Dec 2026), recorded nowhere else.
 TABLES: Dict[str, str] = {
     "live_ticks": "ReceivedUtc",
     "option_chain_snapshots": "CapturedUtc",
     "live_bars": "BarStartUtc",
     "run_pnl_minutes": "AtUtc",
+    "dhan_depth200_updates": "ReceivedUtc",
 }
 
-#: Tables that are TimescaleDB hypertables, freed with drop_chunks; the rest
-#: with a DELETE of the day. option_chain_snapshots became one, with one-day
-#: chunks, on 31 Oct 2026 (scripts/compress_option_chain.py).
-HYPERTABLES = {"live_ticks", "market_ticks", "option_chain_snapshots"}
+#: Tables that are TimescaleDB hypertables with one-day chunks, found by their
+#: chunks and freed with drop_chunks; the rest with a DELETE of the day.
+#: option_chain_snapshots became one on 31 Oct 2026 (scripts/compress_option_chain.py),
+#: dhan_depth200_updates was created as one (migration DhanDepth200Updates).
+HYPERTABLES = {"live_ticks", "market_ticks", "option_chain_snapshots", "dhan_depth200_updates"}
 
 #: What --drop-older-than frees, once a day is verified on Drive: the raw ticks
 #: only, by default. The chain, the bars and the runs' P&L minutes stay on the
@@ -494,8 +498,13 @@ def list_drive(table: str) -> Dict[str, int]:
 
 
 def reset_identity(table: str) -> None:
-    """After rows came in with their own ids, the next id the table gives is past them."""
-    sequence = psql(f"select pg_get_serial_sequence('{table}', 'Id')")
+    """
+    After rows came in with their own ids, the next id the table gives is past them.
+    A table without an "Id" column (dhan_depth200_updates is keyed by instrument,
+    time, side and sequence) has no sequence to move.
+    """
+    sequence = psql(f"select pg_get_serial_sequence('{table}', 'Id') from information_schema.columns "
+                    f"where table_schema = 'public' and table_name = '{table}' and column_name = 'Id'")
     if sequence:
         psql(f"select setval('{sequence}', (select coalesce(max(\"Id\"), 0) from {table}) + 1, false)")
 

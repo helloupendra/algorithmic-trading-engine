@@ -34,6 +34,12 @@ empty-table downgrade/re-upgrade while preserving a pre-existing account. Each
 run creates and drops a uniquely named database. This does not claim that every
 historical destructive migration can be reversed with production data.
 
+The same server also checks the 200-level depth table (`DhanDepth200StoreTests`):
+the migration leaves `dhan_depth200_updates` a hypertable of one-day chunks, a
+batch stored twice is stored once, a book is rebuilt from its snapshot and
+changes, and the read and the size query give the same answers after the day's
+chunk is compressed.
+
 `OPENFNO_TEST_REDIS` runs the actual Redis consumer-group implementation against a
 disposable Redis 7 server: failed delivery, replacement-consumer reclaim, successful
 acknowledgement and malformed-message dead-letter handling. It owns only random

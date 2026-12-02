@@ -2067,6 +2067,90 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("dhan_cas_packets", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanDepth200Update", b =>
+                {
+                    b.Property<long>("SecurityId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("ReceivedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Side")
+                        .HasMaxLength(3)
+                        .HasColumnType("character varying(3)");
+
+                    b.Property<long>("Seq")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("BestPricePaise")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("BestQuantity")
+                        .HasColumnType("integer");
+
+                    b.Property<short>("Connection")
+                        .HasColumnType("smallint");
+
+                    b.Property<int?>("EdgePricePaise")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("ExchangeSegment")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<short>("Levels")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.PrimitiveCollection<int[]>("Orders")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
+                    b.PrimitiveCollection<int[]>("PricesPaise")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
+                    b.PrimitiveCollection<int[]>("Quantities")
+                        .IsRequired()
+                        .HasColumnType("integer[]");
+
+                    b.Property<byte[]>("Raw")
+                        .HasColumnType("bytea");
+
+                    b.Property<int?>("ReasonCode")
+                        .HasColumnType("integer");
+
+                    b.Property<short?>("ResponseCode")
+                        .HasColumnType("smallint");
+
+                    b.Property<DateOnly>("SessionDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Symbol")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long>("TotalOrders")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("TotalQuantity")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("SecurityId", "ReceivedUtc", "Side", "Seq");
+
+                    b.ToTable("dhan_depth200_updates", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanMarketMover", b =>
                 {
                     b.Property<long>("Id")

@@ -74,6 +74,9 @@ public class DhanSettings
     /// <summary>Recording NSE's closing auction from Dhan's CAS feed (₹999 plan).</summary>
     public DhanCasSettings Cas { get; set; } = new();
 
+    /// <summary>Recording one instrument's 200-level market depth all session (₹999 plan).</summary>
+    public DhanDepth200Settings Depth200 { get; set; } = new();
+
     /// <summary>Recording Dhan's news headlines (₹999 plan).</summary>
     public DhanNewsSettings News { get; set; } = new();
 
@@ -136,6 +139,36 @@ public class DhanCasSettings
     /// dropped right after it is reconnected without them. False leaves them out.
     /// </summary>
     public bool SubscribeIndices { get; set; } = true;
+}
+
+/// <summary>"Dhan:Depth200" in configuration.</summary>
+public class DhanDepth200Settings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_DEPTH200_ENABLED=true in .env on the server).
+    /// The recorder holds one of the client id's five Dhan sockets all session:
+    /// only the one host that records turns it on.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// The index whose near-month NSE future is recorded. One instrument: Dhan
+    /// streams 200-level depth for one instrument per socket, and the recorder
+    /// holds one socket.
+    /// </summary>
+    public string Underlying { get; set; } = "NIFTY";
+
+    /// <summary>Seconds between two snapshots of a side; the changes in between are rebuilt from the last one.</summary>
+    public int SnapshotEverySeconds { get; set; } = 60;
+
+    /// <summary>
+    /// At most one stored row a side per this many milliseconds; 0 stores every
+    /// packet that changed the book. A row is the net change since the last
+    /// stored one, so the book at every stored moment stays exact; only the
+    /// states in between are skipped. The knob for a feed busier than the disk
+    /// should take (docs/modules/dhan_connector.md, "200-level depth").
+    /// </summary>
+    public int MinIntervalMs { get; set; }
 }
 
 /// <summary>"Dhan:ChainPoller" in configuration.</summary>

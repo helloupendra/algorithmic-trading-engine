@@ -39,10 +39,12 @@ class ArchiveRuleTests(unittest.TestCase):
             {"table": "option_chain_snapshots", "day": "2026-09-10", "verified": True},
             {"table": "live_bars", "day": "2026-09-10", "verified": True},
             {"table": "run_pnl_minutes", "day": "2026-09-10", "verified": True},
+            {"table": "dhan_depth200_updates", "day": "2026-09-10", "verified": True},
             {"table": "live_ticks", "day": "2026-09-11", "verified": True},
             {"table": "option_chain_snapshots", "day": "2026-09-11", "verified": False},
             {"table": "live_bars", "day": "2026-09-11", "verified": True},
             {"table": "run_pnl_minutes", "day": "2026-09-11", "verified": True},
+            {"table": "dhan_depth200_updates", "day": "2026-09-11", "verified": True},
         ]
         verified = ad.verified_days(entries)
         self.assertEqual([date(2026, 9, 10)],
@@ -88,6 +90,25 @@ class ArchiveRuleTests(unittest.TestCase):
     def test_rows_are_counted_with_quoted_newlines(self):
         raw = b'Id,RawPayload\n1,"{""a"":\n1}"\n2,plain\n'
         self.assertEqual(2, ad.count_csv_rows(io.BytesIO(gzip.compress(raw))))
+
+    def test_the_200_level_depth_is_archived_a_day_at_a_time_and_kept_on_the_server(self):
+        # Recorded nowhere else: every day goes to Drive, found by its one-day chunks,
+        # and nothing frees it unless ARCHIVE_DROP_TABLES names it.
+        self.assertEqual("ReceivedUtc", ad.TABLES["dhan_depth200_updates"])
+        self.assertIn("dhan_depth200_updates", ad.HYPERTABLES)
+        self.assertNotIn("dhan_depth200_updates", ad.DROP_TABLES)
+        with mock.patch.object(ad, "psql", return_value="2026-12-07\n2026-12-08") as psql:
+            days = ad.days_with_rows("dhan_depth200_updates", "ReceivedUtc", set(), None,
+                                     datetime(2026, 12, 9, 1, 0, tzinfo=timezone.utc))
+        self.assertEqual([date(2026, 12, 7), date(2026, 12, 8)], days)
+        self.assertIn("hypertable_name = 'dhan_depth200_updates'", psql.call_args[0][0])
+
+    def test_a_table_without_an_id_column_has_no_identity_to_reset(self):
+        sql = []
+        with mock.patch.object(ad, "psql", side_effect=lambda q: sql.append(q) or ""):
+            ad.reset_identity("dhan_depth200_updates")
+        self.assertEqual(1, len(sql))                       # asked, found no sequence, moved nothing
+        self.assertIn("column_name = 'Id'", sql[0])
 
     def test_market_ticks_is_freed_but_never_archived(self):
         # It is a second copy of live_ticks; one copy on Drive is enough.

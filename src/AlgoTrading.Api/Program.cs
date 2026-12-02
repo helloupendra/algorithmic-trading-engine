@@ -380,6 +380,9 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.ForecastScheduler>();
 // NSE's closing auction from Dhan's CAS feed: `python -m market_data.live.dhan_cas`
 // from 15:28 to 15:42 IST on trading days from 7 Dec 2026, off unless Dhan:Cas:Enabled.
 builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanCasScheduler>();
+// Dhan's 200-level depth of the NIFTY near-month future: `python -m market_data.live.dhan_depth`
+// from the open to the derivatives close on trading days, off unless Dhan:Depth200:Enabled.
+builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanDepth200Scheduler>();
 // Dhan's news headlines and market movers (₹999 plan), REST through the rate gate,
 // each off unless Dhan:News:Enabled / Dhan:Movers:Enabled; their Ira sections too.
 builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanNewsService>();

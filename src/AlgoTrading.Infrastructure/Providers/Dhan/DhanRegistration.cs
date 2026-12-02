@@ -31,6 +31,8 @@ public static class DhanRegistration
                 s.ChainPoller.Enabled = poll;
             if (bool.TryParse(configuration["DHAN_CAS_ENABLED"], out bool cas) && section.GetSection("Cas")["Enabled"] is null)
                 s.Cas.Enabled = cas;
+            if (bool.TryParse(configuration["DHAN_DEPTH200_ENABLED"], out bool depth) && section.GetSection("Depth200")["Enabled"] is null)
+                s.Depth200.Enabled = depth;
             if (bool.TryParse(configuration["DHAN_NEWS_ENABLED"], out bool news) && section.GetSection("News")["Enabled"] is null)
                 s.News.Enabled = news;
             if (bool.TryParse(configuration["DHAN_MOVERS_ENABLED"], out bool movers) && section.GetSection("Movers")["Enabled"] is null)
@@ -95,6 +97,14 @@ public static class DhanRegistration
         services.AddScoped<DhanCasUniverseBuilder>();
         services.AddScoped<DhanCasStore>();
         services.AddSingleton<DhanCasState>();
+
+        // The 200-level depth recorder's halves inside the API: which contract it
+        // records today and where its rows go. The socket is a Python process the
+        // API starts at the open on trading days (DhanDepth200Scheduler), off
+        // unless Dhan:Depth200:Enabled.
+        services.AddScoped<DhanDepth200Contracts>();
+        services.AddScoped<DhanDepth200Store>();
+        services.AddSingleton<DhanDepth200State>();
 
         // News headlines and market movers (₹999 plan), REST through the rate
         // gate; the hosted loops that call them are in the API, off unless

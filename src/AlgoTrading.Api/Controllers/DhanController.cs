@@ -480,6 +480,161 @@ public class DhanController : ControllerBase
     }
 
     /// <summary>
+    /// The 200-level depth recorder: whether it is on, today's plan (which
+    /// contract, when, how many starts), what its last process did, what today
+    /// has stored, and the table's size on disk by day.
+    /// </summary>
+    [HttpGet("depth200")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> Depth200Status(
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromServices] IMarketSessionService sessions,
+        [FromServices] DhanDepth200Contracts contracts,
+        [FromServices] DhanDepth200State state,
+        [FromServices] DhanDepth200Store store,
+        CancellationToken cancellationToken)
+    {
+        var depth = settings.CurrentValue.Depth200;
+        var today = AlgoTrading.Infrastructure.Services.IstTime.DateOf(DateTime.UtcNow);
+        var plan = await AlgoTrading.Api.Services.DhanDepth200Scheduler.PlanForAsync(sessions, contracts, depth.Underlying, today, cancellationToken);
+        var counts = await store.CountsAsync(today, cancellationToken);
+        var chunks = await store.ChunkSizesAsync(cancellationToken);
+
+        static string Ist(DateTime utc) => AlgoTrading.Infrastructure.Services.IstTime.ToIst(utc).ToString("HH:mm", CultureInfo.InvariantCulture);
+        return Ok(new
+        {
+            enabled = depth.Enabled,
+            underlying = depth.Underlying,
+            snapshotEverySeconds = depth.SnapshotEverySeconds,
+            minIntervalMs = depth.MinIntervalMs,
+            today,
+            tradingDay = plan is not null,
+            legs = plan?.Legs.Select(l =>
+            {
+                var record = state.Leg(today, l.Contract.SecurityId);
+                return new
+                {
+                    symbol = l.Contract.Symbol,
+                    segment = l.Contract.Segment,
+                    securityId = l.Contract.SecurityId,
+                    expiry = l.Contract.Expiry,
+                    fromIst = Ist(l.FromUtc),
+                    untilIst = Ist(l.UntilUtc),
+                    starts = record.Starts,
+                    running = record.Running,
+                    done = record.Done,
+                };
+            }),
+            warnings = plan?.Warnings ?? [],
+            stoppedForToday = state.StoppedBecause(today),
+            lastOutcome = state.LastOutcome,
+            lastEndedUtc = state.LastEndedUtc,
+            storedToday = new { symbol = counts.Symbol, rows = counts.Rows, firstUtc = counts.FirstUtc, lastUtc = counts.LastUtc },
+            disk = chunks.Select(c => new
+            {
+                day = DateOnly.FromDateTime(c.DayStartUtc),
+                compressed = c.Compressed,
+                totalMb = Mb(c.TotalBytes),
+                beforeCompressionMb = Mb(c.BeforeCompressionBytes),
+                afterCompressionMb = Mb(c.AfterCompressionBytes),
+            }),
+        });
+
+        static double? Mb(long? bytes) => bytes is { } b ? Math.Round(b / 1e6, 1) : null;
+    }
+
+    /// <summary>
+    /// One instrument's depth for a time range: each side's book as it stood at
+    /// <paramref name="from"/> (rebuilt from the snapshot before it, and whether
+    /// every step checked out), then every stored row after it up to
+    /// <paramref name="to"/> in order. Prices in rupees. A footprint chart reads
+    /// one bar this way: the book at its open, and each change inside it.
+    /// </summary>
+    /// <param name="securityId">Dhan's id of the instrument; the last one recorded when left out.</param>
+    /// <param name="from">ISO 8601 with a zone; a minute before <paramref name="to"/> when left out.</param>
+    /// <param name="to">ISO 8601 with a zone; now when left out.</param>
+    /// <param name="maxRows">At most this many rows (default 5,000, up to 50,000); <c>truncated</c> says when there were more.</param>
+    [HttpGet("depth200/range")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> Depth200Range(
+        [FromServices] DhanDepth200Store store,
+        [FromQuery] long? securityId,
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
+        [FromQuery] int maxRows = 5000,
+        CancellationToken cancellationToken = default)
+    {
+        var toUtc = (to ?? DateTimeOffset.UtcNow).UtcDateTime;
+        var fromUtc = (from ?? to?.AddMinutes(-1) ?? DateTimeOffset.UtcNow.AddMinutes(-1)).UtcDateTime;
+        if (fromUtc > toUtc) return BadRequest(new { message = "from is after to." });
+        if (toUtc - fromUtc > TimeSpan.FromDays(1)) return BadRequest(new { message = "At most one day per read." });
+
+        var id = securityId ?? await store.LatestSecurityIdAsync(cancellationToken);
+        if (id is null) return NotFound(new { message = "No depth has been recorded yet." });
+
+        var range = await store.ReadAsync(id.Value, fromUtc, toUtc, Math.Clamp(maxRows, 1, 50_000), cancellationToken);
+        return Ok(new
+        {
+            securityId = range.SecurityId,
+            symbol = range.Symbol,
+            fromUtc = range.FromUtc,
+            toUtc = range.ToUtc,
+            book = new { bid = BookJson(range.Bid), ask = BookJson(range.Ask) },
+            updates = range.Updates.Select(u => new
+            {
+                receivedUtc = u.ReceivedUtc,
+                side = u.Side,
+                kind = u.Kind,
+                seq = u.Seq,
+                connection = u.Connection,
+                levels = u.PricesPaise.Select((p, i) => new[] { Rupees(p), u.Quantities[i], u.Orders[i] }),
+                best = u.BestPricePaise is { } best ? Rupees(best) : (decimal?)null,
+                bestQuantity = u.BestQuantity,
+                edge = u.EdgePricePaise is { } edge ? Rupees(edge) : (decimal?)null,
+                depth = u.Levels,
+                totalQuantity = u.TotalQuantity,
+                totalOrders = u.TotalOrders,
+                note = u.Note,
+                reason = u.ReasonCode,
+            }),
+            truncated = range.Truncated,
+            nextFromUtc = range.Truncated && range.Updates.Count > 0 ? range.Updates[^1].ReceivedUtc : (DateTime?)null,
+        });
+
+        static decimal Rupees(int paise) => paise / 100m;
+
+        static object? BookJson(DhanDepth200Book? book) => book is null ? null : new
+        {
+            snapshotUtc = book.SnapshotUtc,
+            throughUtc = book.ThroughUtc,
+            changesApplied = book.ChangesApplied,
+            verified = book.Verified,
+            problem = book.Problem,
+            levels = book.BestFirst().Select(l => new[] { Rupees(l.PricePaise), l.Quantity, l.Orders }),
+        };
+    }
+
+    /// <summary>
+    /// The depth recorder's rows, a couple of seconds' worth at a time. A batch
+    /// that does not validate is refused whole; one posted again stores nothing new.
+    /// </summary>
+    [HttpPost("depth200/rows")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    [RequestSizeLimit(32 * 1024 * 1024)]
+    public async Task<IActionResult> Depth200Rows([FromBody] DhanDepth200Batch? batch, [FromServices] DhanDepth200Store store, CancellationToken cancellationToken)
+    {
+        if (batch is null) return BadRequest(new { message = "No batch." });
+        try
+        {
+            return Ok(new { stored = await store.StoreAsync(batch, cancellationToken) });
+        }
+        catch (DhanDepth200BatchException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
     /// The latest Dhan headlines recorded, newest first, each with why the owner
     /// hears about it (watchlist, F&amp;O, index) or null when he does not.
     /// </summary>

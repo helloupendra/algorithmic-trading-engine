@@ -301,7 +301,7 @@ public sealed record ForecastRunResult(string? Failure, string? LastLine)
 /// its output drained into the API log, and stopped after a time limit. The
 /// forecasts' issue and score jobs use it, and so does the news scorer
 /// (<see cref="NewsScoringScheduler"/>). <see cref="RunModuleAsync"/> runs any
-/// other engine module the same way (the Dhan closing-auction recorder).
+/// other engine module the same way (the Dhan closing-auction and depth recorders).
 /// </summary>
 /// <remarks>
 /// The environment is the runners': <c>PYTHONPATH</c> is the engine
@@ -347,7 +347,8 @@ public sealed class ForecastJobRunner
 
     /// <summary>
     /// Runs any engine module the same way, <c>python -m &lt;package&gt;.&lt;module&gt; …</c>,
-    /// and waits for it: the Dhan closing-auction recorder (<see cref="DhanCasScheduler"/>).
+    /// and waits for it: the Dhan closing-auction recorder (<see cref="DhanCasScheduler"/>) and
+    /// the 200-level depth recorder (<see cref="DhanDepth200Scheduler"/>).
     /// Its lines in the log say "Engine job" where an analysis job's say "Analysis job".
     /// </summary>
     public Task<ForecastRunResult> RunModuleAsync(string label, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
@@ -471,7 +472,7 @@ public sealed class ForecastJobRunner
 
             if (cancellationToken.IsCancellationRequested)
             {
-                _logger.LogWarning("{Job} stopped because the API is shutting down: {Command}.", job, command);
+                _logger.LogWarning("{Job} stopped by its caller (the API shutting down, or the job switched off): {Command}.", job, command);
                 throw;
             }
 
