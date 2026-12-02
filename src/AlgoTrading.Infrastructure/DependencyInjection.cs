@@ -111,6 +111,7 @@ public static class DependencyInjection
 
 
         services.AddScoped<ILiveDataService, LiveDataService>();
+        services.AddScoped<LiveBarDayFill>();
 
         services.AddScoped<GetWatchlistUseCase>();
         services.AddScoped<UpsertWatchlistItemUseCase>();

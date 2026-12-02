@@ -3,6 +3,7 @@ using AlgoTrading.Application.UseCases.LiveData;
 using AlgoTrading.Api.Services;
 using AlgoTrading.Contracts.LiveData;
 using AlgoTrading.Domain.Constants;
+using AlgoTrading.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using AlgoTrading.Api.Hubs;
@@ -372,6 +373,35 @@ public class LiveDataController : ControllerBase
         var result = await _getRecentBarsUseCase.ExecuteAsync(symbol, resolution, take, cancellationToken);
         return Ok(result);
     }
+
+    /// <summary>
+    /// Checks one symbol's session in the live bar store and fills its missing minutes from
+    /// the stored 1-minute candles (asking the history vendors, Dhan first, when those lack
+    /// them too). A recorded bar is never replaced.
+    /// </summary>
+    /// <remarks>
+    /// The morning job calls it for each spot the plan trades, with no date: the trading day
+    /// before today, which the live runs read as "yesterday". On 2 Dec 2026 the store had no
+    /// 1 Dec (the desk was down all day) and the V2 runs read 30 Nov as yesterday. A date
+    /// fills that day, today included (minutes that ended more than a minute ago).
+    /// </remarks>
+    [HttpPost("bars/fill-day")]
+    [Authorize(Roles = Writers)]
+    public async Task<IActionResult> FillLiveBarDay(
+        [FromBody] FillLiveBarDayRequest request,
+        [FromServices] LiveBarDayFill fill,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Symbol))
+            return BadRequest(new { message = "symbol is required." });
+
+        return Ok(await fill.FillAsync(request.Symbol, request.Date, DateTime.UtcNow, request.DryRun, cancellationToken));
+    }
+
+    /// <param name="Symbol">The canonical symbol, e.g. NSE:NIFTY50-INDEX.</param>
+    /// <param name="Date">The IST trading day; the one before today when left out.</param>
+    /// <param name="DryRun">Say what is missing and what the stored candles would add; write nothing.</param>
+    public sealed record FillLiveBarDayRequest(string Symbol, DateOnly? Date = null, bool DryRun = false);
 
     [HttpGet("ticks/history")]
     public async Task<IActionResult> GetHistoricalTicks(

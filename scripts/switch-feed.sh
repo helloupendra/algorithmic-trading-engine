@@ -7,7 +7,8 @@
 # fresh), so the strategies never go without prices in between: for a few
 # seconds both feed the same symbols, which costs nothing. A switch that shows
 # no prices in 60 s leaves the old feed running.
-# The session keeper follows whichever feed is running.
+# The session keeper follows whichever feed is running, and from 2 Dec 2026 the
+# switch itself (the day's feed, day_feed_set in lib/desk-common.sh).
 #
 #   scripts/switch-feed.sh dhan      # Dhan: needs the day's Dhan token (it signs in by itself at
 #                                    # 08:00); maps today's contracts to Dhan ids first, and keeps
@@ -108,5 +109,6 @@ for OTHER in $(running_feeds); do
   [ "$OTHER" = "$TO" ] && continue
   say "  stop $OTHER: $(api_post "/api/Feeds/$OTHER/stop" '{}' 2>&1 | head -c 200)"
 done
+day_feed_set "$TO"   # the session keeper watches this one from its next check
 say "  done: $TO is the feed; NIFTY's last price ${AGE:-?} s old"
 notify "AlgoTrading" "Live feed switched to $TO. NIFTY is pricing from it."

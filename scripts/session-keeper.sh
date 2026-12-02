@@ -16,9 +16,15 @@
 #     has had no price for 5 minutes. With none running for two checks in a
 #     row, the last one seen running is started (KEEPER_FEED, FYERS at first).
 #     The two checks leave time for a switch made by hand. Angel One still
-#     silent after two restarts hands over to FYERS (scripts/switch-feed.sh,
-#     which keeps Angel running if FYERS cannot price either). At most
-#     KEEPER_FEED_MAX times a day, KEEPER_FEED_GAP_SECONDS apart.
+#     silent after two restarts hands over to Dhan when its token holds, else
+#     to FYERS (scripts/switch-feed.sh, which keeps Angel running if the new
+#     feed cannot price either). At most KEEPER_FEED_MAX times a day,
+#     KEEPER_FEED_GAP_SECONDS apart.
+#     A Dhan day touches no feed. The day's feed is read every minute from what
+#     the morning job and switch-feed.sh last wrote (day_feed_get in
+#     lib/desk-common.sh): on 2 Dec 2026 the morning moved from a silent Dhan to
+#     Angel One at 09:18, and the keeper, holding its 08:45 "Dhan", left Angel
+#     unwatched.
 #   - runs: a planned run is not live, and its last run today ended by itself
 #     (the runner exited, or an API restart lost it), or it never started.
 #     That run alone is started again with market-open.sh --redeploy-only and
@@ -100,11 +106,24 @@ say "session keeper started (pid $$): $(grep -c . "$WORK/expected.txt") planned 
 fetch /api/Users users.json
 
 FEED_DONE=0 FEED_LAST=0 RUN_DONE=0 RUN_LAST=0 NONE_RUNNING=0 ANGEL_RESTARTS=0
+DAY_FEED_SEEN="$([ "$FYERS_FEED" = 1 ] && echo "$LAST_FEED" || echo dhan)"
 while :; do
   NOW="$(hhmm)"
   [ "$NOW" -ge "$((10#$UNTIL))" ] && break
   if [ -n "$WAIT_PID" ] && kill -0 "$WAIT_PID" 2>/dev/null; then sleep 20; continue; fi
   if [ "$NOW" -lt "$((10#$FROM))" ]; then sleep 20; continue; fi
+
+  # The day's feed as the morning job or a switch last left it.
+  if DAY_FEED="$(day_feed_get)" && [ "$DAY_FEED" != "$DAY_FEED_SEEN" ]; then
+    DAY_FEED_SEEN="$DAY_FEED"; FEED_SAID=""; ANGEL_RESTARTS=0
+    if [ "$DAY_FEED" = dhan ]; then
+      FYERS_FEED=0
+      say "feed: the day's feed is now Dhan — no feed is touched"
+    else
+      FYERS_FEED=1; LAST_FEED="$DAY_FEED"
+      say "feed: the day's feed is now $DAY_FEED — watching it"
+    fi
+  fi
 
   fetch /api/Feeds feeds.json
   fetch /api/LiveData/latest/all quotes.json
@@ -138,10 +157,13 @@ while :; do
       elif [ $((EPOCH - FEED_LAST)) -ge "$FEED_GAP" ] && [ "$FEED_ACT" = restart ] && [ "$FEED_KEY" = angel ] \
           && [ "$ANGEL_RESTARTS" -ge 2 ]; then
         FEED_DONE=$((FEED_DONE + 1)); FEED_LAST="$EPOCH"; FEED_SAID=""
-        say "feed: $FEED_WHY — Angel One restarted $ANGEL_RESTARTS times and still silent; handing over to FYERS"
-        notify "AlgoTrading" "Session keeper: Angel One gives no prices after $ANGEL_RESTARTS restarts. Switching to FYERS (needs today's FYERS sign-in)."
-        ./scripts/switch-feed.sh fyers >>"$LOG" 2>&1 \
-          || say "  the switch to FYERS did not take (is FYERS signed in?) — Angel One left running"
+        # The owner's order (2 Dec 2026): Dhan, then Angel One, FYERS last.
+        # switch-feed.sh dhan refuses at once without a Dhan token.
+        say "feed: $FEED_WHY — Angel One restarted $ANGEL_RESTARTS times and still silent; handing over to Dhan (FYERS if Dhan cannot price)"
+        notify "AlgoTrading" "Session keeper: Angel One gives no prices after $ANGEL_RESTARTS restarts. Switching to Dhan, or to FYERS if Dhan cannot price (FYERS needs today's sign-in)."
+        ./scripts/switch-feed.sh dhan >>"$LOG" 2>&1 \
+          || ./scripts/switch-feed.sh fyers >>"$LOG" 2>&1 \
+          || say "  neither Dhan nor FYERS took over (signed in?) — Angel One left running"
       elif [ $((EPOCH - FEED_LAST)) -ge "$FEED_GAP" ]; then
         FEED_DONE=$((FEED_DONE + 1)); FEED_LAST="$EPOCH"; FEED_SAID=""
         [ "$FEED_KEY" = angel ] && [ "$FEED_ACT" = restart ] && ANGEL_RESTARTS=$((ANGEL_RESTARTS + 1))

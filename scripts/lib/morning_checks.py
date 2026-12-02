@@ -8,6 +8,10 @@ API's own answers.
                                              GET /api/LiveData/latest/all
     masters   Has this morning's master refresh finished, and how did it go?
                                              GET /api/Instruments/masters
+    spots     The NSE/BSE spot symbols of the plan's underlyings, one a line
+              (the live bar check's symbols; MCX has no single one).
+    livebars  Was yesterday whole in the live bar store, and what was filled?
+                                             POST /api/LiveData/bars/fill-day
 
 scripts/market-open.sh calls them with the answer on stdin;
 scripts/tests/market-open-gates.test.sh feeds them fixtures.
@@ -222,6 +226,45 @@ def masters_verdict(body: object, since: Optional[datetime]) -> tuple[str, list[
     return ("failed" if problem else "done"), lines
 
 
+# --- the live bar store ----------------------------------------------------------
+# Fewer missing minutes than this, with nothing to fill them from, is a vendor's
+# quiet minute, not a day to tell the phone about (DataCuratorChecks' own bar).
+LIVE_BARS_MINOR_MISSING = 5
+
+
+def live_bar_spots(underlyings: list[str]) -> list[str]:
+    """The symbols the live bars of the plan's NSE/BSE spots are kept under, in order, once each."""
+    symbols: list[str] = []
+    for underlying in dict.fromkeys(u.strip().upper() for u in underlyings if u.strip()):
+        label, _, exchange = spot_for(underlying)
+        if exchange in ("NSE", "BSE") and label not in symbols:
+            symbols.append(label)
+    return symbols
+
+
+def live_bar_verdict(body: object) -> tuple[str, str, str]:
+    """
+    (state, level, message) of one POST /api/LiveData/bars/fill-day answer. The level
+    says what the morning job does with it: "say" it in the log, "tell" the phone too
+    (a day was filled: it had been missing, which nothing used to notice), or "warn"
+    (minutes still missing after the fill, more than a vendor's quiet minute).
+    """
+    if not isinstance(body, dict) or not body.get("state"):
+        return "error", "warn", "the live bar check gave no answer it could read"
+    state = str(body["state"])
+    message = str(body.get("message") or state)
+    try:
+        missing = int(body.get("missing") or 0)
+        added = int(body.get("added") or 0)
+    except (TypeError, ValueError):
+        missing, added = 0, 0
+    if state == "short" and missing > LIVE_BARS_MINOR_MISSING:
+        return state, "warn", message
+    if added > 0 and state in ("filled", "short"):
+        return state, "tell", message
+    return state, "say", message
+
+
 def _ist(moment: datetime, today: date) -> str:
     local = moment.astimezone(IST)
     return local.strftime("%H:%M:%S IST") if local.date() == today else local.strftime("%d %b %H:%M:%S IST")
@@ -248,7 +291,20 @@ def main(argv: Optional[list[str]] = None) -> int:
     f.add_argument("--now", default=None, help="ISO-8601, default the clock")
     m = sub.add_parser("masters")
     m.add_argument("--since", default="", help="ISO-8601 UTC, when the refresh was asked for; empty: any")
+    sp = sub.add_parser("spots")
+    sp.add_argument("--underlyings", required=True)
+    sub.add_parser("livebars")
     args = parser.parse_args(argv)
+
+    if args.gate == "spots":
+        symbols = live_bar_spots(args.underlyings.replace(" ", ",").split(","))
+        if symbols:
+            print("\n".join(symbols))
+        return 0
+
+    if args.gate == "livebars":
+        print("\n".join(live_bar_verdict(_read_json())))
+        return 0
 
     if args.gate == "masters":
         since = _parse(args.since) if args.since else None

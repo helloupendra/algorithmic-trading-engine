@@ -17,6 +17,24 @@ IS_MAC=false; [ "$(uname -s)" = "Darwin" ] && IS_MAC=true
 if $IS_MAC; then DESK_STATE_DIR="$HOME/Library/Application Support/algotrading"; else DESK_STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/algotrading"; fi
 mkdir -p "$DESK_STATE_DIR"; chmod 700 "$DESK_STATE_DIR" 2>/dev/null || true
 
+# The day's live feed (dhan, angel or fyers), as "YYYY-MM-DD key" in one file:
+# written by the morning job once its feed check settles and by
+# scripts/switch-feed.sh after a switch, read by scripts/session-keeper.sh every
+# minute. Until 2 Dec 2026 the keeper knew only the feed the morning job had
+# chosen at 08:45, before the open: a Dhan feed replaced by Angel One at 09:18
+# left Angel unwatched all day. Another day's line is no answer.
+DAY_FEED_FILE="${DESK_DAY_FEED_FILE:-$DESK_STATE_DIR/day-feed}"
+day_feed_set() {  # key
+  printf '%s %s\n' "$(date +%F)" "$1" >"$DAY_FEED_FILE.tmp" && mv -f "$DAY_FEED_FILE.tmp" "$DAY_FEED_FILE"
+}
+day_feed_get() {  # prints today's key; exit 1 when none was written today
+  local day key
+  [ -r "$DAY_FEED_FILE" ] || return 1
+  read -r day key <"$DAY_FEED_FILE" || return 1
+  [ "$day" = "$(date +%F)" ] && [ -n "$key" ] || return 1
+  printf '%s\n' "$key"
+}
+
 # How the desk reaches the operator. On the Mac that is a desktop notification;
 # on the server there is no desktop, so it is Telegram.
 #

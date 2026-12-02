@@ -780,6 +780,9 @@ start_session_keeper() {
   expected="$(plan_runs "$ACCOUNTS" "$LOTS_DEFAULT" "$LEG_TARGET_PTS" <<<"$PLAN" | cut -d'|' -f1-3)"
   [ -n "$expected" ] || return 0
   if command -v setsid >/dev/null 2>&1; then set -- setsid; else set --; fi
+  # The feed chosen now; step 6 writes the one the morning settles on (it may move
+  # from Dhan to Angel One, or to FYERS), and the keeper reads it every minute.
+  day_feed_set "$([ "$DHAN_PRIMARY" = 1 ] && echo dhan || echo "$LIVE_FEED")"
   KEEPER_WAIT_PID="$$" KEEPER_EXPECTED="$expected" KEEPER_DAY_STATE="$DAY_STATE" \
     KEEPER_FYERS_FEED="$([ "$DHAN_PRIMARY" = 1 ] && echo 0 || echo 1)" KEEPER_FEED="$LIVE_FEED" \
     nohup "$@" "$REPO_ROOT/scripts/session-keeper.sh" </dev/null >/dev/null 2>&1 &
@@ -790,6 +793,44 @@ if [ "$DRY_RUN" = 1 ]; then
 elif [ "$REDEPLOY_ONLY" != 1 ]; then
   start_session_keeper
 fi
+
+# --- 4c. yesterday in the live bar store ---------------------------------------
+# The live runs read "yesterday" and "today's open" from the live bar store
+# (live_bars). On 2 Dec 2026 it had no 1 Dec at all (the desk was down that day)
+# and nothing said so: V2, V2BE and V2OB read 30 Nov as yesterday until the day
+# was filled by hand at 10:35. For each NSE/BSE spot the plan trades, the API
+# checks the trading day before today and fills the minutes it is missing from
+# the stored 1-minute candles, or from the history vendors (Dhan first) when
+# those lack them too. A recorded bar is never replaced. Before the open, so a
+# fill that has to ask a vendor never holds up the plan; a dry run only says what
+# it would add.
+# >>> live-bars (also loaded by scripts/tests/live-bars-day-feed.test.sh)
+check_live_bars() {
+  local symbol answer verdict state level message
+  for symbol in $(python3 "$REPO_ROOT/scripts/lib/morning_checks.py" spots --underlyings "$PLAN_UNDERLYINGS"); do
+    if ! answer="$(API_MAX_TIME=180 api_post /api/LiveData/bars/fill-day \
+        "{\"symbol\":\"$symbol\",\"dryRun\":$([ "$DRY_RUN" = 1 ] && echo true || echo false)}" 2>&1)"; then
+      warn "live bar store: could not check $symbol's last trading day ($(printf '%s' "$answer" | tr '\n' ' ' | head -c 160))"
+      continue
+    fi
+    verdict="$(printf '%s' "$answer" | python3 "$REPO_ROOT/scripts/lib/morning_checks.py" livebars)"
+    state="$(printf '%s\n' "$verdict" | sed -n 1p)"
+    level="$(printf '%s\n' "$verdict" | sed -n 2p)"
+    message="$(printf '%s\n' "$verdict" | sed -n '3,$p' | tr '\n' ' ' | sed 's/ *$//')"
+    case "$level" in
+      warn)
+        warn "live bar store: $message"
+        [ "$DRY_RUN" = 1 ] || notify "AlgoTrading" "Live bar store ($state): $message The runs may read the wrong yesterday." ;;
+      tell)
+        say "  live bar store: $message"
+        [ "$DRY_RUN" = 1 ] || notify "AlgoTrading" "Live bar store: $message" ;;
+      *) say "  live bar store: $message" ;;
+    esac
+  done
+}
+# <<< live-bars
+say "checking the live bar store for the last trading day ..."
+check_live_bars
 
 # --- 5. market data ----------------------------------------------------------
 
@@ -950,6 +991,13 @@ if [ "$FEED_VERDICT" = partial ]; then
   warn "no price since the open for $FEED_MISSING — the plan still starts, and those runs wait for prices"
   notify "AlgoTrading" "Feed check: no price since the open for $FEED_MISSING. The rest of the plan starts; check Data → Feeds."
 fi
+
+# The feed the morning settled on, for the session keeper (lib/desk-common.sh).
+# Until 2 Dec 2026 the keeper kept the 08:45 choice: after a Dhan feed silent at
+# the open was replaced by Angel One, nothing watched Angel for the rest of the day.
+DAY_FEED="$([ "$DHAN_PRIMARY" = 1 ] && echo dhan || echo "$LIVE_FEED")"
+day_feed_set "$DAY_FEED"
+say "the day's feed: $DAY_FEED (the session keeper watches it from the end of this job)"
 
 fi   # end of the live-only section a dry run skips
 
