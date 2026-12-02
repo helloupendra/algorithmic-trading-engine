@@ -13,7 +13,8 @@
 # two jobs together cover what the database holds. So does the option chain
 # since 2 Dec 2026: the dump (--leave-archived) carries only the days that
 # archive does not hold yet, and leaves the rest to it (2.3 GB a day less). The
-# 200-level depth (dhan_depth200_updates) is left to the archive the same way.
+# 200-level depth (dhan_depth200_updates) and the stock-option contracts' minute
+# bars (option_contract_bars) are left to the archive the same way.
 # Secrets in .env are not copied. Restore: ./scripts/aws/migrate-db.sh restore
 # <file.tar>, which loads those tables' earlier days back from the archive.
 #

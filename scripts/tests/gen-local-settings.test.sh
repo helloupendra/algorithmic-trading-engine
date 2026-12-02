@@ -54,6 +54,12 @@ check "anything but true or false leaves it out" \
 check "the news and movers switches are booleans of their own" \
   '{"Movers": {"Enabled": false}, "News": {"Enabled": true}}' \
   "$(dhan DHAN_NEWS_ENABLED=true DHAN_MOVERS_ENABLED=False)"
+check "the stock option chains' switch is a boolean" \
+  '{"StockChains": {"Enabled": true}}' \
+  "$(dhan DHAN_STOCK_CHAINS_ENABLED=true)"
+check "and is left out when unset or unreadable" \
+  '{}' \
+  "$(dhan DHAN_STOCK_CHAINS_ENABLED= DHAN_STOCK_CHAINS_ENABLED=on)"
 
 echo "Portfolio section"
 portfolio() {  # key=value ... -> the Portfolio section as sorted JSON

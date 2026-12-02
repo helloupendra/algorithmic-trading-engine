@@ -82,6 +82,43 @@ public class DhanSettings
 
     /// <summary>Recording Dhan's market movers (₹999 plan).</summary>
     public DhanMoversSettings Movers { get; set; } = new();
+
+    /// <summary>Recording the F&amp;O stocks' option chains, and their contracts' minute bars after the close.</summary>
+    public DhanStockChainSettings StockChains { get; set; } = new();
+
+    /// <summary>
+    /// Dhan's data-API quota per account per day (requests). Work that can wait,
+    /// the evening's bar pull, stops at 90% of it as this process counts it.
+    /// </summary>
+    public int DataRequestsPerDay { get; set; } = 100_000;
+}
+
+/// <summary>"Dhan:StockChains" in configuration.</summary>
+public class DhanStockChainSettings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_STOCK_CHAINS_ENABLED=true in .env on the
+    /// server). It takes the chain calls the index chains leave in each round,
+    /// and the evening's bar pull is about ten thousand data calls: only the one
+    /// host that records turns it on.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Strikes kept on each side of the at-the-money one: ATM±10 is 21 strikes, 42 rows a stock.</summary>
+    public int StrikesEachSide { get; set; } = 10;
+
+    /// <summary>After the close, pull the day's 1-minute bars with OI for every stock-option contract recorded that day.</summary>
+    public bool PullBars { get; set; } = true;
+
+    /// <summary>Minutes after the derivatives close before the bar pull starts, so Dhan's last minutes are in.</summary>
+    public int BarsAfterCloseMinutes { get; set; } = 20;
+
+    /// <summary>
+    /// Trading days the bar pull looks back over, newest first: a day the API was
+    /// down for in the evening is pulled on a later one while its contracts are
+    /// still listed.
+    /// </summary>
+    public int BarsCatchUpDays { get; set; } = 5;
 }
 
 /// <summary>"Dhan:News" in configuration.</summary>
@@ -229,8 +266,26 @@ public class DhanChainPollerSettings
     /// (805, "Too many requests. Further requests may result in the user being
     /// blocked"), 75 rounds out of 75, while every round of ten was answered.
     /// A later expiry that does not fit stays due and goes first next round.
+    /// F&amp;O stock chains (<see cref="DhanSettings.StockChains"/>) take only what
+    /// both leave, last.
     /// </remarks>
     public int ChainCallsPerRound { get; set; } = 10;
+
+    /// <summary>
+    /// The span in which Dhan answers at most <see cref="ChainCallsPerRound"/>
+    /// chain calls. A stock chain is asked for only while the calls of the last
+    /// this many seconds leave room for it.
+    /// </summary>
+    /// <remarks>
+    /// Dhan's page says ten unique scrips in any 8 seconds. What it enforces is
+    /// stricter. On 30 Oct 2026 the eleventh call of every round was refused
+    /// with 805, 31 s after the first. On 3 Dec 2026 ten stock chains in 8.1 s
+    /// were answered and the eleventh, at 9.0 s, was refused (HTTP 429, 805).
+    /// Rounds of ten a minute have been answered every day since 31 Oct, so the
+    /// span is longer than 31 s and no longer than a minute. A minute is what
+    /// is known to be safe.
+    /// </remarks>
+    public int ChainWindowSeconds { get; set; } = 60;
 }
 
 /// <summary>"Dhan:AutoSignIn" in configuration.</summary>

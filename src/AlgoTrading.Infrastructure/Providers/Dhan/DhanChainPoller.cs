@@ -103,6 +103,19 @@ public static class DhanChainRows
     public static decimal StrikeKey(decimal strike) => decimal.Round(strike, 2);
 
     /// <summary>
+    /// The chain cut to the at-the-money strike and <paramref name="eachSide"/>
+    /// listed strikes on each side of it, by the chain's own underlying price.
+    /// No rows when Dhan sent no price: without one, "around the money" is unknown.
+    /// </summary>
+    public static DhanOptionChain Window(DhanOptionChain chain, int eachSide)
+    {
+        if (chain.UnderlyingPrice is not { } spot || spot <= 0) return chain with { Rows = [] };
+
+        var keep = DhanUniverseRules.NearestStrikes(chain.Rows.Select(r => r.Strike), spot, eachSide).ToHashSet();
+        return chain with { Rows = chain.Rows.Where(r => keep.Contains(r.Strike)).ToList() };
+    }
+
+    /// <summary>
     /// The expiry to record: the nearest one not behind today. On an expiry day
     /// that is today's, which is the contract most traded until the bell.
     /// </summary>
@@ -586,18 +599,62 @@ public sealed class DhanChainRecorder
     }
 
     /// <summary>
+    /// One F&amp;O stock's near-month chain, its <paramref name="strikesEachSide"/>
+    /// strikes on each side of the money stored like any other chain: same table,
+    /// same matching to the platform's contracts, source "dhan".
+    /// </summary>
+    /// <param name="deadlineUtc">Still waiting on Dhan then, the call is given up as "cut-short".</param>
+    public async Task<DhanChainOutcome> RecordStockAsync(
+        DhanStockUnderlying stock, int strikesEachSide, DateTime deadlineUtc, CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        using var cut = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        cut.CancelAfter(deadlineUtc > now ? deadlineUtc - now : TimeSpan.Zero);
+
+        try
+        {
+            var underlying = new DhanChainUnderlying(stock.Name, "NSE", stock.Instrument);
+            return await CaptureAsync(underlying, stock.Expiry, now, contracts: null, cut.Token, Math.Max(0, strikesEachSide));
+        }
+        catch (OperationCanceledException) when (cut.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            _db.ChangeTracker.Clear();
+            return new DhanChainOutcome(stock.Name, now, "cut-short",
+                "still waiting on Dhan when the next round was due", stock.Expiry);
+        }
+        catch (DhanApiException ex)
+        {
+            return new DhanChainOutcome(stock.Name, now, Refused(ex), ex.Message, stock.Expiry);
+        }
+    }
+
+    /// <summary>
     /// One expiry's chain from Dhan, matched to the platform's contracts and
     /// stored. <paramref name="contracts"/> is looked up after Dhan answers when
     /// the caller has not already.
     /// </summary>
+    /// <param name="strikesEachSide">When given, only the strikes this many either side of the money are kept.</param>
     private async Task<DhanChainOutcome> CaptureAsync(
         DhanChainUnderlying underlying,
         DateOnly expiry,
         DateTime now,
         Dictionary<(decimal Strike, string Type), string>? contracts,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int? strikesEachSide = null)
     {
         var chain = await _chain.GetChainAsync(underlying.Instrument, underlying.Name, expiry, cancellationToken);
+        if (strikesEachSide is { } eachSide)
+        {
+            int listed = chain.Rows.Count;
+            chain = DhanChainRows.Window(chain, eachSide);
+            if (chain.Rows.Count == 0)
+            {
+                return new DhanChainOutcome(underlying.Name, now, "failed",
+                    listed == 0 ? "Dhan listed no strike" : "Dhan sent no underlying price, so the strikes around the money are unknown",
+                    expiry, 0, 0, chain.UnderlyingPrice);
+            }
+        }
+
         if (underlying.PriceSymbol is not null)
         {
             // Dhan's MCX chain reports a price that is not the future's: on
@@ -628,7 +685,7 @@ public sealed class DhanChainRecorder
     }
 
     private static string Refused(DhanApiException ex) =>
-        ex.IsNotSubscribed ? "not-subscribed" : ex.IsAuthFailure ? "auth-failed" : "failed";
+        ex.IsNotSubscribed ? "not-subscribed" : ex.IsAuthFailure ? "auth-failed" : ex.IsRateLimited ? "rate-limited" : "failed";
 
     /// <summary>
     /// Indices from the fixed table; an MCX commodity by the future its options
@@ -708,12 +765,21 @@ public sealed class DhanChainRecorder
 
 /// <summary>
 /// Records Dhan's option chain every <see cref="DhanChainPollerSettings.IntervalSeconds"/>
-/// while it is enabled, each underlying only while its exchange is open.
+/// while it is enabled, each underlying only while its exchange is open; and,
+/// when <see cref="DhanStockChainSettings.Enabled"/>, the F&amp;O stocks' chains in
+/// the chain calls each round leaves.
 /// </summary>
 /// <remarks>
 /// In the API rather than a Python daemon like the FYERS poller: the chain client,
 /// the pacing that keeps to Dhan's one-chain-per-three-seconds limit, and the
 /// store are all here already, and a hosted service has no process to supervise.
+/// <para>
+/// One loop for both, not a stock recorder beside it: Dhan's chain limit is per
+/// account, and two loops would each have to guess what the other was about to
+/// ask. Here the order is fixed. Every round asks for the nearest index expiries
+/// first, then their due later expiries, then stocks in whatever is left of
+/// <see cref="DhanChainPollerSettings.ChainCallsPerRound"/>.
+/// </para>
 /// </remarks>
 public sealed class DhanChainPoller : BackgroundService
 {
@@ -726,7 +792,9 @@ public sealed class DhanChainPoller : BackgroundService
     private readonly DhanSettings _settings;
     private readonly ILogger<DhanChainPoller> _logger;
     private readonly TimeProvider _time;
+    private readonly DhanStockChainState? _stocks;
     private DateOnly? _warnedOffOn;
+    private string? _saidStockSkip;
 
     public DhanChainPoller(
         IServiceScopeFactory scopes,
@@ -734,7 +802,8 @@ public sealed class DhanChainPoller : BackgroundService
         IMarketSessionService sessions,
         IOptions<DhanSettings> settings,
         ILogger<DhanChainPoller> logger,
-        TimeProvider? time = null)
+        TimeProvider? time = null,
+        DhanStockChainState? stocks = null)
     {
         _scopes = scopes;
         _state = state;
@@ -742,7 +811,10 @@ public sealed class DhanChainPoller : BackgroundService
         _settings = settings.Value;
         _logger = logger;
         _time = time ?? TimeProvider.System;
+        _stocks = stocks;
     }
+
+    private bool StocksEnabled => _stocks?.Enabled == true;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -753,10 +825,11 @@ public sealed class DhanChainPoller : BackgroundService
         var interval = TimeSpan.FromSeconds(Math.Max(15, _settings.ChainPoller.IntervalSeconds));
         var laterEvery = DhanLaterExpirySchedule.Every(_settings.ChainPoller, interval);
         _logger.LogInformation(
-            "Dhan chain poller {State}: {Underlyings} every {Seconds}s; the later expiries of {Later} every {LaterSeconds}s.",
+            "Dhan chain poller {State}: {Underlyings} every {Seconds}s; the later expiries of {Later} every {LaterSeconds}s; F&O stock chains {Stocks}.",
             _state.Enabled ? "enabled" : "disabled", string.Join(", ", _settings.ChainPoller.UnderlyingList), interval.TotalSeconds,
             _settings.ChainPoller.LaterExpiryUnderlyingList.Count == 0 ? "none" : string.Join(", ", _settings.ChainPoller.LaterExpiryUnderlyingList),
-            laterEvery.TotalSeconds);
+            laterEvery.TotalSeconds,
+            StocksEnabled ? $"on, in what each round leaves of {_settings.ChainPoller.ChainCallsPerRound} chain calls" : "off");
 
         var offCheckedUtc = DateTime.MinValue;
         while (!stoppingToken.IsCancellationRequested)
@@ -768,28 +841,12 @@ public sealed class DhanChainPoller : BackgroundService
                 await WarnIfOffWhileNseTradesAsync(stoppingToken);
             }
 
-            if (_state.Enabled)
+            bool running = _state.Enabled || StocksEnabled;
+            if (running)
             {
                 try
                 {
-                    _state.LastRoundStartedUtc = started;
-                    await using var scope = _scopes.CreateAsyncScope();
-                    var recorder = scope.ServiceProvider.GetRequiredService<DhanChainRecorder>();
-                    var outcomes = await recorder.RecordAsync(_settings.ChainPoller.UnderlyingList, onlyOpenMarkets: true, stoppingToken);
-                    _state.LastRoundFinishedUtc = DateTime.UtcNow;
-
-                    var recorded = outcomes.Where(o => o.State == "recorded").ToList();
-                    if (recorded.Count > 0)
-                    {
-                        _logger.LogInformation("Dhan chain: recorded {Summary}.",
-                            string.Join(", ", recorded.Select(o => $"{o.Underlying} {o.Rows}")));
-                    }
-                    foreach (var failure in outcomes.Where(o => o.State is "failed" or "auth-failed" or "not-subscribed"))
-                    {
-                        _logger.LogWarning("Dhan chain {Underlying}: {Detail}", failure.Underlying, failure.Detail);
-                    }
-
-                    await RecordLaterExpiriesAsync(outcomes, started, interval, laterEvery, stoppingToken);
+                    await RunRoundAsync(started, interval, laterEvery, stoppingToken);
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
                 {
@@ -804,7 +861,7 @@ public sealed class DhanChainPoller : BackgroundService
             }
 
             // Checked every few seconds while disabled, so Start answers promptly.
-            var wait = _state.Enabled ? interval - (DateTime.UtcNow - started) : TimeSpan.FromSeconds(5);
+            var wait = running ? interval - (DateTime.UtcNow - started) : TimeSpan.FromSeconds(5);
             try
             {
                 await Task.Delay(wait > TimeSpan.FromSeconds(1) ? wait : TimeSpan.FromSeconds(1), stoppingToken);
@@ -817,24 +874,72 @@ public sealed class DhanChainPoller : BackgroundService
     }
 
     /// <summary>
+    /// One round: the nearest index expiries, their due later expiries, then F&amp;O
+    /// stock chains in the chain calls both left. Returns the stocks' part, or
+    /// null when stock chains are off.
+    /// </summary>
+    /// <remarks>
+    /// An index part that throws ends the round there: how many chain calls it
+    /// made is then unknown, and a stock chain asked for on a guess could be the
+    /// call that gets the next round's index chains refused.
+    /// </remarks>
+    internal async Task<DhanStockRound?> RunRoundAsync(DateTime started, TimeSpan interval, TimeSpan laterEvery, CancellationToken stoppingToken)
+    {
+        var index = new List<DhanChainOutcome>();
+        int indexCalls = 0;
+        if (_state.Enabled)
+        {
+            _state.LastRoundStartedUtc = started;
+            await using var scope = _scopes.CreateAsyncScope();
+            var recorder = scope.ServiceProvider.GetRequiredService<DhanChainRecorder>();
+            var outcomes = await recorder.RecordAsync(_settings.ChainPoller.UnderlyingList, onlyOpenMarkets: true, stoppingToken);
+            _state.LastRoundFinishedUtc = DateTime.UtcNow;
+
+            var recorded = outcomes.Where(o => o.State == "recorded").ToList();
+            if (recorded.Count > 0)
+            {
+                _logger.LogInformation("Dhan chain: recorded {Summary}.",
+                    string.Join(", ", recorded.Select(o => $"{o.Underlying} {o.Rows}")));
+            }
+            foreach (var failure in outcomes.Where(o => o.State is "failed" or "auth-failed" or "not-subscribed" or "rate-limited"))
+            {
+                _logger.LogWarning("Dhan chain {Underlying}: {Detail}", failure.Underlying, failure.Detail);
+            }
+
+            var (later, laterCalls) = await RecordLaterExpiriesAsync(outcomes, started, interval, laterEvery, stoppingToken);
+            index.AddRange(outcomes);
+            index.AddRange(later);
+            indexCalls = NearestCalls(outcomes) + laterCalls;
+        }
+
+        return StocksEnabled ? await RecordStockChainsAsync(index, indexCalls, started, interval, stoppingToken) : null;
+    }
+
+    /// <summary>
+    /// Every nearest that was not idle counts as a chain asked of Dhan, even one
+    /// that failed before asking: over-counting only leaves a later expiry or a
+    /// stock for the next round, while under-counting earns an 805.
+    /// </summary>
+    private static int NearestCalls(IReadOnlyList<DhanChainOutcome> nearest) => nearest.Count(o => o.State != "idle");
+
+    /// <summary>
     /// The round's later expiries, in what is left of it after the nearest ones.
+    /// Returns their outcomes and the chain calls they may have made.
     /// </summary>
     /// <remarks>
     /// A scope of its own, and a failure of its own: whatever goes wrong here is
     /// a missing reference chain on the chain page, never a missed minute, so it
     /// is logged as information and the loop goes on to the next round on time.
+    /// A failure counts as the whole budget spent, for the stocks after it.
     /// </remarks>
-    private async Task RecordLaterExpiriesAsync(
+    private async Task<(IReadOnlyList<DhanChainOutcome> Outcomes, int Calls)> RecordLaterExpiriesAsync(
         IReadOnlyList<DhanChainOutcome> nearest, DateTime started, TimeSpan interval, TimeSpan every, CancellationToken stoppingToken)
     {
         var underlyings = _settings.ChainPoller.LaterExpiryUnderlyingList;
-        if (underlyings.Count == 0 || !nearest.Any(o => o.State == "recorded")) return;
+        if (underlyings.Count == 0 || !nearest.Any(o => o.State == "recorded")) return ([], 0);
 
-        // Every nearest that was not idle is counted as a chain asked of Dhan,
-        // even one that failed before asking: over-counting only leaves a later
-        // expiry for the next round, while under-counting earns an 805.
-        int budget = _settings.ChainPoller.ChainCallsPerRound - nearest.Count(o => o.State != "idle");
-        if (budget <= 0) return;
+        int budget = _settings.ChainPoller.ChainCallsPerRound - NearestCalls(nearest);
+        if (budget <= 0) return ([], 0);
 
         try
         {
@@ -850,6 +955,8 @@ public sealed class DhanChainPoller : BackgroundService
                         ? $"{o.Underlying} {o.Expiry:dd MMM} {o.Rows}"
                         : $"{o.Underlying} {o.Expiry:dd MMM} {o.State} ({o.Detail})")));
             }
+
+            return (outcomes, outcomes.Count);
         }
         catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
         {
@@ -858,6 +965,83 @@ public sealed class DhanChainPoller : BackgroundService
         catch (Exception ex)
         {
             _logger.LogInformation(ex, "Dhan chain: the later expiries were not recorded this round; the nearest ones were.");
+            return ([], budget);
+        }
+    }
+
+    /// <summary>
+    /// F&amp;O stock chains in what the round's index chains left: at most
+    /// <see cref="DhanStockChainSchedule.Budget"/> of them, none asked for after
+    /// <see cref="DhanStockChainSchedule.LatestStart"/>, and none while a refusal
+    /// is being waited out.
+    /// </summary>
+    /// <remarks>
+    /// Its own scope and its own failure, like the later expiries: a stock chain
+    /// that fails is a stock chain missed, logged as a warning, and the next
+    /// round starts on time.
+    /// </remarks>
+    private async Task<DhanStockRound?> RecordStockChainsAsync(
+        IReadOnlyList<DhanChainOutcome> index, int indexCalls, DateTime started, TimeSpan interval, CancellationToken stoppingToken)
+    {
+        int perRound = _settings.ChainPoller.ChainCallsPerRound;
+        var plan = new DhanStockRoundPlan(
+            DhanStockChainSchedule.Budget(perRound, indexCalls),
+            DhanStockChainSchedule.LatestStart(started, perRound, DhanRateGate.ChainSpacing),
+            DhanLaterExpirySchedule.Deadline(started, interval),
+            index.Any(o => o.State == "rate-limited"));
+
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var round = await scope.ServiceProvider.GetRequiredService<DhanStockChainRecorder>().RecordRoundAsync(plan, stoppingToken);
+            LogStockRound(round, indexCalls, perRound);
+            return round;
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Dhan stock chains: none recorded this round; the index chains were.");
+            return null;
+        }
+    }
+
+    private void LogStockRound(DhanStockRound round, int indexCalls, int perRound)
+    {
+        var sweep = round.Sweep;
+        var requests = round.Requests;
+        if (round.Outcomes.Count > 0)
+        {
+            _saidStockSkip = null;
+            _logger.LogInformation(
+                "Dhan stock chains: {Summary}; pass {Pass} at {Reached} of {Stocks}; round used {Calls} of {PerRound} chain calls; Dhan requests today {Total:N0} (chain {Chain:N0}, data {Data:N0}).",
+                string.Join(", ", round.Outcomes.Select(o => o.State == "recorded"
+                    ? $"{o.Underlying} {o.Expiry:dd MMM} {o.Rows}"
+                    : $"{o.Underlying} {o.State} ({o.Detail})")),
+                sweep.Pass, sweep.Reached, sweep.Stocks, indexCalls + round.Outcomes.Count, perRound,
+                requests.Total, requests.OptionChain, requests.Data);
+
+            if (round.Outcomes.Any(o => o.State == "rate-limited") && sweep.PausedUntilUtc is { } until)
+            {
+                _logger.LogWarning(
+                    "Dhan stock chains paused until {Until:HH:mm} IST: Dhan refused one as too many requests. The index chains keep their calls meanwhile.",
+                    IstTime.ToIst(until));
+            }
+        }
+        else if (round.Skipped != _saidStockSkip)
+        {
+            // Said when it changes, not every minute: "NSE F&O is closed" all evening is one line.
+            _saidStockSkip = round.Skipped;
+            _logger.LogInformation("Dhan stock chains: none this round: {Why}.", round.Skipped);
+        }
+
+        if (round.PassCompleted is { } pass)
+        {
+            _logger.LogInformation(
+                "Dhan stock chains: pass {Pass} done in {Minutes:0} min: {Stocks} stocks, {Recorded} recorded, {Failed} not. Today so far {Rows:N0} rows; Dhan requests today {Total:N0}.",
+                pass.Number, (pass.FinishedUtc - pass.StartedUtc).TotalMinutes, pass.Stocks, pass.Recorded, pass.Failed, sweep.Rows, requests.Total);
         }
     }
 

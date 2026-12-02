@@ -40,11 +40,13 @@ class ArchiveRuleTests(unittest.TestCase):
             {"table": "live_bars", "day": "2026-09-10", "verified": True},
             {"table": "run_pnl_minutes", "day": "2026-09-10", "verified": True},
             {"table": "dhan_depth200_updates", "day": "2026-09-10", "verified": True},
+            {"table": "option_contract_bars", "day": "2026-09-10", "verified": True},
             {"table": "live_ticks", "day": "2026-09-11", "verified": True},
             {"table": "option_chain_snapshots", "day": "2026-09-11", "verified": False},
             {"table": "live_bars", "day": "2026-09-11", "verified": True},
             {"table": "run_pnl_minutes", "day": "2026-09-11", "verified": True},
             {"table": "dhan_depth200_updates", "day": "2026-09-11", "verified": True},
+            {"table": "option_contract_bars", "day": "2026-09-11", "verified": True},
         ]
         verified = ad.verified_days(entries)
         self.assertEqual([date(2026, 9, 10)],
@@ -56,6 +58,20 @@ class ArchiveRuleTests(unittest.TestCase):
         self.assertEqual("AtUtc", ad.TABLES["run_pnl_minutes"])
         # A plain table: a verified day is freed with a DELETE of that day.
         self.assertNotIn("run_pnl_minutes", ad.HYPERTABLES)
+
+    def test_the_stock_option_contract_bars_are_archived_a_day_at_a_time_and_kept_on_the_server(self):
+        # A hypertable in one-day chunks, placed in a day by the bar's start.
+        self.assertEqual("BarStartUtc", ad.TABLES["option_contract_bars"])
+        self.assertIn("option_contract_bars", ad.HYPERTABLES)
+        # Kept after archiving, like the chain: research reads past days.
+        self.assertNotIn("option_contract_bars", ad.DROP_TABLES)
+        sql = []
+        now = datetime(2026, 12, 8, 0, 30, tzinfo=timezone.utc)
+        with mock.patch.object(ad, "psql", side_effect=lambda q: sql.append(q) or "2026-12-07\n2026-12-08"):
+            days = ad.days_with_rows("option_contract_bars", "BarStartUtc", set(), None, now)
+        self.assertEqual([date(2026, 12, 7)], days)  # the 8th is not over yet in UTC
+        self.assertIn("timescaledb_information.chunks", sql[0])
+        self.assertIn("hypertable_name = 'option_contract_bars'", sql[0])
 
     def test_a_day_whose_pnl_minutes_are_not_on_drive_is_kept(self):
         entries = [{"table": t, "day": "2026-09-29", "verified": True}

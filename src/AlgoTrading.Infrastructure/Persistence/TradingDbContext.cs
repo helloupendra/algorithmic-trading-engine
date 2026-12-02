@@ -45,6 +45,9 @@ public class TradingDbContext : DbContext
     /// <summary>Past option bars by distance from the money, imported from Dhan's expired options endpoint.</summary>
     public DbSet<OptionHistoryBar> OptionHistoryBars => Set<OptionHistoryBar>();
 
+    /// <summary>Minute bars with OI of listed option contracts, by the platform's symbol. See <see cref="OptionContractBar"/>.</summary>
+    public DbSet<OptionContractBar> OptionContractBars => Set<OptionContractBar>();
+
     /// <summary>NSE's closing auction as Dhan streams it, every packet with its bytes. See <see cref="DhanCasPacket"/>.</summary>
     public DbSet<DhanCasPacket> DhanCasPackets => Set<DhanCasPacket>();
 

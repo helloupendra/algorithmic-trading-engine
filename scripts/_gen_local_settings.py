@@ -185,8 +185,11 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
     depth = env.get("DHAN_DEPTH200_ENABLED", "").strip().lower()
     if depth in ("true", "false"):
         dhan["Depth200"] = {"Enabled": depth == "true"}
-    # News headlines and market movers (REST, Rs 999 plan), each to its Ira section.
-    for key, section in (("DHAN_NEWS_ENABLED", "News"), ("DHAN_MOVERS_ENABLED", "Movers")):
+    # News headlines and market movers (REST, Rs 999 plan), each to its Ira
+    # section; and the F&O stocks' option chains (in what each index round
+    # leaves) with their contracts' minute bars after the close.
+    for key, section in (("DHAN_NEWS_ENABLED", "News"), ("DHAN_MOVERS_ENABLED", "Movers"),
+                         ("DHAN_STOCK_CHAINS_ENABLED", "StockChains")):
         value = env.get(key, "").strip().lower()
         if value in ("true", "false"):
             dhan[section] = {"Enabled": value == "true"}

@@ -3,6 +3,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using AlgoTrading.Application.Interfaces;
+using AlgoTrading.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
@@ -37,20 +38,48 @@ public sealed class DhanRateGate
         [DhanRateClass.OptionChain] = TimeSpan.FromMilliseconds(3100),
     };
 
+    /// <summary>The spacing the gate keeps between two option-chain calls.</summary>
+    public static TimeSpan ChainSpacing => Published[DhanRateClass.OptionChain];
+
     private readonly IReadOnlyDictionary<DhanRateClass, TimeSpan> _spacing;
     private readonly TimeProvider _time;
+    private readonly DhanRequestCounter _counter;
 
     public DhanRateGate() : this(Published) { }
+
+    /// <summary>The gate the API runs: Dhan's published spacing, and the chain window from configuration.</summary>
+    public DhanRateGate(IOptions<DhanSettings> settings)
+        : this(Published,
+            chainCallsPerWindow: settings.Value.ChainPoller.ChainCallsPerRound,
+            chainWindow: TimeSpan.FromSeconds(settings.Value.ChainPoller.ChainWindowSeconds))
+    {
+    }
 
     /// <summary>
     /// The same gate at another pace, for tests that prove calls share it
     /// without waiting three real seconds a chain.
     /// </summary>
-    internal DhanRateGate(IReadOnlyDictionary<DhanRateClass, TimeSpan> spacing, TimeProvider? time = null)
+    internal DhanRateGate(
+        IReadOnlyDictionary<DhanRateClass, TimeSpan> spacing,
+        TimeProvider? time = null,
+        int chainCallsPerWindow = 10,
+        TimeSpan? chainWindow = null)
     {
         _spacing = spacing;
         _time = time ?? TimeProvider.System;
+        _counter = new DhanRequestCounter(_time);
+        ChainCalls = new DhanCallWindow(chainCallsPerWindow, chainWindow ?? TimeSpan.FromSeconds(60), _time);
     }
+
+    /// <summary>
+    /// Every option-chain call this process sent, in the window Dhan counts them
+    /// in. Only recorded here: the index chains are never held by it, and the
+    /// stock chains ask it before each call (<see cref="DhanStockChainRecorder"/>).
+    /// </summary>
+    public DhanCallWindow ChainCalls { get; }
+
+    /// <summary>Requests sent to Dhan today (IST), by class, since this process started.</summary>
+    public DhanRequestCount Today() => _counter.Today();
 
     private readonly Dictionary<DhanRateClass, SemaphoreSlim> _gates =
         Enum.GetValues<DhanRateClass>().ToDictionary(c => c, _ => new SemaphoreSlim(1, 1));
@@ -79,6 +108,8 @@ public sealed class DhanRateGate
             }
             cancellationToken.ThrowIfCancellationRequested();
             attempted = true;
+            _counter.Record(rateClass);
+            if (rateClass == DhanRateClass.OptionChain) ChainCalls.Record();
             return await send();
         }
         finally
@@ -86,6 +117,115 @@ public sealed class DhanRateGate
             if (attempted) _completed[rateClass] = _time.GetTimestamp();
             gate.Release();
         }
+    }
+}
+
+/// <summary>
+/// "At most <see cref="Limit"/> calls in any <see cref="Span"/>": the send times
+/// of the last <see cref="Limit"/> calls, and how long one more would have to
+/// wait. Monotonic time, like the gate, so a wall-clock correction cannot open
+/// it early. Thread-safe.
+/// </summary>
+public sealed class DhanCallWindow
+{
+    private readonly object _lock = new();
+    private readonly Queue<long> _sent = new();
+    private readonly TimeProvider _time;
+
+    public DhanCallWindow(int limit, TimeSpan span, TimeProvider? time = null)
+    {
+        Limit = Math.Max(1, limit);
+        Span = span > TimeSpan.Zero ? span : TimeSpan.FromSeconds(1);
+        _time = time ?? TimeProvider.System;
+    }
+
+    public int Limit { get; }
+
+    public TimeSpan Span { get; }
+
+    /// <summary>Records a call sent now.</summary>
+    public void Record()
+    {
+        lock (_lock)
+        {
+            _sent.Enqueue(_time.GetTimestamp());
+            while (_sent.Count > Limit) _sent.Dequeue();
+        }
+    }
+
+    /// <summary>
+    /// How long one more call must wait for the window to have room; zero when it
+    /// may go now. It may go once the <see cref="Limit"/>-th most recent call is a
+    /// whole <see cref="Span"/> old.
+    /// </summary>
+    public TimeSpan WaitBeforeNext()
+    {
+        lock (_lock)
+        {
+            if (_sent.Count < Limit) return TimeSpan.Zero;
+            var age = _time.GetElapsedTime(_sent.Peek());
+            return age >= Span ? TimeSpan.Zero : Span - age;
+        }
+    }
+
+    /// <summary>Calls sent within the last <see cref="Span"/>.</summary>
+    public int InSpan()
+    {
+        lock (_lock)
+        {
+            long now = _time.GetTimestamp();
+            return _sent.Count(sent => _time.GetElapsedTime(sent, now) < Span);
+        }
+    }
+}
+
+/// <summary>Requests sent to Dhan on one IST day, by rate class, as one process counts them.</summary>
+public sealed record DhanRequestCount(DateOnly Day, long Data, long Quote, long OptionChain)
+{
+    public long Total => Data + Quote + OptionChain;
+}
+
+/// <summary>
+/// Counts every request the gate lets through against the IST day it was sent
+/// on: Dhan's quota of 100,000 data requests a day is per account. In memory,
+/// so a restart starts the day's count again; a second host on the same
+/// account is not seen.
+/// </summary>
+internal sealed class DhanRequestCounter(TimeProvider time)
+{
+    private readonly object _lock = new();
+    private DateOnly _day;
+    private long _data, _quote, _chain;
+
+    public void Record(DhanRateClass rateClass)
+    {
+        lock (_lock)
+        {
+            Roll();
+            switch (rateClass)
+            {
+                case DhanRateClass.Data: _data++; break;
+                case DhanRateClass.Quote: _quote++; break;
+                case DhanRateClass.OptionChain: _chain++; break;
+            }
+        }
+    }
+
+    public DhanRequestCount Today()
+    {
+        lock (_lock)
+        {
+            Roll();
+            return new DhanRequestCount(_day, _data, _quote, _chain);
+        }
+    }
+
+    private void Roll()
+    {
+        var today = IstTime.DateOf(time.GetUtcNow().UtcDateTime);
+        if (today == _day) return;
+        _day = today;
+        _data = _quote = _chain = 0;
     }
 }
 
@@ -120,6 +260,13 @@ public sealed class DhanApiException : InvalidOperationException
     /// failure: a fresh token will not fix it, a subscription will.
     /// </summary>
     public bool IsNotSubscribed => Code is "DH-902" or "806";
+
+    /// <summary>
+    /// Dhan said "too many requests": HTTP 429, 805 on the data APIs, DH-904 on
+    /// the trading APIs, RL001 on its rate-limit page. On 3 Dec 2026 an option
+    /// chain over the limit came back as 429 with {"data":{"805":…}}.
+    /// </summary>
+    public bool IsRateLimited => HttpStatus == 429 || Code is "805" or "DH-904" or "RL001";
 
     /// <summary>
     /// Nothing more will work on this account until a person acts: a dead

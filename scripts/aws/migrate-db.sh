@@ -10,8 +10,9 @@
 #
 #   ./scripts/aws/migrate-db.sh dump --leave-archived
 #       -> the same, but the hypertables in DUMP_LEAVE_ARCHIVED (default:
-#          option_chain_snapshots and dhan_depth200_updates, the 200-level depth
-#          of Dec 2026 on) carry only the days the Drive archive
+#          option_chain_snapshots, dhan_depth200_updates (the 200-level depth
+#          of Dec 2026 on) and option_contract_bars (the stock-option minute
+#          bars)) carry only the days the Drive archive
 #          (scripts/archive_to_drive.py) does not hold: verified, the database
 #          still holding exactly the rows archived, and found on Drive at the
 #          recorded size. The daily backup (backup-db-to-drive.sh)
@@ -135,7 +136,7 @@ dump() {
     columns="$(hypertable_columns "$table")"
     printf '%s\n' "$columns" >"$work/hypertables/$table.columns"
     where=""
-    if [ "$leave_archived" = 1 ] && [[ ",${DUMP_LEAVE_ARCHIVED:-option_chain_snapshots,dhan_depth200_updates}," == *",$table,"* ]]; then
+    if [ "$leave_archived" = 1 ] && [[ ",${DUMP_LEAVE_ARCHIVED:-option_chain_snapshots,dhan_depth200_updates,option_contract_bars}," == *",$table,"* ]]; then
       if from="$(first_unarchived "$table")"; then
         read -r column day <<<"$from"
         where=" WHERE \"$column\" >= '$day 00:00:00+00'"

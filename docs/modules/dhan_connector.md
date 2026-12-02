@@ -33,6 +33,7 @@ holiday, with an active data plan) unless it says otherwise.
 | News headlines with sentiment, and market movers (₹999 plan) | **Built** 2026-12-02, off until `DHAN_NEWS_ENABLED` / `DHAN_MOVERS_ENABLED`. Parsing tested against Dhan's own sample answers; no live call made yet. See [News and market movers](#news-and-market-movers). |
 | Closing auction recorder (CAS Live Feed, ₹999 plan) | **Built** 2026-12-02, off until `DHAN_CAS_ENABLED=true`. Parser tested against Dhan's documented layout only: the auction starts on 7 Dec 2026, so nothing could be recorded before it. See [Closing auction](#closing-auction-cas-live-feed). |
 | 200-level depth recorder (Full Market Depth, ₹999 plan): the NIFTY near-month future all session | **Built** 2026-12-03, off until `DHAN_DEPTH200_ENABLED=true`. Subscribe and packet layout checked on the socket on 3 Dec 2026 (market closed); the session's update rate not seen yet. See [200-level depth](#200-level-depth-full-market-depth). |
+| F&O stock option chains (near month, ATM±10), and their contracts' 1-minute bars with OI after the close | **Built** 2026-12-03, off until `DHAN_STOCK_CHAINS_ENABLED=true`. The request and answer shapes were checked against the live API on 3 Dec 2026 (market closed); no session recorded yet. See [F&O stock option chains](#fo-stock-option-chains). |
 | Orders | Not built |
 
 ## What the platform takes from Dhan
@@ -49,6 +50,8 @@ backup. The Dhan connector page shows each of these as on or off, live.
 | Market movers: price gainers and losers, OI gainers and losers, top volume, highest OI, with PCR for options | Movers recorder, every quarter hour of the session, eight rankings | `dhan_market_movers`; Ira's "Movers" section on the hour and at the close |
 | NSE's closing auction: IEP, quantities at it, 5-level depth, imbalance, reference price; each index's indicative close | Closing-auction recorder, 15:28–15:42 IST on trading days from 7 Dec 2026, its own socket | `dhan_cas_packets`, every packet with its bytes |
 | The NIFTY near-month future's order book, 200 levels a side | Depth recorder, two minutes before the open to two after the derivatives close on trading days, its own socket | `dhan_depth200_updates`: a snapshot a side a minute, and the levels that moved in every packet between |
+| F&O stock option chains: the near month's ATM±10 strikes, with the same fields as the index chains | The chain recorder, in the chain calls each minute's index chains leave: about one stock a minute | `option_chain_snapshots` under the stock's name (`RELIANCE`), source `dhan` |
+| 1-minute bars with OI of every stock-option contract recorded that day | After the derivatives close, one intraday call per contract | `option_contract_bars` |
 
 ## Setting it up
 
@@ -645,6 +648,166 @@ First MCX capture, 2026-09-14 18:24 IST:
 - CRUDEOIL: 402 rows. 24 strikes Dhan lists had no platform contract and were skipped.
 - NATURALGAS: 184 rows.
 
+## F&O stock option chains
+
+IV and greeks come only from Dhan's option chain call; the live feed carries
+neither. A stock's chain that is not recorded on the day is lost. This records
+the F&O stocks' chains during the session, and after the close the minute bars,
+with OI, of every contract it recorded.
+
+### What is recorded
+
+- **Which stocks.** Every NSE stock with a future listed: the F&O stocks, 218 on
+  3 Dec 2026, of which 216 had a Dhan id after the morning's instrument import.
+  A stock with no Dhan id or no option listed is left out and named in the status.
+- **Which chain.** The nearest expiry (on its expiry day, that day's), read from
+  the instruments table. Asking Dhan's expiry list for 216 stocks would cost 216
+  chain-class calls.
+- **Which strikes.** The at-the-money strike and ten listed strikes on each side
+  of it, by the chain's own underlying price: 21 strikes, 42 rows.
+- **Where.** `option_chain_snapshots`, under the stock's name (`RELIANCE`), with
+  source `dhan` and the same columns as the index chains: last price, change, bid
+  and ask, volume, OI, previous OI, IV, delta, gamma, theta and vega. The chain
+  page, OI history and `GET /api/OptionChain?underlying=RELIANCE` read a stock as
+  they read an index.
+- **How Dhan is asked.** A stock is chained on the stock itself: `UnderlyingSeg`
+  `NSE_EQ` with its NSE_EQ id. Checked on 3 Dec 2026: RELIANCE (2885) for 29 Dec
+  answered 95 strikes, 68 KB, in 19 ms.
+
+### How it shares Dhan's chain limit
+
+Dhan's page says at most ten unique scrips in any 8 seconds. What it enforces is
+stricter:
+
+| When | What was asked | What happened |
+| --- | --- | --- |
+| 30 Oct 2026, every round of the session | Index chains 3.1 s apart, eleven in a round | The eleventh was refused with 805, about 31 s after the first, 75 rounds of 75. Rounds of ten were all answered. |
+| Every day since 31 Oct 2026 | Ten chains a minute | All answered. |
+| 2 Dec 2026, 09:15 | Six expiry lists and ten chains in one round | All answered: the expiry list does not seem to count. |
+| 3 Dec 2026, 01:20 IST | Ten stock chains 0.9 s apart, then an eleventh at 9.0 s | The ten were answered; the eleventh got HTTP 429 with 805. |
+
+So Dhan counts chain calls over a span longer than 31 s and no longer than a
+minute. That is about ten chains a minute for the whole account, and the index
+chains use eight of them every minute, plus five later expiries every five
+minutes. **What is left for the stocks is about one chain a minute.** A full pass
+over 216 stocks takes about three and a half hours, so each stock is recorded
+about twice a session (375 rounds; 390 from 7 Dec 2026). The every-three-minutes
+sweep the documented limit would allow is not on offer.
+
+The stocks are therefore not a loop of their own. They are the last part of the
+chain recorder's round:
+
+1. The nearest expiry of every index and MCX underlying, as before.
+2. Their due later expiries, in what is left of `ChainCallsPerRound` (10).
+3. The stocks, in what is left after both. A stock chain is asked for only:
+   - when the round's chain calls so far leave room in `ChainCallsPerRound`;
+   - within the round's ten 3.1-second slots (by about 27 seconds after the
+     round started; `DhanStockChainSchedule.LatestStart`);
+   - when the chain calls of the last `ChainWindowSeconds` (60) leave room
+     (`DhanRateGate.ChainCalls`);
+   - and not while a refusal is being waited out.
+
+Each round then has the shape Dhan has answered every minute since 31 Oct: at
+most ten calls, all in the first half-minute. In a sliding window, a round's call
+in place *n* only ever finds before it the previous round's calls after place
+*n*. The stocks only take places after the round's nearest expiries, so they can
+never be the call that gets a nearest-expiry capture refused, which is the
+capture the strategies read. At worst, if Dhan's window is close to a whole
+minute and the calls drift, one later expiry could be refused; it stays due and
+goes first in the next round.
+
+**When Dhan refuses.** A stock chain refused as too many requests (429, 805,
+`DH-904` or `RL001`) stops the stocks for 5 minutes, then 10, 20 and 40 for each
+refusal in a row; one recorded stock chain resets it. An index chain refused that
+way pauses the stocks too, before they ask, because they may have caused it. The
+index chains never wait for the stocks.
+
+**Order.** The stocks not asked for yet go first, by name, then the one asked for
+longest ago: every stock is reached before any is asked for twice. After an API
+restart in the session, the stocks already recorded that day go to the back.
+
+### After the close: 1-minute bars with OI
+
+From 20 minutes after the derivatives close (15:50 IST; 16:05 from 7 Dec 2026),
+every stock-option contract recorded that day gets its day's 1-minute bars from
+`POST /charts/intraday` (`NSE_FNO`, `OPTSTK`, interval 1, `oi` true): one call
+per contract, about 10,000 calls. They are stored in `option_contract_bars`, by
+the platform's contract symbol, a TimescaleDB hypertable in one-day chunks,
+compressed after three days.
+
+Checked on 3 Dec 2026 for 2 Dec: RELIANCE 29 Dec 1350 CE answered 385 bars,
+09:15 to 15:39 IST, OI on every one, minutes with no trade included with zero
+volume. 20 KB per contract-day.
+
+- **Whole dates.** The request asks from the day to the next day. On 3 Dec 2026
+  Dhan did not read a time in `toDate` (see [History rules](#history-rules)).
+- **Resumable.** A contract that has bars for the day is not asked for again.
+  The pull also covers the last five trading days, so a day the API was down for
+  in the evening is pulled on a later evening while its contracts are listed.
+- **When it stops.** 45 minutes before the next session opens (the morning job's
+  warm-ups use the same budget from 08:45); when this process's Dhan requests
+  for the day reach 90% of `DataRequestsPerDay`; or at a refused token or lapsed
+  plan. It tries again after 30 minutes.
+- **Throttling.** A call refused as too many requests, a 5xx or a network failure
+  is retried after 2, 5, 15, 30 and 60 seconds. It goes through the same data gate
+  as everything else (one call every 220 ms), so a history call made meanwhile
+  waits at most one slot.
+
+### Request budget and storage (estimates)
+
+| Per trading day | Requests | Rows | Space |
+| --- | --- | --- | --- |
+| Stock chains | about 380 chain calls, inside the ten a minute the index chains already keep to | about 16,000 in `option_chain_snapshots` (beside about 2.1 million index rows on 2 Dec) | about 5 MB |
+| Minute bars | about 10,000 data calls (216 stocks × 21–25 strikes × CE and PE); about 37 minutes at 4.5 a second | about 3.7 million (385 a contract) | about 0.9 GB before compression; about 50–90 MB after |
+
+The whole desk's Dhan requests on a trading day stay under about 20,000 of the
+100,000 quota: about 4,500 index chains, 300 news and movers calls, the
+history warm-ups and the bars. Per month (21 sessions) the bars are about
+1–2 GB compressed, with up to three uncompressed days (about 2.7 GB) on top. The
+Drive archive copies `option_contract_bars` a UTC day at a time, about 60–90 MB of
+gzipped CSV a day, and the daily database backup leaves those days to it.
+
+### Settings
+
+| Setting | Default | |
+| --- | --- | --- |
+| `Dhan:StockChains:Enabled` | false | `DHAN_STOCK_CHAINS_ENABLED` in `.env`. Read every round: no restart to turn it on. |
+| `Dhan:StockChains:StrikesEachSide` | 10 | ATM±10. |
+| `Dhan:StockChains:PullBars` | true | The after-close pull. |
+| `Dhan:StockChains:BarsAfterCloseMinutes` | 20 | After the derivatives close. |
+| `Dhan:StockChains:BarsCatchUpDays` | 5 | Trading days looked back over. |
+| `Dhan:ChainPoller:ChainCallsPerRound` | 10 | Shared by the nearest expiries, the later ones and the stocks, in that order. |
+| `Dhan:ChainPoller:ChainWindowSeconds` | 60 | The span `ChainCallsPerRound` is counted over. Lower it only after measuring Dhan's real span outside market hours. |
+| `Dhan:DataRequestsPerDay` | 100,000 | Dhan's quota; the bar pull stops at 90% of it. |
+
+### Turning it on (server)
+
+Set `DHAN_STOCK_CHAINS_ENABLED=true` in the server's `.env`. The settings generator
+writes `"Dhan": {"StockChains": {"Enabled": true}}`, and the API reads it on its
+next round. The migration `OptionContractBars` creates the bar table when the API
+starts after the deploy.
+
+### Checking it on the first day
+
+- **The log, once a minute from about 09:16.** A healthy round looks like:
+  `Dhan stock chains: ABB 29 Dec 42; pass 1 at 12 of 216; round used 10 of
+  10 chain calls; Dhan requests today 1,904 (chain 1,322, data 512).` No
+  `Dhan chain NIFTY: ... 805` warning for an index chain, and no
+  `Dhan stock chains paused` warning. A round the index chains filled says
+  `Dhan stock chains: none this round: the index chains used the round's chain
+  calls`, once until that changes.
+- **`GET /api/Dhan/stock-chains`** (admin): `sweep.reached` grows by about one a
+  minute; `stored.chainStocks` and `stored.chainRows` (42 a stock) for today;
+  `requestsToday`; each stock's newest outcome; `lastSkip` and any pause.
+- **A stock's chain:** `GET /api/OptionChain?underlying=RELIANCE` once it has been
+  reached.
+- **After 15:50 (16:05 from 7 Dec):** `Dhan stock option bars for 08 Dec: 9,7xx
+  contract(s) to pull of 9,7xx recorded that day`, a progress line every 1,000
+  contracts, then `... pulled, 3,7xx,xxx rows, ... in 37 min`. `GET
+  /api/Dhan/stock-chains?day=2026-12-08` shows `stored.barContracts` and
+  `stored.barRows`; `GET /api/Dhan/stock-options/bars?symbol=NSE:RELIANCE26DEC1350CE&day=2026-12-08`
+  one contract's minutes.
+
 ## News and market movers
 
 Two of the ₹999 plan's Market Analytics APIs, recorded by the API itself (REST, no
@@ -1094,6 +1257,15 @@ outside the EQ series, which Dhan lists under other series.
   as unknown, not as "every position closed".
 - Index bars carry a volume figure. What Dhan aggregates into it is not yet
   documented, so treat it as indicative.
+- **On 3 Dec 2026 Dhan did not read the time in `toDate`**, and treated its date
+  as exclusive. Asked for 2 Dec 09:14 to 2 Dec 15:31 it answered no bars, for an
+  option and for RELIANCE's own cash bars alike. Asked for 25 Nov 09:14 to
+  2 Dec 15:31 it answered 25 Nov to 1 Dec. Asked for 2 Dec to 3 Dec it answered
+  the whole of 2 Dec. The time in `fromDate` was read: 2 Dec 12:00 to 3 Dec
+  09:00 began at 12:01. The stock-option bar pull asks in whole dates for that
+  reason.
+- A stock option's 1-minute day ran 09:15 to 15:39 IST on 2 Dec 2026: 385 bars,
+  minutes without a trade included with zero volume.
 
 ## Option chain
 
@@ -1237,7 +1409,7 @@ Where Dhan's answers differ from its documentation, the answers win.
 | --- | --- | --- |
 | Data APIs (history) | 5 requests/s, 100,000/day | paced to one call per 220 ms |
 | Market quote | 1 request/s, 1,000 instruments per call | paced to one per 1.1 s |
-| Option chain | one request per 3 s | paced to one per 3.1 s |
+| Option chain | documented: one request per 3 s per underlying and expiry, ten unique scrips in any 8 s; measured: about ten chain calls a minute per account ([F&O stock option chains](#how-it-shares-dhans-chain-limit)) | paced to one per 3.1 s; at most `ChainCallsPerRound` (10) a round, front-loaded; stock chains only in what the index chains leave, and only while the last `ChainWindowSeconds` (60) leave room |
 | Live feed | 5 connections, 5,000 instruments each, 100 per subscribe message; a sixth socket disconnects the oldest with 805 | enforced in the Python adapter; the closing-auction recorder adds one socket for 14 minutes and never reconnects after 805 |
 | 200-level depth | 1 instrument per connection, inside the same 5 | the depth recorder holds one socket all session, at most 10 connects a process and 60 a day, none after 805 |
 | Orders (not built) | 10/s, static IP required | — |
@@ -1253,6 +1425,7 @@ is.
 | --- | --- | --- |
 | Token or client id | `DH-901`; 807 expired, 808 authentication failed, 809 invalid token, 810 invalid client id | Generate a new token. |
 | No data plan | `DH-902`, 806 | Subscribe to the Data APIs; a new token will not help. |
+| Too many requests | HTTP 429, 805 on the data APIs, `DH-904`, `RL001` | Nothing: a chain round records it as `rate-limited` and the stock chains pause; the bar pull and the expired-options importer wait and retry. |
 | Refused request or symbol | anything else | For history, the caller skips that one symbol and carries on. |
 
 ## Next steps
@@ -1261,7 +1434,10 @@ is.
    - index packets in Quote mode;
    - the tick rate and database growth at about 200 contracts;
    - subscribing new strikes in place as the universe rolls.
-2. **Stock option chains**, using the mapped underlying ids.
+2. **Measure the chain window** outside market hours: after ten chains, the
+   first second at which an eleventh is answered. A window shorter than a minute
+   would let `ChainWindowSeconds` come down and the stocks get more than one call
+   a minute, but only with the calls spread across the minute, not front-loaded.
 3. **More than one expiry per recorded chain.** The chain read assumes one
    expiry per capture today.
 4. **Shadow comparison** against FYERS.
@@ -1278,7 +1454,11 @@ is.
 | `Providers/Dhan/DhanHistory.cs` | History request and response rules |
 | `Providers/Dhan/DhanMarketDataProvider.cs` | `IMarketDataProvider` for history |
 | `Providers/Dhan/DhanOptionChain.cs`, `DhanOptionChainClient.cs` | Chain model and client |
-| `Providers/Dhan/DhanChainPoller.cs` | Chain recorder: rows mapping, per-underlying rounds, the hosted loop, its state and the saved on/off switch |
+| `Providers/Dhan/DhanChainPoller.cs` | Chain recorder: rows mapping, the strikes around the money, per-underlying rounds, a stock's chain, the hosted loop (index chains, later expiries, then stocks), its state and the saved on/off switch |
+| `Providers/Dhan/DhanStockChains.cs` | F&O stock chains: the day's stocks (`DhanStockUniverseBuilder`), how many and which in a round and the pause after a refusal (`DhanStockChainSchedule`), the sweep's state, the round's stock part |
+| `Providers/Dhan/DhanStockOptionBars.cs` | The after-close bar pull: request and answer rules (`DhanContractBars`), when it runs (`DhanStockBarSchedule`), the puller and the hosted worker |
+| `Providers/Dhan/DhanApiClient.cs` (`DhanCallWindow`, `DhanRequestCounter`) | The chain calls of the last window, and the day's requests by class |
+| `tests/AlgoTrading.UnitTests/DhanStockChainTests.cs` | The chain window under the documented and the measured rule, the day's request count, the stocks' share of a round and their order, the pause after a refusal, the strike window, a stock's chain end to end, whole rounds against a fake Dhan, the bar pull's request, answer, schedule, resume, retry and stops, the wiring and the `.env` switch |
 | `Providers/Dhan/DhanRollingOptions.cs` | Expired options request and response rules: strike strings, windows, mapping, offsets, coverage runs |
 | `Providers/Dhan/DhanOptionHistoryImporter.cs` | Trading days, stored days, one window fetched with retries, bulk insert, coverage query |
 | `Providers/Dhan/DhanOptionHistoryJobs.cs` | Import request validation, the resume plan, job state, the background worker |

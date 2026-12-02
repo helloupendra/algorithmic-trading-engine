@@ -34,7 +34,7 @@ public sealed class SystemHostService
     private const int CommandTimeoutSeconds = 5;
 
     /// <summary>The tables that grow by the day and so decide when the disk fills.</summary>
-    private static readonly string[] GrowthTables = ["live_ticks", "market_ticks", "option_chain_snapshots"];
+    private static readonly string[] GrowthTables = ["live_ticks", "market_ticks", "option_chain_snapshots", "option_contract_bars"];
 
     /// <summary>Time column of the growth tables that are plain tables, for the id search.</summary>
     private static readonly Dictionary<string, string> PlainTimeColumn = new(StringComparer.Ordinal)

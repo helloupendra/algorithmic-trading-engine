@@ -37,6 +37,8 @@ public static class DhanRegistration
                 s.News.Enabled = news;
             if (bool.TryParse(configuration["DHAN_MOVERS_ENABLED"], out bool movers) && section.GetSection("Movers")["Enabled"] is null)
                 s.Movers.Enabled = movers;
+            if (bool.TryParse(configuration["DHAN_STOCK_CHAINS_ENABLED"], out bool stocks) && section.GetSection("StockChains")["Enabled"] is null)
+                s.StockChains.Enabled = stocks;
         });
 
         catalog.Add(DhanProvider.Descriptor);
@@ -88,6 +90,15 @@ public static class DhanRegistration
         services.AddSingleton<DhanChainPollerState>();
         services.AddScoped<DhanChainRecorder>();
         services.AddHostedService<DhanChainPoller>();
+
+        // The F&O stocks' chains, asked for by the chain poller in what each of its
+        // rounds leaves, and their contracts' minute bars after the close; both off
+        // unless Dhan:StockChains:Enabled.
+        services.AddSingleton<DhanStockChainState>();
+        services.AddScoped<DhanStockChainRecorder>();
+        services.AddSingleton<DhanStockBarState>();
+        services.AddScoped<DhanStockOptionBarPuller>();
+        services.AddHostedService<DhanStockOptionBarWorker>();
         services.AddSingleton<DhanUniverseCache>();
         services.AddScoped<DhanUniverseBuilder>();
 

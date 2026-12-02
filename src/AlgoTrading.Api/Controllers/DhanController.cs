@@ -405,6 +405,102 @@ public class DhanController : ControllerBase
     }
 
     /// <summary>
+    /// The F&amp;O stock option chains and their after-close bar pull: whether they
+    /// are on, where today's sweep is, the newest outcome of each stock, why the
+    /// last round asked for none, the pause after a refusal, Dhan requests today,
+    /// and what is stored for <paramref name="day"/> (today when not given).
+    /// </summary>
+    [HttpGet("stock-chains")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> StockChainsStatus(
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromServices] DhanStockChainState state,
+        [FromServices] DhanStockBarState bars,
+        [FromServices] DhanRateGate gate,
+        [FromServices] AlgoTrading.Infrastructure.Persistence.TradingDbContext db,
+        [FromQuery] DateOnly? day,
+        CancellationToken cancellationToken)
+    {
+        var s = settings.CurrentValue;
+        var on = day ?? AlgoTrading.Infrastructure.Services.IstTime.DateOf(DateTime.UtcNow);
+        var from = AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(on);
+        var to = AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(on.AddDays(1));
+        var stocks = (await DhanFnoStocks.NamesAsync(db, on, cancellationToken)).ToList();
+
+        var chainRows = await db.OptionChainSnapshots.AsNoTracking()
+            .Where(x => x.SourceKey == DhanProvider.Key && x.CapturedUtc >= from && x.CapturedUtc < to && stocks.Contains(x.Underlying))
+            .GroupBy(x => x.Underlying)
+            .Select(g => new { Underlying = g.Key, Rows = g.Count(), Captures = g.Select(x => x.CapturedUtc).Distinct().Count() })
+            .ToListAsync(cancellationToken);
+        var barRows = await db.OptionContractBars.AsNoTracking()
+            .Where(x => x.BarStartUtc >= from && x.BarStartUtc < to)
+            .GroupBy(x => x.Underlying)
+            .Select(g => new { Underlying = g.Key, Rows = g.Count(), Contracts = g.Select(x => x.Symbol).Distinct().Count() })
+            .ToListAsync(cancellationToken);
+
+        var universe = state.Universe;
+        return Ok(new
+        {
+            enabled = s.StockChains.Enabled,
+            strikesEachSide = s.StockChains.StrikesEachSide,
+            chainCallsPerRound = s.ChainPoller.ChainCallsPerRound,
+            chainWindowSeconds = s.ChainPoller.ChainWindowSeconds,
+            pullBars = s.StockChains.PullBars,
+            sweep = state.Sweep(),
+            lastSkip = state.LastSkip,
+            universe = universe is null ? null : new { day = universe.Day, stocks = universe.Stocks.Count, warnings = universe.Warnings },
+            requestsToday = gate.Today(),
+            dataRequestsPerDay = s.DataRequestsPerDay,
+            outcomes = state.Outcomes().Take(50),
+            stored = new
+            {
+                day = on,
+                chainStocks = chainRows.Count,
+                chainRows = chainRows.Sum(r => r.Rows),
+                chainCaptures = chainRows.Sum(r => r.Captures),
+                barStocks = barRows.Count,
+                barContracts = barRows.Sum(r => r.Contracts),
+                barRows = barRows.Sum(r => r.Rows),
+            },
+            barPull = new
+            {
+                running = bars.Running,
+                last = bars.Last,
+                retryAfterUtc = bars.RetryAfterUtc,
+                daysDone = bars.Done.Order(),
+            },
+        });
+    }
+
+    /// <summary>
+    /// One stock-option contract's 1-minute bars with OI on an IST day, from
+    /// <c>option_contract_bars</c>: the after-close pull's rows.
+    /// </summary>
+    /// <param name="symbol">The platform's contract symbol, e.g. NSE:RELIANCE26DEC1350CE.</param>
+    [HttpGet("stock-options/bars")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> StockOptionBars(
+        [FromQuery] string? symbol,
+        [FromQuery] DateOnly? day,
+        [FromServices] AlgoTrading.Infrastructure.Persistence.TradingDbContext db,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(symbol)) return BadRequest(new { message = "symbol is required, e.g. NSE:RELIANCE26DEC1350CE." });
+
+        string key = symbol.Trim().ToUpperInvariant();
+        var on = day ?? AlgoTrading.Infrastructure.Services.IstTime.DateOf(DateTime.UtcNow);
+        var from = AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(on);
+        var to = AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(on.AddDays(1));
+        var bars = await db.OptionContractBars.AsNoTracking()
+            .Where(b => b.Symbol == key && b.BarStartUtc >= from && b.BarStartUtc < to)
+            .OrderBy(b => b.BarStartUtc)
+            .Select(b => new { b.BarStartUtc, b.Open, b.High, b.Low, b.Close, b.Volume, b.OpenInterest })
+            .ToListAsync(cancellationToken);
+
+        return Ok(new { symbol = key, day = on, resolution = DhanContractBars.Resolution, count = bars.Count, bars });
+    }
+
+    /// <summary>
     /// The closing-auction recorder: whether it is on, today's window, what its
     /// last process did, and how many packets of each kind today has stored.
     /// </summary>

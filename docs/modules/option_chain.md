@@ -22,7 +22,11 @@ From a recorder that asks a vendor's option chain and writes every strike to
   CRUDEOIL and NATURALGAS. Each row carries OI, previous OI, volume, IV and all
   four greeks from Dhan. See [Dhan connector](../dhan/).
   Since 2026-10-30 it also records some **later expiries**, every 5 minutes
-  (see below).
+  (see below). With `DHAN_STOCK_CHAINS_ENABLED` it records the **F&O stocks**
+  too, under the stock's name: the near month's ATM±10 strikes, in what each
+  minute's index chains leave of Dhan's limit, so about one stock a minute and
+  each stock about twice a session. See
+  [F&O stock option chains](../dhan/#fo-stock-option-chains).
 * **FYERS** (fallback): `market_data/live/option_chain_poller.py`. A FYERS tick
   carries no open interest, so the poller merges it in from a second endpoint.
 
