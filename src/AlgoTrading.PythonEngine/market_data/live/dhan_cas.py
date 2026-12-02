@@ -52,8 +52,6 @@ import argparse
 import base64
 import json
 import math
-import os
-import queue
 import struct
 import sys
 import threading
@@ -63,10 +61,8 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlencode
 
-try:                                    # the one-recorder lock; not on Windows
-    import fcntl
-except ImportError:                     # pragma: no cover - Windows
-    fcntl = None
+# Shared with the depth recorder; BatchRefused and dhan_credentials stay importable from here.
+from market_data.live.dhan_recording import BatchRefused, BatchWriter, dhan_credentials, one_process_lock
 
 FEED_URL = "wss://api-feed.dhan.co"
 
@@ -269,123 +265,16 @@ def _ist(moment: datetime) -> str:
     return f"{moment.astimezone(IST):%H:%M:%S} IST"
 
 
-class BatchRefused(Exception):
-    """The API answered a batch with 400: it will never take it as it is."""
-
-
-class PacketWriter:
+class PacketWriter(BatchWriter):
     """
-    Posts packets to the API from a thread of its own, about every two seconds.
-    A post that fails keeps its packets for the next try: nothing is dropped.
-    What is still unstored when the process ends, or a batch the API refuses as
-    such, is written to a file and named.
+    The recorder's writer (dhan_recording.BatchWriter): posts {"session",
+    "packets"} to POST /api/Dhan/cas/packets about every two seconds, and
+    writes what could not be stored to dhan-cas-<day>-unstored-<n>.jsonl.
     """
-
-    POST_EVERY_SECONDS = 2.0
-    MAX_PER_POST = 2000
-    RETRY_PAUSE_SECONDS = 5.0
-
-    #: How long the last packets are tried at the end, inside the API's grace
-    #: of three minutes past the window.
-    CLOSE_DEADLINE_SECONDS = 60.0
 
     def __init__(self, post, session: str, say, spill_dir: Path, clock=time.monotonic, sleep=time.sleep):
-        self._post = post
-        self._session = session
-        self._say = say
-        self._spill_dir = spill_dir
-        self._clock = clock
-        self._sleep = sleep
-        self._queue: queue.Queue = queue.Queue()
-        self._pending: list = []
-        self._stop = threading.Event()
-        self._thread = None
-        self.stored = 0
-        self.unstored = 0
-        self.failures = 0
-        self._failing_said = False
-
-    def start(self):
-        self._thread = threading.Thread(target=self._run, name="dhan-cas-writer", daemon=True)
-        self._thread.start()
-
-    def put(self, wire: dict):
-        self._queue.put(wire)
-
-    def _drain(self):
-        while True:
-            try:
-                self._pending.append(self._queue.get_nowait())
-            except queue.Empty:
-                return
-
-    def flush_once(self) -> bool:
-        """Posts what is pending, in batches; False when a post failed (the rest is kept)."""
-        self._drain()
-        while self._pending:
-            batch = self._pending[:self.MAX_PER_POST]
-            try:
-                self._post({"session": self._session, "packets": batch})
-            except BatchRefused as ex:
-                # The API will never take this batch (a bug on one side): kept in
-                # a file rather than tried for ever, and the rest carries on.
-                self._spill(batch, f"refused by the API: {ex}")
-                del self._pending[:len(batch)]
-                continue
-            except Exception as ex:   # the API down, a timeout, a 5xx: kept for the next try
-                self.failures += 1
-                if not self._failing_said:
-                    self._say(f"could not store {len(self._pending)} packet(s) yet ({type(ex).__name__}); "
-                              f"they are kept and tried again")
-                    self._failing_said = True
-                return False
-            del self._pending[:len(batch)]
-            self.stored += len(batch)
-            if self._failing_said:
-                self._say("storing works again")
-                self._failing_said = False
-        return True
-
-    def _run(self):
-        while not self._stop.is_set():
-            ok = self.flush_once()
-            self._stop.wait(self.POST_EVERY_SECONDS if ok else self.RETRY_PAUSE_SECONDS)
-
-    @property
-    def waiting(self) -> int:
-        """Packets taken but not stored yet."""
-        return len(self._pending) + self._queue.qsize()
-
-    def close(self, deadline_seconds: float | None = None) -> int:
-        """
-        Stops the thread, tries to store the rest until the deadline, and writes
-        what is left to a file. Returns how many packets of the day were not stored.
-        """
-        self._stop.set()
-        if self._thread is not None:
-            self._thread.join(timeout=10)
-        end = self._clock() + (self.CLOSE_DEADLINE_SECONDS if deadline_seconds is None else deadline_seconds)
-        while not self.flush_once() and self._clock() < end:
-            self._sleep(self.RETRY_PAUSE_SECONDS)
-        self._drain()
-        if self._pending:
-            leftover, self._pending = self._pending, []
-            self._spill(leftover, "the API could not be reached in time")
-        return self.unstored
-
-    def _spill(self, packets: list, why: str):
-        """Writes packets that could not be stored to a file, one JSON line each, and says where."""
-        self.unstored += len(packets)
-        try:
-            self._spill_dir.mkdir(parents=True, exist_ok=True)
-            path = self._spill_dir / f"dhan-cas-{self._session}-unstored-{time.time_ns()}.jsonl"
-            with path.open("w", encoding="utf-8") as out:
-                for wire in packets:
-                    out.write(json.dumps(wire) + "\n")
-            self._say(f"{len(packets)} packet(s) could not be stored ({why}); they are in {path}")
-        except OSError as ex:
-            self._say(f"{len(packets)} packet(s) could not be stored ({why}), nor written to {self._spill_dir} "
-                      f"({type(ex).__name__})")
+        super().__init__(lambda batch: post({"session": session, "packets": batch}), say, spill_dir,
+                         f"dhan-cas-{session}", noun="packet", thread_name="dhan-cas-writer", clock=clock, sleep=sleep)
 
 
 class CasRecorder:
@@ -611,60 +500,6 @@ class PlatformApi:
         response.raise_for_status()
 
 
-def dhan_credentials(api: PlatformApi, now=None, say=print):
-    """
-    (client id, token, where) the way the live feed takes it: the API's Dhan
-    session first (the day's sign-in), then .env. A token past its own expiry is
-    passed over. None when neither has one. Nothing here prints a token.
-    """
-    from market_data.live.vendors.dhan import _credentials_from_env_file, token_expiry
-    now = now or datetime.now(timezone.utc)
-
-    def usable(token):
-        end = token_expiry(token)
-        return end is None or (end - now).total_seconds() > 60
-
-    try:
-        response = api.session()
-        if response.status_code == 200:
-            body = response.json() or {}
-            client_id, token = str(body.get("clientId") or "").strip(), str(body.get("accessToken") or "").strip()
-            if client_id and token and usable(token):
-                return client_id, token, f"the API ({body.get('source') or 'unknown source'})"
-            if client_id and token:
-                say("the API's Dhan token has expired")
-        else:
-            say(f"the API has no Dhan session (HTTP {response.status_code})")
-    except Exception as ex:
-        say(f"the API could not be asked for the Dhan session ({type(ex).__name__})")
-
-    from_file = _credentials_from_env_file()
-    if from_file and usable(from_file[1]):
-        return from_file[0], from_file[1], ".env"
-    return None
-
-
-def _one_recorder_lock():
-    """
-    Held for the life of the process, so two recorders never run at once: an
-    orphan from an API that died hard keeps it until its own --until. None when
-    another holds it; a no-op handle where there is no fcntl.
-    """
-    if fcntl is None:   # pragma: no cover - Windows
-        return object()
-    state_dir = Path(os.environ.get("DESK_STATE_DIR") or Path.home() / ".local" / "state" / "algotrading")
-    state_dir.mkdir(parents=True, exist_ok=True)
-    handle = open(state_dir / "dhan-cas.lock", "w")
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        handle.close()
-        return None
-    handle.write(str(os.getpid()))
-    handle.flush()
-    return handle
-
-
 def _parse_until(text: str) -> datetime:
     moment = datetime.fromisoformat(text.strip().replace("Z", "+00:00"))
     if moment.tzinfo is None:
@@ -691,7 +526,7 @@ def main(argv=None) -> int:
         say(f"the window ended at {_ist(until)}; nothing to do")
         return EXIT_NOTHING
 
-    lock = _one_recorder_lock()
+    lock = one_process_lock("dhan-cas")
     if lock is None:
         say("another closing-auction recorder is running; this one stops")
         return EXIT_REFUSED
