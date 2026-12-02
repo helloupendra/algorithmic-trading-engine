@@ -57,7 +57,7 @@ from core.feed_watchdog import assess_feed, session_market
 from core.tick_age import tick_age_seconds
 from core.bar_cache import LiveBarCache
 from core.leg_pricing import DEFAULT_WAIT_SECONDS, resolve_leg_prices
-from core.warmup_source import live_warmup_count, load_warmup_bars, warmup_days_for
+from core.warmup_source import ApiHistory, live_warmup_count, load_warmup_bars, warmup_days_for
 from typing import Callable, List, Dict, Any, Optional, Tuple
 
 from messaging.redis_subscriber import build_subscriber_from_env
@@ -963,14 +963,11 @@ if __name__ == "__main__":
     else:
         print(f"[{args.underlying}] Executing Phase 1: Strategy Warmup...")
     try:
-        from core.data_engine import DataEngine
-        engine = DataEngine()
-        
         # Nothing to replay onto a state that already contains it.
         reqs = [] if recovered_state else strategy.get_data_requirements()
         for req in reqs:
             if req.symbol_type == "index":
-                print(f"[{args.underlying}] Fetching historical warmup data ({req.resolution}m) for {args.spot_symbol}...")
+                print(f"[{args.underlying}] Fetching historical warmup data ({req.resolution}) for {args.spot_symbol}...")
                 
                 from datetime import datetime, timedelta
                 end_time = datetime.now()
@@ -984,7 +981,8 @@ if __name__ == "__main__":
 
                 warmup = load_warmup_bars(
                     api=api,
-                    make_engine=DataEngine,
+                    # The platform's history sync (Dhan first, then FYERS), never FYERS directly.
+                    make_engine=lambda: ApiHistory(api),
                     symbol=args.spot_symbol,
                     resolution=req.resolution,
                     start_date=start_time.strftime("%Y-%m-%d"),

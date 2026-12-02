@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Moves the live ticks to one feed: angel or fyers (18 Nov 2026).
+# Moves the live ticks to one feed: dhan, angel or fyers (18 Nov 2026; dhan
+# from 2 Dec 2026, when Dhan's paid data plan became the desk's main feed).
 #
 # The new feed is started first and the old one stopped only once the new one's
 # own log shows it subscribed and pricing (in market hours NIFTY must also be
@@ -8,6 +9,9 @@
 # no prices in 60 s leaves the old feed running.
 # The session keeper follows whichever feed is running.
 #
+#   scripts/switch-feed.sh dhan      # Dhan: needs the day's Dhan token (it signs in by itself at
+#                                    # 08:00); maps today's contracts to Dhan ids first, and keeps
+#                                    # its option chain recorder on
 #   scripts/switch-feed.sh angel     # Angel One: signs in by itself, 1,000 symbols
 #   scripts/switch-feed.sh fyers     # back to FYERS (needs the day's FYERS sign-in)
 
@@ -22,8 +26,8 @@ mkdir -p "$REPO_ROOT/logs"
 
 TO="$(printf '%s' "${1:-}" | tr '[:upper:]' '[:lower:]')"
 case "$TO" in
-  angel|fyers) ;;
-  *) echo "usage: scripts/switch-feed.sh angel|fyers" >&2; exit 2 ;;
+  dhan|angel|fyers) ;;
+  *) echo "usage: scripts/switch-feed.sh dhan|angel|fyers" >&2; exit 2 ;;
 esac
 load_env || { echo "switch-feed: .env has no admin credentials" >&2; exit 1; }
 
@@ -57,6 +61,19 @@ for row in rows if isinstance(rows, list) else []:
 
 BEFORE="$(running_feeds | paste -sd' ' -)"
 say "switch-feed: to $TO (running now: ${BEFORE:-none})"
+
+# Dhan: only on a live token, and with today's contracts mapped to Dhan ids (a
+# new weekly expiry has none until the import runs; the morning job runs it only
+# when Dhan is up at 08:45). Its option chain recorder is switched on as well: it
+# is REST, not the feed, and may have been left off on a morning that began elsewhere.
+if [ "$TO" = dhan ]; then
+  if ! api_get /api/Dhan/status 2>/dev/null | grep -q '"ok":true'; then
+    say "  Dhan is not signed in (Connectors > Dhan) — the feed is left as it is"
+    exit 1
+  fi
+  say "  mapping today's instruments to Dhan ids: $(API_MAX_TIME=240 api_post /api/Dhan/instruments/import '{}' 2>&1 | head -c 200)"
+  say "  Dhan chain recorder: $(api_post /api/Dhan/chain-poller/start '{}' 2>&1 | head -c 120)"
+fi
 if ! printf '%s\n' "$BEFORE" | tr ' ' '\n' | grep -qx "$TO"; then
   say "  start $TO: $(api_post "/api/Feeds/$TO/start" '{}' 2>&1 | head -c 200)"
 fi
@@ -65,7 +82,7 @@ delivers() {  # key -> exit 0 once that feed's own log shows it took symbols and
   local logs
   logs="$(api_get "/api/Feeds/$1/logs?take=400" 2>/dev/null)" || return 1
   printf '%s' "$logs" | grep -Eq 'SUBSCRIBED: [1-9][0-9]* symbol' || return 1
-  # Angel says so itself; FYERS's subscribe is its proof.
+  # Angel says so itself; FYERS's and Dhan's subscribe is their proof (with NIFTY fresh, below).
   [ "$1" != angel ] || printf '%s' "$logs" | grep -q 'first prices arriving'
 }
 session_open() {  # NSE's hours on a weekday: only then must NIFTY's price be fresh

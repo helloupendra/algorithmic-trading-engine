@@ -148,4 +148,99 @@ echo "A known trading day never asks the feed while it waits:"
 out="$(run_case knownDay 0 2 0930)"
 check "no feed check, no holiday" "$(! grep -q 'feed_report' <<<"$out" && ! grep -q 'holiday:' <<<"$out"; echo $?)"
 
+# --- Step 6: the backups after the open, in the owner's order (2 Dec 2026) ---
+# Dhan once more, then Angel One, and FYERS last; never a wait for FYERS while
+# Dhan's token is valid. dhan_backup and angel_backup come from the same block,
+# called as step 6 calls them; the feed checks hand out the verdicts given.
+run_step6() {  # name, dhan_token (1 = valid), verdicts in turn ("fail pass"), connected_after_sleeps (-1 never),
+               # [live feed: fyers (the default) | angel], [dhan_primary: 1 (the default) | 0]
+  (
+    OUT="$(mktemp)"
+    trap 'cat "$OUT"' EXIT
+    SLEEPS=0
+    DHAN_TOKEN="$2"
+    read -ra VERDICTS <<<"$3"
+    CONNECT_AFTER="$4"
+    LIVE_FEED="${5:-fyers}"
+    DHAN_PRIMARY="${6:-1}"
+    DHAN_FAILED_TODAY=0
+    DAY_STATE=trading
+    FEED_JUDGE_AT=091630
+    LOGIN_WAIT_UNTIL=1430
+    CONSOLE=http://console
+    IS_MAC=false
+    CHECKS=0
+    dhan_state() { if [ "$DHAN_TOKEN" = 1 ]; then echo "ok|9.0|18:45"; else echo "no|not signed in"; fi; }
+    start_dhan_primary() { echo "start_dhan_primary" >>"$OUT"; DHAN_PRIMARY=1; }
+    start_daemon() { echo "start: $1" >>"$OUT"; }
+    stop_daemon() { echo "stop: $1" >>"$OUT"; }
+    start_fyers_feed() { echo "start: FYERS feed" >>"$OUT"; }
+    check_feed() { FEED_VERDICT="${VERDICTS[$CHECKS]:-fail}"; CHECKS=$((CHECKS + 1)); echo "check $1-> $FEED_VERDICT" >>"$OUT"; }
+    feed_report() { echo fail; }
+    probably_holiday() { echo "holiday: $1" >>"$OUT"; exit 0; }
+    say() { echo "say: $*" >>"$OUT"; }
+    warn() { echo "warn: $*" >>"$OUT"; }
+    notify() { echo "notify: $2" >>"$OUT"; }
+    fail() { echo "fail: $*" >>"$OUT"; exit 3; }
+    api_post() { echo "api_post $1" >>"$OUT"; echo '{"connected":false}'; }
+    api_get() {
+      if [ "$CONNECT_AFTER" -ge 0 ] && [ "$SLEEPS" -ge "$CONNECT_AFTER" ]; then
+        echo '{"isAuthenticated":true}'
+      else
+        echo '{"isAuthenticated":false}'
+      fi
+    }
+    sleep() { SLEEPS=$((SLEEPS + 1)); echo "sleep" >>"$OUT"; [ "$SLEEPS" -lt 50 ] || { echo "runaway" >>"$OUT"; exit 4; }; }
+    date() {
+      case "${1:-}" in
+        +%H%M) echo 0918 ;;
+        +%H%M%S) echo 091800 ;;
+        +%s) echo 1000 ;;
+        *) echo "09:20" ;;
+      esac
+    }
+    eval "$(sed -n '/^# >>> fyers-gate/,/^# <<< fyers-gate/p' scripts/market-open.sh)"
+    NO_PRICES_GO_ON=0
+    FEED_VERDICT=fail
+    if [ "$FEED_VERDICT" = fail ] && [ "$DHAN_PRIMARY" = 1 ]; then dhan_backup; fi
+    if [ "$FEED_VERDICT" = fail ] && [ "$DHAN_PRIMARY" != 1 ] && [ "$LIVE_FEED" = angel ]; then angel_backup; fi
+    echo "end: verdict=$FEED_VERDICT go_on=$NO_PRICES_GO_ON primary=$DHAN_PRIMARY feed=$LIVE_FEED failed_today=$DHAN_FAILED_TODAY" >>"$OUT"
+  )
+}
+
+echo "Step 6: Dhan silent at the check, and a restart brings its prices (2 Dec: the stamps had turned to UTC):"
+out="$(run_step6 restartHelps 1 "pass" -1)"
+check "restarts the Dhan feed once" "$(grep -q 'restarting it once' <<<"$out" && grep -q 'stop: Dhan feed' <<<"$out" && grep -q 'start: Dhan feed' <<<"$out"; echo $?)"
+check "and stays on Dhan" "$(grep -q 'end: verdict=pass go_on=0 primary=1' <<<"$out" && ! grep -q 'Angel One feed' <<<"$out"; echo $?)"
+check "never asks for FYERS" "$(! grep -q 'waiting for the FYERS sign-in' <<<"$out" && ! grep -q 'refresh-token' <<<"$out"; echo $?)"
+
+echo "Step 6: Dhan still silent after the restart, Angel One prices:"
+out="$(run_step6 toAngel 1 "fail pass" -1)"
+check "then starts Angel One" "$(grep -q 'start: Angel One feed' <<<"$out" && grep -q 'check (Angel One) -> pass' <<<"$out"; echo $?)"
+check "Angel One is the day's feed" "$(grep -q 'end: verdict=pass go_on=0 primary=0 feed=angel failed_today=1' <<<"$out"; echo $?)"
+check "says so" "$(grep -q 'notify: Dhan feed delivered no prices after the open. Switched to Angel One' <<<"$out"; echo $?)"
+check "never waits for FYERS" "$(! grep -q 'waiting for the FYERS sign-in' <<<"$out" && ! grep -q 'start: FYERS feed' <<<"$out"; echo $?)"
+
+echo "Step 6: Dhan and Angel One silent, FYERS not signed in, Dhan's token valid:"
+out="$(run_step6 noWait 1 "fail fail fail" -1)"
+check "does not wait for FYERS" "$(! grep -q 'waiting for the FYERS sign-in' <<<"$out" && ! grep -q 'start: FYERS feed' <<<"$out"; echo $?)"
+check "puts Dhan's feed back on and goes on" "$(grep -q 'end: verdict=fail go_on=1 primary=1' <<<"$out"; echo $?)"
+check "tells the owner it did not wait" "$(grep -q 'notify: No prices from Dhan or Angel One after the open, and FYERS is not signed in. Not waiting' <<<"$out"; echo $?)"
+check "a bounded number of sleeps" "$(test "$(grep -c '^sleep' <<<"$out")" = 3; echo $?)"
+
+echo "Step 6: Dhan and Angel One silent, FYERS already signed in:"
+out="$(run_step6 fyersReady 1 "fail fail pass" 0)"
+check "FYERS is the last feed" "$(grep -q 'start: FYERS feed' <<<"$out" && grep -q 'end: verdict=pass go_on=0 primary=0 feed=fyers' <<<"$out"; echo $?)"
+
+echo "Step 6: Dhan has no token, Angel One silent, FYERS signs in during the wait:"
+out="$(run_step6 noToken 0 "fail pass" 3)"
+check "no restart of a Dhan without a token" "$(! grep -q 'restarting it once' <<<"$out"; echo $?)"
+check "Angel One first" "$(grep -q 'start: Angel One feed' <<<"$out"; echo $?)"
+check "then waits for FYERS (nothing else is left)" "$(grep -q 'waiting for the FYERS sign-in' <<<"$out" && grep -q 'signed in at' <<<"$out"; echo $?)"
+check "and FYERS feeds the day" "$(grep -q 'start: FYERS feed' <<<"$out" && grep -q 'end: verdict=pass go_on=0 primary=0 feed=fyers' <<<"$out"; echo $?)"
+
+echo "Step 6: Angel One was the day's feed (Dhan never up), silent, FYERS not signed in, but Dhan's token is now valid:"
+out="$(run_step6 angelDay 1 "fail" -1 angel 0)"
+check "goes to Dhan instead of waiting for FYERS" "$(! grep -q 'waiting for the FYERS sign-in' <<<"$out" && grep -q 'start: Dhan feed' <<<"$out" && grep -q 'go_on=1 primary=1' <<<"$out"; echo $?)"
+
 if [ "$FAILS" = 0 ]; then echo "all passed"; else echo "$FAILS failed"; exit 1; fi

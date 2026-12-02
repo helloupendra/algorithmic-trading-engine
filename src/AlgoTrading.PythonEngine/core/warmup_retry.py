@@ -22,9 +22,16 @@ WARMUP_AUTH_RETRY_ATTEMPTS = 40   # 20 minutes
 
 
 def is_auth_failure(exc: BaseException) -> bool:
+    """
+    A refusal for want of a sign-in. Since 2 Dec 2026 warm-up history comes
+    through the platform's history sync, which answers in the vendors' words:
+    "Dhan is not signed in ..." and "No valid FYERS session ...".
+    """
     text = str(exc).lower()
     return ("could not authenticate" in text
             or "not authenticated" in text
+            or "not signed in" in text
+            or ("no valid" in text and "session" in text)
             or ("token" in text and ("expired" in text or "invalid" in text)))
 
 

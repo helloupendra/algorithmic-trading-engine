@@ -1,12 +1,64 @@
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Application.Providers;
 using AlgoTrading.Contracts.MarketData;
+using System.Runtime.ExceptionServices;
 using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Services.OptionHistory;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace AlgoTrading.Infrastructure.Services;
+
+/// <summary>
+/// The order a history sync asks its vendors in: the keys named in
+/// <c>MarketData:HistoryFirst</c> first, in that order ("dhan" when the setting
+/// is absent), then the rest in the router's own order. Pure, so it is pinned by tests.
+/// </summary>
+/// <remarks>
+/// Not the router's order for every capability: that one ranks FYERS first, and
+/// moving Dhan ahead there would also move option backfills and the Data
+/// Sources page. Here it reaches only <see cref="MarketDataService.SyncHistoryAsync"/>:
+/// the live warm-up, the backtest feed and the nightly candle archive. From
+/// 2 Dec 2026 Dhan is the paid data plan and signs itself in at 08:00, while
+/// FYERS needs a person every morning; until then a morning without the FYERS
+/// sign-in had no history at all (Ghost V2 started blind on 2 Dec).
+/// </remarks>
+public static class HistoryVendorOrder
+{
+    public const string SettingKey = "MarketData:HistoryFirst";
+
+    public static readonly IReadOnlyList<string> Default = ["dhan"];
+
+    /// <summary>The configured keys; <see cref="Default"/> when the setting is absent, none when it is empty.</summary>
+    public static IReadOnlyList<string> First(IConfiguration? configuration) =>
+        configuration?[SettingKey] is { } text
+            ? text.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries)
+            : Default;
+
+    /// <summary>
+    /// The vendors to ask, in order. A connector that serves the platform's own
+    /// store holds nothing the store lacks, so it is left out while any real
+    /// vendor is there (as <c>VixBackfill</c> does).
+    /// </summary>
+    public static IReadOnlyList<IMarketDataProvider> Arrange(IReadOnlyList<IMarketDataProvider> chain, IReadOnlyList<string> first)
+    {
+        var vendors = chain.Where(p => !p.Descriptor.Capabilities.ServesFromPlatformStore).ToList();
+        if (vendors.Count == 0) vendors = chain.ToList();
+
+        // OrderBy is stable: vendors not named keep the router's order behind the named ones.
+        return vendors.OrderBy(p => Rank(p.Descriptor.Key)).ToList();
+
+        int Rank(string key)
+        {
+            for (int i = 0; i < first.Count; i++)
+            {
+                if (string.Equals(first[i], key, StringComparison.OrdinalIgnoreCase)) return i;
+            }
+            return first.Count;
+        }
+    }
+}
 
 /// <summary>
 /// History sync and stored-history reads, with no idea which vendor is behind
@@ -20,19 +72,22 @@ public class MarketDataService : IMarketDataService
     private readonly TradingDbContext _dbContext;
     private readonly ILogger<MarketDataService> _logger;
     private readonly IndexOptionHistory? _optionHistory;
+    private readonly IReadOnlyList<string> _historyFirst;
 
     public MarketDataService(
         IProviderRouter router,
         IHistoricalCandleStore candleStore,
         TradingDbContext dbContext,
         ILogger<MarketDataService> logger,
-        IndexOptionHistory? optionHistory = null)
+        IndexOptionHistory? optionHistory = null,
+        IConfiguration? configuration = null)
     {
         _router = router;
         _candleStore = candleStore;
         _dbContext = dbContext;
         _logger = logger;
         _optionHistory = optionHistory;
+        _historyFirst = HistoryVendorOrder.First(configuration);
     }
 
     public async Task<IReadOnlyList<CandleResponse>> SyncHistoryAsync(
@@ -54,16 +109,62 @@ public class MarketDataService : IMarketDataService
         DateTime fromUtc = IstTime.StartOfDayUtc(request.FromDate);
         DateTime toUtc = IstTime.EndOfDayUtc(request.ToDate);
 
-        var provider = await _router.ResolveDataAsync(
-            ProviderCapability.History,
-            cancellationToken: cancellationToken);
+        var chain = await _router.ResolveDataChainAsync(ProviderCapability.History, cancellationToken: cancellationToken);
+        var vendors = HistoryVendorOrder.Arrange(chain, _historyFirst);
 
-        var bars = await provider.GetHistoryAsync(
-            request.Symbol,
-            resolution,
-            fromUtc,
-            toUtc,
-            cancellationToken);
+        if (vendors.Count == 0)
+        {
+            throw new InvalidOperationException(
+                "No data provider is bound to 'History'. Bind one on the Data Sources page.");
+        }
+
+        // Each vendor in turn until one has bars. A refusal (not signed in, a
+        // symbol it does not know) or an empty answer passes to the next; with
+        // one vendor its refusal reaches the caller unchanged, as before.
+        IMarketDataProvider provider = vendors[0];
+        IReadOnlyList<ProviderHistoryBar> bars = [];
+        bool answered = false;
+        var refusals = new Dictionary<IMarketDataProvider, ExceptionDispatchInfo>();
+
+        foreach (var vendor in vendors)
+        {
+            try
+            {
+                var got = await vendor.GetHistoryAsync(request.Symbol, resolution, fromUtc, toUtc, cancellationToken);
+                if (!answered || got.Count > 0)
+                {
+                    provider = vendor;
+                    bars = got;
+                    answered = true;
+                }
+                if (got.Count > 0) break;
+
+                _logger.LogInformation(
+                    "History sync for {Symbol} ({Resolution}): {Vendor} had no bars from {From:u} to {To:u}; asking the next vendor.",
+                    request.Symbol, resolution, vendor.Descriptor.Key, fromUtc, toUtc);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (vendors.Count > 1)
+            {
+                refusals[vendor] = ExceptionDispatchInfo.Capture(ex);
+                _logger.LogInformation(
+                    "History sync for {Symbol} ({Resolution}): {Vendor} could not serve it ({Message}); asking the next vendor.",
+                    request.Symbol, resolution, vendor.Descriptor.Key, ex.Message);
+            }
+        }
+
+        if (!answered)
+        {
+            // Every vendor refused. The refusal thrown is the one the router's own
+            // first choice gave, so a caller sees what it saw before Dhan went
+            // first: FYERS's "Invalid symbol" for an expired contract (the backtest
+            // feed reads that as "no history"), its "No valid FYERS session" (the
+            // backfill's 409 that says where to sign in).
+            refusals[chain.First(c => vendors.Contains(c))].Throw();
+        }
 
         if (provider.Descriptor.Capabilities.ServesFromPlatformStore)
         {

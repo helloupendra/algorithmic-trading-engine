@@ -229,3 +229,111 @@ class ShortSessionTests(unittest.TestCase):
         self.assertEqual([(date(2026, 11, 16), 20, 75)],
                          short_sessions(ist_bars("2026-11-16", "13:50", 20), "5", date(2026, 11, 17)))
         self.assertEqual([], short_sessions(ist_bars("2026-11-16", "13:50", 20), "D", date(2026, 11, 17)))
+
+
+def minute_rows(day, first_hm="09:15", count=375, symbol="NSE:NIFTY50-INDEX"):
+    """`count` 1-minute rows from `first_hm` IST on `day`; each bar's open, high and low say which minute it is."""
+    h, m = map(int, first_hm.split(":"))
+    first = datetime.fromisoformat(f"{day}T{h:02d}:{m:02d}:00+05:30").astimezone(timezone.utc)
+    return [{"symbol": symbol,
+             "timestampUtc": (first + timedelta(minutes=i)).isoformat().replace("+00:00", "Z"),
+             "open": 1000.0 + i, "high": 2000.0 + i, "low": 500.0 - i, "close": 1000.5 + i, "volume": 1}
+            for i in range(count)]
+
+
+class ByResolutionApi(FakeApi):
+    """A store that answers per resolution: it holds 1, 5 and 15 minutes, never 60."""
+
+    def __init__(self, by_resolution):
+        super().__init__()
+        self.by_resolution = by_resolution
+
+    def get_local_history(self, symbol, resolution, from_date, to_date):
+        self.calls.append((symbol, resolution, from_date, to_date))
+        return self.by_resolution.get(resolution, [])
+
+
+class RollupTests(unittest.TestCase):
+    """
+    2 Dec 2026: Ghost V2 on 60-minute candles found none in the store (it holds
+    1, 5 and 15 minutes), waited 20 minutes for FYERS and started with no history.
+    Its candles are now built from the stored 1-minute ones, cut like the live bars.
+    """
+
+    def setUp(self):
+        FakeEngine.made = 0
+
+    def test_only_lengths_the_store_lacks_are_built(self):
+        from core.warmup_source import rollup_minutes
+        self.assertEqual(60, rollup_minutes("60m"))
+        self.assertEqual(60, rollup_minutes("60"))
+        self.assertEqual(25, rollup_minutes("25m"))
+        for stored in ("1m", "5m", "15", "D", "1D"):
+            self.assertIsNone(rollup_minutes(stored), stored)
+
+    def test_hours_are_cut_on_the_utc_clock_as_the_live_bars_are(self):
+        from core.warmup_source import rollup
+        one_minute = local_bars(FakeApi(minute_rows("2026-12-01")), "NSE:NIFTY50-INDEX", "1", "x", "y")
+        hours = rollup(one_minute, 60, "60m")
+
+        starts = [b.timestamp_start.astimezone(IST).strftime("%H:%M") for b in hours]
+        # LiveDataService.FloorToBucket: 09:15-09:29 is the bucket of 08:30 IST (03:00 UTC), then every :30.
+        self.assertEqual(["08:30", "09:30", "10:30", "11:30", "12:30", "13:30", "14:30"], starts)
+        first, second, last = hours[0], hours[1], hours[-1]
+        self.assertEqual((1000.0, 2014.0, 486.0, 1014.5, 15), (first.open, first.high, first.low, first.close, first.volume))
+        self.assertEqual((1015.0, 2074.0, 426.0, 1074.5, 60), (second.open, second.high, second.low, second.close, second.volume))
+        self.assertEqual((1315.0, 1374.5, 60), (last.open, last.close, last.volume))
+        self.assertTrue(all(b.resolution == "60m" for b in hours))
+
+    def test_a_60_minute_warm_up_is_built_from_the_store_and_never_asks_the_broker(self):
+        days = ["2026-11-19", "2026-11-20", "2026-11-23", "2026-11-25", "2026-11-26",
+                "2026-11-27", "2026-11-30", "2026-12-01", "2026-12-02", "2026-12-03"]
+        api = ByResolutionApi({"1": [r for d in days for r in minute_rows(d)]})
+
+        out = load_warmup_bars(api=api, make_engine=FakeEngine(error=RuntimeError("Could not authenticate the user")),
+                               symbol="NSE:NIFTY50-INDEX", resolution="60m", start_date="2026-11-15",
+                               end_date="2026-12-04", label="NIFTY", log=lambda _: None, sleep=lambda _: None)
+
+        self.assertEqual(0, FakeEngine.made)
+        self.assertEqual("local store", out.source)
+        self.assertEqual(70, len(out.bars))
+        self.assertEqual(["1"], [c[1] for c in api.calls])
+        self.assertIn("70 60-minute bars built from 3750 1-minute bars", out.detail)
+
+    def test_too_few_stored_minutes_ask_the_broker_once_for_1_minute_bars(self):
+        api = ByResolutionApi({"1": minute_rows("2026-12-01")})
+        asked = []
+
+        class Engine(FakeEngine):
+            def get_historical_bars(self, symbol, resolution, start_date, end_date):
+                asked.append(resolution)
+                return []
+
+        out = load_warmup_bars(api=api, make_engine=Engine(), symbol="NSE:NIFTY50-INDEX", resolution="60m",
+                               start_date="2026-11-15", end_date="2026-12-02", label="NIFTY",
+                               log=lambda _: None, sleep=lambda _: None)
+
+        self.assertEqual(["1"], asked)
+        self.assertEqual(("local store", 7), (out.source, len(out.bars)))
+
+
+class ApiHistoryTests(unittest.TestCase):
+    """The broker fallback goes through the platform's history sync (Dhan first), not FYERS directly."""
+
+    def test_sync_rows_become_bars_oldest_first(self):
+        from core.warmup_source import ApiHistory
+
+        class SyncApi:
+            def __init__(self):
+                self.calls = []
+
+            def sync_history(self, symbol, resolution, from_date, to_date):
+                self.calls.append((symbol, resolution, from_date, to_date))
+                return list(reversed(minute_rows("2026-12-01", count=3))) + [{"timestampUtc": None}]
+
+        api = SyncApi()
+        bars = ApiHistory(api).get_historical_bars("NSE:NIFTY50-INDEX", "1m", "2026-11-20", "2026-12-02")
+
+        self.assertEqual([("NSE:NIFTY50-INDEX", "1", "2026-11-20", "2026-12-02")], api.calls)
+        self.assertEqual([1000.0, 1001.0, 1002.0], [b.open for b in bars])
+        self.assertEqual("1m", bars[0].resolution)

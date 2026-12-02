@@ -604,12 +604,12 @@ dhan_came_up() {
 # refused code, and a code accepted at 09:19 must end the wait for FYERS too.
 dhan_feed_failed() {
   if [ "$(dhan_state 2>/dev/null | cut -d'|' -f1)" = ok ]; then
-    warn "the Dhan feed delivered no prices — switching to the FYERS feed"
-    notify "AlgoTrading" "Dhan feed delivered no prices after the open. Switched to FYERS; Dhan's option chain keeps recording."
+    warn "the Dhan feed delivered no prices — switching to the Angel One feed (FYERS after it)"
+    notify "AlgoTrading" "Dhan feed delivered no prices after the open. Switched to Angel One (FYERS after it); Dhan's option chain keeps recording."
     DHAN_FAILED_TODAY=1
   else
-    warn "Dhan has no token and its feed delivered no prices — FYERS takes over, or Dhan if its sign-in comes first"
-    notify "AlgoTrading" "Dhan has no token after the open. The morning carries on with whichever comes first: a Dhan sign-in (the automatic one keeps trying, or press Sign in now) or FYERS."
+    warn "Dhan has no token and its feed delivered no prices — Angel One takes over (FYERS after it), or Dhan if its sign-in comes first"
+    notify "AlgoTrading" "Dhan has no token after the open. Angel One takes over; once Dhan signs in (the automatic sign-in keeps trying, or press Sign in now), scripts/switch-feed.sh dhan moves the feed back."
   fi
   DHAN_PRIMARY=0
 }
@@ -685,6 +685,68 @@ fyers_gate() {  # $1 = 1 when Dhan is the day's feed
     return 0
   fi
   wait_for_fyers
+}
+
+dhan_token_ok() {  # exit 0 while Dhan holds a token the API accepts
+  [ "$(dhan_state 2>/dev/null | cut -d'|' -f1)" = ok ]
+}
+
+# Step 6, Dhan started but no price since the open. The owner's order (2 Dec
+# 2026): Dhan once more, then Angel One, and FYERS last. On 2 Dec Dhan's feed
+# filed every price 5h30m early (its trade times had turned to true UTC); this
+# step dropped it at 09:18 and waited for a FYERS sign-in until 10:35, while
+# Angel One, which signs itself in, was never tried.
+dhan_backup() {
+  if dhan_token_ok; then
+    warn "the Dhan feed delivered no prices — restarting it once on today's token"
+    stop_daemon "Dhan feed" "/api/Feeds/dhan/stop"
+    start_daemon "Dhan feed" "/api/Feeds/dhan/start"
+    sleep 90
+    check_feed "(Dhan, restarted) "
+    [ "$FEED_VERDICT" = fail ] || return 0
+  fi
+  dhan_feed_failed
+  stop_daemon "Dhan feed" "/api/Feeds/dhan/stop"
+  # Angel One signs in by itself, so nothing here waits for a person. Dhan's
+  # option chain keeps recording: it is REST, not the feed.
+  LIVE_FEED=angel
+  start_daemon "Angel One feed" "/api/Feeds/angel/start"
+  sleep 90
+  check_feed "(Angel One) "
+}
+
+# Step 6, Angel One silent (the day's feed, or Dhan's backup): FYERS, the last.
+# Never a wait for the FYERS sign-in while Dhan's token is valid (owner, 2 Dec
+# 2026): Dhan's feed goes back on and the plan starts, its runs waiting for
+# prices (NO_PRICES_GO_ON), rather than nothing trading until a person signs in.
+angel_backup() {
+  warn "the Angel One feed delivered no prices — switching to the FYERS feed"
+  notify "AlgoTrading" "Angel One delivered no prices after the open. Switching to FYERS: sign in to FYERS if you have not."
+  stop_daemon "Angel One feed" "/api/Feeds/angel/stop"
+  LIVE_FEED=fyers
+  if ! connected; then
+    say "  the FYERS feed needs a FYERS sign-in first"
+    if ! fyers_try_refresh; then
+      if dhan_token_ok; then
+        warn "not waiting for FYERS while Dhan's token is valid — Dhan's feed goes back on and the plan starts"
+        notify "AlgoTrading" "No prices from Dhan or Angel One after the open, and FYERS is not signed in. Not waiting for it: Dhan's feed is back on and the plan starts; its runs wait for prices. Look at Data → Feeds."
+        start_daemon "Dhan feed" "/api/Feeds/dhan/start"
+        DHAN_PRIMARY=1
+        NO_PRICES_GO_ON=1
+      else
+        wait_for_fyers
+      fi
+    fi
+  fi
+  # The wait may have ended on Dhan signing in, which started its feed, and only one feed runs.
+  if [ "$DHAN_PRIMARY" = 1 ]; then
+    FEED_LABEL="(Dhan) "
+  else
+    start_fyers_feed
+    FEED_LABEL="(FYERS) "
+  fi
+  sleep 90
+  check_feed "$FEED_LABEL"
 }
 # <<< fyers-gate
 
@@ -869,50 +931,19 @@ if [ "$FEED_VERDICT" = fail ] && [ "$DAY_STATE" = unknown ]; then
   probably_holiday "no price since the open on the spots the plan trades"
 fi
 
-# The backup: Dhan was started but the session is not arriving. Its feed is
-# stopped and the FYERS feed takes over, so the strategies are not left
-# without prices.
+# The backups, in the owner's order (2 Dec 2026): Dhan once more, then Angel
+# One, and FYERS last (dhan_backup, angel_backup, in the fyers-gate block above).
+NO_PRICES_GO_ON=0
 if [ "$FEED_VERDICT" = fail ] && [ "$DHAN_PRIMARY" = 1 ]; then
-  dhan_feed_failed
-  stop_daemon "Dhan feed" "/api/Feeds/dhan/stop"
-  # The morning did not wait for FYERS while Dhan was the feed; now it is needed.
-  if ! connected; then
-    say "  the FYERS feed needs a FYERS sign-in first"
-    fyers_try_refresh || wait_for_fyers
-  fi
-  # The wait may have ended on Dhan signing in, which started its feed, and only one feed runs.
-  if [ "$DHAN_PRIMARY" = 1 ]; then
-    FEED_LABEL="(Dhan) "
-  else
-    start_fyers_feed
-    FEED_LABEL="(FYERS) "
-  fi
-  sleep 90
-  check_feed "$FEED_LABEL"
+  dhan_backup
 fi
-
-# The backup for Angel One: no price since the open, so FYERS takes over (it
-# needs the day's FYERS sign-in, waited for here as on a FYERS morning).
 if [ "$FEED_VERDICT" = fail ] && [ "$DHAN_PRIMARY" != 1 ] && [ "$LIVE_FEED" = angel ]; then
-  warn "the Angel One feed delivered no prices — switching to the FYERS feed"
-  notify "AlgoTrading" "Angel One delivered no prices after the open. Switching to FYERS: sign in to FYERS if you have not."
-  stop_daemon "Angel One feed" "/api/Feeds/angel/stop"
-  LIVE_FEED=fyers
-  if ! connected; then
-    say "  the FYERS feed needs a FYERS sign-in first"
-    fyers_try_refresh || wait_for_fyers
-  fi
-  if [ "$DHAN_PRIMARY" = 1 ]; then
-    FEED_LABEL="(Dhan) "
-  else
-    start_fyers_feed
-    FEED_LABEL="(FYERS) "
-  fi
-  sleep 90
-  check_feed "$FEED_LABEL"
+  angel_backup
 fi
 
-if [ "$FEED_VERDICT" = fail ]; then
+if [ "$FEED_VERDICT" = fail ] && [ "$NO_PRICES_GO_ON" = 1 ]; then
+  warn "still no price since the open — the plan starts on Dhan anyway (its token is valid); the runs wait for prices"
+elif [ "$FEED_VERDICT" = fail ]; then
   fail "no fresh prices after the ingestor started — the feed is not flowing (check the broker token — FYERS expires it at 06:00 IST)."
 fi
 if [ "$FEED_VERDICT" = partial ]; then

@@ -30,6 +30,13 @@ class AuthFailureClassification(unittest.TestCase):
         self.assertTrue(is_auth_failure(RuntimeError("API is not authenticated with Broker. Please login.")))
         self.assertTrue(is_auth_failure(RuntimeError("Token is expired")))
 
+    def test_the_history_sync_wordings(self):
+        # Since 2 Dec 2026 warm-up history comes through POST /api/MarketData/history/sync.
+        self.assertTrue(is_auth_failure(RuntimeError(
+            "history sync HTTP 400: Dhan is not signed in. Press Connect on the Dhan connector page (once a day)")))
+        self.assertTrue(is_auth_failure(RuntimeError(
+            "history sync HTTP 400: No valid FYERS session: FYERS serves history only after today's sign-in.")))
+
     def test_other_errors_are_not(self):
         self.assertFalse(is_auth_failure(RuntimeError("request limit reached")))
         self.assertFalse(is_auth_failure(ConnectionError("timed out")))

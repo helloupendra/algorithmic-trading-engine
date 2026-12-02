@@ -25,6 +25,17 @@ from 13:49 (the live recorder had missed the morning; FYERS history filled it
 later that day). V2 read yesterday's high as 25,291.1; the day's high was
 25,337.6. So every earlier session is checked, and a short one (under 90% of
 its candles) is filled from the broker, once, before the strategy sees it.
+
+From 2 Dec 2026 two more things keep FYERS out of the warm-up:
+
+- The store holds 1, 5 and 15 minute candles only. A run on any other length
+  (Ghost V2 on 60 minutes) found nothing there and waited for the FYERS
+  history every morning; on 2 Dec it waited 20 minutes and then started with
+  no history at all. Such a run now gets its candles built from the stored
+  1-minute ones, cut exactly as the live bar store cuts them (`rollup`).
+- "The broker" is the platform's own history sync (`ApiHistory`), which asks
+  Dhan first and FYERS only after it, and keeps what it gets. Until then the
+  runner called FYERS directly, so a Dhan-only morning had no fallback.
 """
 
 from __future__ import annotations
@@ -97,6 +108,10 @@ COMPLETE_SHARE = 0.9
 #: evaluate anything.
 MIN_LOCAL_BARS = 60
 
+#: The intraday lengths the candle store holds (DailyCandleArchiveService
+#: writes 1, 5 and 15 minutes). Any other length is built from the 1-minute ones.
+STORED_MINUTES = (1, 5, 15)
+
 
 @dataclass(frozen=True)
 class WarmupBars:
@@ -151,6 +166,65 @@ def local_bars(api, symbol: str, resolution: str, start_date: str, end_date: str
     bars = [b for b in (_bar_from_row(symbol, resolution, r) for r in rows or []) if b is not None]
     bars.sort(key=lambda b: b.timestamp_start)
     return bars
+
+
+def rollup_minutes(resolution: str) -> Optional[int]:
+    """The bar length to build from 1-minute candles, or None when the store holds this one (or it is daily)."""
+    try:
+        if is_daily(resolution):
+            return None
+        minutes = minutes_of(resolution)
+    except ValueError:
+        return None
+    return minutes if minutes > 1 and minutes not in STORED_MINUTES else None
+
+
+def rollup(bars: Sequence[BarData], minutes: int, resolution: str) -> List[BarData]:
+    """
+    1-minute bars as `minutes` candles, oldest first, cut the way the live bar
+    store cuts them (LiveDataService.FloorToBucket): on the UTC clock from
+    midnight UTC. So a 60-minute run warms up on the same candles it then
+    trades on: 09:15-09:29 (stamped 08:30 IST), 09:30, 10:30 ... 14:30 IST.
+    FYERS's own 60-minute candles start at 09:15 instead, so a warm-up from
+    them never matched the live ones.
+    """
+    buckets: dict = {}
+    for bar in sorted(bars, key=lambda b: b.timestamp_start):
+        utc = bar.timestamp_start.astimezone(timezone.utc)
+        minute = utc.hour * 60 + utc.minute
+        start = utc.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(minutes=minute - minute % minutes)
+        buckets.setdefault(start, []).append(bar)
+    return [
+        BarData(
+            symbol=group[0].symbol,
+            resolution=resolution,
+            timestamp_start=start,
+            open=group[0].open,
+            high=max(b.high for b in group),
+            low=min(b.low for b in group),
+            close=group[-1].close,
+            volume=sum(b.volume for b in group),
+        )
+        for start, group in sorted(buckets.items())
+    ]
+
+
+class ApiHistory:
+    """
+    The broker fallback, through the platform: `POST /api/MarketData/history/sync`.
+    The API asks Dhan first and FYERS only after it (MarketDataService), and
+    stores what it gets, so the next warm-up finds it in the store.
+    Shaped like the old DataEngine for `fetch_warmup_bars_with_retry`.
+    """
+
+    def __init__(self, api):
+        self.api = api
+
+    def get_historical_bars(self, symbol: str, resolution: str, start_date: str, end_date: str) -> List[BarData]:
+        rows = self.api.sync_history(symbol, canonical_resolution(resolution), start_date, end_date)
+        bars = [b for b in (_bar_from_row(symbol, resolution, r) for r in rows or []) if b is not None]
+        bars.sort(key=lambda b: b.timestamp_start)
+        return bars
 
 
 def short_sessions(bars: Sequence[BarData], resolution: str, before: date) -> List[Tuple[date, int, int]]:
@@ -242,7 +316,22 @@ def load_warmup_bars(
     The broker is retried while someone signs in ONLY when there is nothing
     local to fall back on; otherwise it gets a single attempt and the local
     bars are used if it refuses.
+
+    A length the store does not hold (60 minutes) is built from 1-minute bars
+    loaded the same way, so the gap check and the broker fill work on the
+    1-minute candles and the result is cut like the live bars (`rollup`).
     """
+    minutes = rollup_minutes(resolution)
+    if minutes is not None:
+        base = load_warmup_bars(api=api, make_engine=make_engine, symbol=symbol, resolution="1",
+                                start_date=start_date, end_date=end_date, label=label,
+                                min_local_bars=min_local_bars * minutes, log=log, sleep=sleep)
+        built = rollup(base.bars, minutes, resolution)
+        detail = f"{len(built)} {minutes}-minute bars built from {len(base.bars)} 1-minute bars, cut as the live bars are"
+        if base.detail:
+            detail += f" ({base.detail})"
+        return WarmupBars(built, base.source, detail)
+
     stored = local_bars(api, symbol, resolution, start_date, end_date)
     if len(stored) >= min_local_bars:
         return _fill_short_sessions(stored, make_engine=make_engine, symbol=symbol, resolution=resolution,
