@@ -15,17 +15,27 @@ namespace AlgoTrading.Infrastructure.Providers.Dhan;
 /// <item>Timestamps are epoch seconds marking the <em>start</em> of each bar
 /// (a 1-minute day runs 09:15 to 15:29, 375 bars).</item>
 /// <item>fromDate is exclusive of a bar that starts exactly on it: asked from
-/// 09:15 the 5-minute answer began at 09:20; asked from 09:00 it began at 09:15.
-/// Requests therefore start one minute early and the parser trims to the range
-/// the caller asked for.</item>
+/// 09:15 the 5-minute answer began at 09:20; asked from 09:00 it began at 09:15.</item>
 /// <item>Daily bars are stamped at 00:00 IST of their date.</item>
 /// <item>Derivatives and MCX return an open_interest array when "oi" is true.</item>
 /// </list>
+/// Intraday requests are made in whole IST dates, and the parser trims to the
+/// range the caller asked for. A time in toDate is not reliable. On 2 Dec 2026,
+/// during the session, "2 Dec 09:00" to "2 Dec 15:45" answered that morning's
+/// bars. On 3 Dec at 02:15 IST, any window from "2 Dec 09:14" to a time on 2 Dec
+/// (12:00, 15:30, 15:31, 15:45) answered no bars at all. That held for NIFTY
+/// (IDX_I), a NIFTY option (OPTIDX), RELIANCE (NSE_EQ) and a stock option
+/// (OPTSTK). "25 Nov 09:14" to "2 Dec 15:31" answered 25 Nov to 1 Dec. "2 Dec"
+/// to "3 Dec" answered all of 2 Dec, so toDate as a date is exclusive.
 /// </remarks>
 public static class DhanHistory
 {
-    /// <summary>Intraday: 90 days per request.</summary>
-    public static readonly TimeSpan IntradayWindow = TimeSpan.FromDays(90);
+    /// <summary>
+    /// Intraday: 90 days per request. A window is 89 days, because a request
+    /// asks whole dates: one starting in the middle of a day touches one date more
+    /// than its length.
+    /// </summary>
+    public static readonly TimeSpan IntradayWindow = TimeSpan.FromDays(89);
 
     /// <summary>Daily has no published cap; a year per request keeps answers small.</summary>
     public static readonly TimeSpan DailyWindow = TimeSpan.FromDays(365);
@@ -64,6 +74,11 @@ public static class DhanHistory
         }
     }
 
+    /// <summary>
+    /// [fromUtc, toUtc) asked as whole IST dates: from the date of fromUtc to the
+    /// day after the date of the range's last moment (toDate is exclusive).
+    /// <see cref="Parse"/> trims the answer back to [fromUtc, toUtc).
+    /// </summary>
     public static object IntradayRequest(DhanInstrument instrument, string interval, DateTime fromUtc, DateTime toUtc) => new
     {
         securityId = instrument.SecurityId.ToString(CultureInfo.InvariantCulture),
@@ -71,9 +86,8 @@ public static class DhanHistory
         instrument = instrument.InstrumentType,
         interval,
         oi = instrument.HasOpenInterest,
-        // One minute early: Dhan excludes a bar that starts exactly on fromDate.
-        fromDate = IstStamp(fromUtc.AddMinutes(-1)),
-        toDate = IstStamp(toUtc),
+        fromDate = IstTime.DateOf(fromUtc).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+        toDate = IstTime.DateOf(toUtc > fromUtc ? toUtc.AddTicks(-1) : fromUtc).AddDays(1).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
     };
 
     public static object DailyRequest(DhanInstrument instrument, DateTime fromUtc, DateTime toUtc) => new
@@ -141,10 +155,6 @@ public static class DhanHistory
 
         return bars;
     }
-
-    /// <summary>"yyyy-MM-dd HH:mm:ss" on the exchange's clock, which is how Dhan reads both stamps.</summary>
-    private static string IstStamp(DateTime utc) =>
-        IstTime.ToIst(DateTime.SpecifyKind(utc, DateTimeKind.Utc)).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
 
     private static JsonElement? Column(JsonElement root, string name) =>
         root.TryGetProperty(name, out var column) && column.ValueKind == JsonValueKind.Array ? column : null;

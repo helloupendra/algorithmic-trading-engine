@@ -46,17 +46,54 @@ public class DhanConnectorTests
     }
 
     [Fact]
-    public void Asks_one_minute_early_because_Dhan_excludes_a_bar_on_fromDate()
+    public void Asks_whole_dates_because_Dhan_does_not_reliably_read_a_time_in_toDate()
     {
+        // On 3 Dec 2026, "2026-12-02 09:14:00" to "2026-12-02 15:30:00" answered no
+        // bars at all, for NIFTY, a NIFTY option and RELIANCE; "2026-12-02" to
+        // "2026-12-03" answered the whole day.
         var nifty = DhanInstruments.Indices["NSE:NIFTY50-INDEX"];
         var body = JsonSerializer.SerializeToElement(
             DhanHistory.IntradayRequest(nifty, "5", Ist(2026, 9, 11, 9, 15), Ist(2026, 9, 11, 15, 30)));
 
         Assert.Equal("13", body.GetProperty("securityId").GetString());
         Assert.Equal("IDX_I", body.GetProperty("exchangeSegment").GetString());
-        Assert.Equal("2026-09-11 09:14:00", body.GetProperty("fromDate").GetString());
-        Assert.Equal("2026-09-11 15:30:00", body.GetProperty("toDate").GetString());
+        Assert.Equal("2026-09-11", body.GetProperty("fromDate").GetString());
+        Assert.Equal("2026-09-12", body.GetProperty("toDate").GetString());
         Assert.False(body.GetProperty("oi").GetBoolean());
+    }
+
+    [Theory]
+    // Ends at IST midnight: the last moment asked for is on the 11th.
+    [InlineData(2026, 9, 10, 9, 15, 2026, 9, 12, 0, 0, "2026-09-10", "2026-09-12")]
+    // Ends a minute into the 12th: the 12th is asked for too.
+    [InlineData(2026, 9, 10, 9, 15, 2026, 9, 12, 0, 1, "2026-09-10", "2026-09-13")]
+    // Starts late in the evening (MCX): the start's own date.
+    [InlineData(2026, 9, 11, 23, 30, 2026, 9, 11, 23, 55, "2026-09-11", "2026-09-12")]
+    public void A_range_is_asked_from_its_first_date_to_the_day_after_its_last(
+        int y1, int m1, int d1, int h1, int n1, int y2, int m2, int d2, int h2, int n2, string from, string to)
+    {
+        var body = JsonSerializer.SerializeToElement(DhanHistory.IntradayRequest(
+            new DhanInstrument("MCX_COMM", 1, "FUTCOM"), "1", Ist(y1, m1, d1, h1, n1), Ist(y2, m2, d2, h2, n2)));
+
+        Assert.Equal(from, body.GetProperty("fromDate").GetString());
+        Assert.Equal(to, body.GetProperty("toDate").GetString());
+    }
+
+    [Fact]
+    public void Whole_date_requests_never_span_more_than_Dhans_90_days()
+    {
+        // A range that starts in the middle of a day, cut into windows: each one's
+        // dates, toDate exclusive, cover at most 90 days.
+        var from = Ist(2026, 1, 2, 9, 15);
+        var to = Ist(2026, 12, 2, 15, 30);
+        var nifty = DhanInstruments.Indices["NSE:NIFTY50-INDEX"];
+
+        foreach (var (windowFrom, windowTo) in DhanHistory.Windows(from, to, intraday: true))
+        {
+            var body = JsonSerializer.SerializeToElement(DhanHistory.IntradayRequest(nifty, "1", windowFrom, windowTo));
+            var days = DateOnly.Parse(body.GetProperty("toDate").GetString()!).DayNumber - DateOnly.Parse(body.GetProperty("fromDate").GetString()!).DayNumber;
+            Assert.InRange(days, 1, 90);
+        }
     }
 
     [Fact]
@@ -69,7 +106,7 @@ public class DhanConnectorTests
     }
 
     [Fact]
-    public void Cuts_a_long_intraday_range_into_90_day_requests()
+    public void Cuts_a_long_intraday_range_into_requests_within_90_days()
     {
         var windows = DhanHistory.Windows(new DateTime(2026, 1, 1), new DateTime(2026, 7, 1), intraday: true).ToList();
         Assert.Equal(3, windows.Count);
@@ -80,7 +117,7 @@ public class DhanConnectorTests
     [Fact]
     public void Reads_bars_trims_to_the_range_and_reports_missing_OI_as_unknown()
     {
-        // The 09:10 bar is the one the one-minute-early request can bring back.
+        // A whole-date request brings back bars outside the range asked, like this 09:10 one.
         var json = JsonDocument.Parse($$"""
             {
               "open": [3.0, 3.3, 4.0], "high": [3.1, 4.2, 4.1], "low": [2.9, 3.2, 3.8],

@@ -1466,23 +1466,31 @@ outside the EQ series, which Dhan lists under other series.
 - Timestamps mark the **start** of each bar. A 1-minute session runs 09:15 to
   15:29: 375 bars.
 - Dhan's `fromDate` **excludes a bar that starts exactly on it**. Asked from 09:15,
-  the 5-minute answer began at 09:20. Requests therefore start one minute early,
-  and the result is trimmed to the range asked for.
+  the 5-minute answer began at 09:20.
+- **Intraday requests ask whole IST dates**: from the range's first date to the
+  day after its last (`toDate` is exclusive). The result is then trimmed to the
+  range asked for. A time in `toDate` is not reliable:
+
+  | When asked | Request | Answer |
+  | --- | --- | --- |
+  | 2 Dec 2026, during the session | NIFTY, "2 Dec 09:00" to "2 Dec 15:45" | that morning's bars, 09:15 to 10:41 |
+  | 3 Dec 2026, 02:15 IST | NIFTY, a NIFTY option, RELIANCE and a stock option, "2 Dec 09:14" to "2 Dec 12:00", "15:30", "15:31" or "15:45" | no bars at all |
+  | 3 Dec 2026, 02:15 IST | a stock option, "25 Nov 09:14" to "2 Dec 15:31" | 25 Nov to 1 Dec, nothing of 2 Dec |
+  | 3 Dec 2026 | a stock option, "2 Dec" to "3 Dec" | all of 2 Dec; and "2 Dec 12:00" to "3 Dec 09:00" gave 2 Dec from 12:01 |
+
+  Until 3 Dec the requests carried times, so a range ending on a past day could
+  come back without that day: the history sync then went to the next vendor, or
+  kept a window short of its last day.
 - Daily bars are stamped 00:00 IST of their date, and the daily `toDate` is
   exclusive.
-- Intraday requests cover at most **90 days**; longer ranges are split
-  automatically. History goes back five years intraday, and to inception daily.
+- Intraday requests cover at most **90 days**. A window is 89 days, because a
+  whole-date request touches one date more than its length when it starts in
+  the middle of a day; longer ranges are split automatically. History goes back
+  five years intraday, and to inception daily.
 - Derivatives and MCX return **open interest** per bar. An OI of zero is reported
   as unknown, not as "every position closed".
 - Index bars carry a volume figure. What Dhan aggregates into it is not yet
   documented, so treat it as indicative.
-- **On 3 Dec 2026 Dhan did not read the time in `toDate`**, and treated its date
-  as exclusive. Asked for 2 Dec 09:14 to 2 Dec 15:31 it answered no bars, for an
-  option and for RELIANCE's own cash bars alike. Asked for 25 Nov 09:14 to
-  2 Dec 15:31 it answered 25 Nov to 1 Dec. Asked for 2 Dec to 3 Dec it answered
-  the whole of 2 Dec. The time in `fromDate` was read: 2 Dec 12:00 to 3 Dec
-  09:00 began at 12:01. The stock-option bar pull asks in whole dates for that
-  reason.
 - A stock option's 1-minute day ran 09:15 to 15:39 IST on 2 Dec 2026: 385 bars,
   minutes without a trade included with zero volume.
 
