@@ -59,6 +59,12 @@ public class TradingDbContext : DbContext
 
     /// <summary>Dhan's market movers, a snapshot every quarter hour of the session. See <see cref="DhanMarketMover"/>.</summary>
     public DbSet<DhanMarketMover> DhanMarketMovers => Set<DhanMarketMover>();
+
+    /// <summary>Each trading day's cross-check of the desk's indicators against Dhan's. See <see cref="DhanTechnicalCheck"/>.</summary>
+    public DbSet<DhanTechnicalCheck> DhanTechnicalChecks => Set<DhanTechnicalCheck>();
+
+    /// <summary>Dhan's company fundamentals for the F&amp;O stocks, a snapshot a week. See <see cref="DhanCompanyInfoSnapshot"/>.</summary>
+    public DbSet<DhanCompanyInfoSnapshot> DhanCompanyInfo => Set<DhanCompanyInfoSnapshot>();
     public DbSet<SimulationRun> SimulationRuns => Set<SimulationRun>();
 
     public DbSet<SimulationSignal> SimulationSignals => Set<SimulationSignal>();

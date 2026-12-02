@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using AlgoTrading.Api.Security;
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Domain.Constants;
@@ -777,6 +778,225 @@ public class DhanController : ControllerBase
         });
     }
 
+    /// <summary>
+    /// Dhan's technical indicators for an NSE share or an index, now: SMA and EMA 5 to 200,
+    /// RSI 14, the MACD histogram, Stochastic, Stochastic RSI, ATR 14, ADX 14, the Ultimate
+    /// Oscillator, ROC, Williams %R, and classic, Fibonacci and Camarilla pivots. Each
+    /// indicator carries Dhan's identifier, what it is, its parameters, the scale its value
+    /// is on and Dhan's own reading ("Bullish", "Oversold"). Values are Dhan's, as of its
+    /// latest closed candle; one call to Dhan per symbol and interval at most every 30 s
+    /// (1-minute) to 10 min (daily), within a daily ceiling. Needs a Dhan session, not the
+    /// cross-check's switch. Open to the Service account as well as admins.
+    /// </summary>
+    /// <param name="symbol">"NSE:RELIANCE-EQ", "RELIANCE", "NSE:NIFTY50-INDEX", "NIFTY" or "BANKNIFTY".</param>
+    /// <param name="interval">"D" (daily, the default), "1", "5" or "15" (minutes).</param>
+    [HttpGet("technical")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    public async Task<IActionResult> Technical(
+        [FromServices] DhanTechnicalReader reader,
+        [FromQuery] string? symbol,
+        [FromQuery] string? interval,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            string timeframe = DhanTechnicalTimeframe.Parse(interval);
+            var resolved = await reader.ResolveAsync(symbol, cancellationToken);
+            var lookup = await reader.GetAsync(resolved, timeframe, cancellationToken);
+            return Ok(TechnicalView(lookup));
+        }
+        catch (DhanTechnicalSymbolException ex) when (ex.NotFound)
+        {
+            return NotFound(new { message = ex.Message });
+        }
+        catch (DhanTechnicalBudgetException ex)
+        {
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { message = ex.Message });
+        }
+        catch (Exception ex) when (ex is ArgumentException or DhanApiException or HttpRequestException)
+        {
+            return Failure(ex);
+        }
+    }
+
+    /// <summary>
+    /// A day's cross-check of the desk's indicators against Dhan's (the latest day stored when
+    /// none is named): each symbol and candle length with its verdict, the candle it was
+    /// judged on, where the desk's candles came from, and every value with its tolerance.
+    /// </summary>
+    /// <param name="day">yyyy-MM-dd, IST.</param>
+    [HttpGet("technical/cross-check")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> TechnicalCrossCheck(
+        [FromServices] AlgoTrading.Infrastructure.Persistence.TradingDbContext db,
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromQuery] string? day,
+        CancellationToken cancellationToken)
+    {
+        DateOnly? wanted = null;
+        if (!string.IsNullOrWhiteSpace(day))
+        {
+            if (!DateOnly.TryParseExact(day, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                return BadRequest(new { message = "day must be yyyy-MM-dd." });
+            wanted = parsed;
+        }
+
+        wanted ??= await db.DhanTechnicalChecks.MaxAsync(c => (DateOnly?)c.CheckDay, cancellationToken);
+        var rows = wanted is null
+            ? []
+            : await db.DhanTechnicalChecks.AsNoTracking().Where(c => c.CheckDay == wanted).OrderBy(c => c.Id).ToListAsync(cancellationToken);
+        return Ok(CrossCheckView(wanted, rows, settings.CurrentValue.Technical.Enabled, alert: null));
+    }
+
+    /// <summary>
+    /// Runs the cross-check now and stores it, replacing that day's rows: today once the
+    /// session is over, else the last trading day. Refused (409) from the open until 30
+    /// minutes after the derivatives close, while Dhan's intraday values still move. Sends
+    /// no alert; the answer's <c>alert</c> is the text the scheduled run would send.
+    /// Works with the schedule off. About 14 Technical Data calls, plus history only where
+    /// the candle store is short.
+    /// </summary>
+    [HttpPost("technical/cross-check")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> RunTechnicalCrossCheck(
+        [FromServices] DhanTechnicalCrossCheck check,
+        [FromServices] IMarketSessionService sessions,
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var today = AlgoTrading.Infrastructure.Services.IstTime.DateOf(now);
+        var session = sessions.GetSessionInfo(AlgoTrading.Infrastructure.Services.IstTime.MiddayUtc(today), "NSE", "FO");
+        if (DhanTechnicalSchedule.InSession(now, session.IsTradingDay, session.SessionOpenUtc, session.SessionCloseUtc))
+        {
+            var from = AlgoTrading.Infrastructure.Services.IstTime.ToIst(session.SessionCloseUtc + DhanTechnicalSchedule.AfterClose);
+            return Conflict(new { message = $"Not now: Dhan's intraday values still move until the session is over. Run it after {from.ToString("HH:mm", CultureInfo.InvariantCulture)} IST." });
+        }
+
+        bool IsTradingDay(DateOnly d) => sessions.GetSessionInfo(AlgoTrading.Infrastructure.Services.IstTime.MiddayUtc(d), "NSE", "FO").IsTradingDay;
+        var day = DhanTechnicalSchedule.LastClosedDay(now, IsTradingDay, session.SessionCloseUtc);
+        try
+        {
+            var report = await check.RunAsync(day, now, cancellationToken);
+            return Ok(CrossCheckView(day, report.Rows, settings.CurrentValue.Technical.Enabled, report.AlertText));
+        }
+        catch (DhanApiException ex)
+        {
+            return Failure(ex);
+        }
+    }
+
+    /// <summary>
+    /// An F&amp;O stock's fundamentals from Dhan's Company Info: the latest weekly snapshot in
+    /// full (market cap, sector, PE, PB, ROE, ROCE, debt, dividend, and the promoter, FII,
+    /// DII and public holding with the quarter's change), and its history, newest first.
+    /// Read from the store, no call to Dhan. Open to the Service account as well as admins.
+    /// </summary>
+    /// <param name="symbol">"RELIANCE" or "NSE:RELIANCE-EQ".</param>
+    /// <param name="weeks">How many weeks of history, 52 by default.</param>
+    [HttpGet("company-info")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    public async Task<IActionResult> CompanyInfo(
+        [FromServices] AlgoTrading.Infrastructure.Persistence.TradingDbContext db,
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromQuery] string? symbol,
+        [FromQuery] int weeks = 52,
+        CancellationToken cancellationToken = default)
+    {
+        string? name;
+        try
+        {
+            name = DhanFnoStocks.NameOf(DhanTechnicalSymbols.Canonical(symbol));
+        }
+        catch (DhanTechnicalSymbolException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+
+        if (name is null) return BadRequest(new { message = "Company Info is for NSE shares: RELIANCE or NSE:RELIANCE-EQ." });
+
+        var rows = await db.DhanCompanyInfo.AsNoTracking()
+            .Where(c => c.Symbol == name)
+            .OrderByDescending(c => c.WeekOf)
+            .Take(Math.Clamp(weeks, 1, 520))
+            .ToListAsync(cancellationToken);
+        if (rows.Count == 0)
+        {
+            return NotFound(new
+            {
+                message = $"No Company Info is stored for {name}. It is recorded each Saturday for the F&O stocks only" +
+                          (settings.CurrentValue.CompanyInfo.Enabled ? "." : ", and the weekly snapshot is off (DHAN_COMPANY_INFO_ENABLED)."),
+            });
+        }
+
+        var latest = rows[0];
+        using var raw = JsonDocument.Parse(string.IsNullOrWhiteSpace(latest.RawJson) ? "{}" : latest.RawJson);
+        return Ok(new
+        {
+            symbol = name,
+            platformSymbol = DhanFnoStocks.EquitySymbol(name),
+            source = "Dhan Company Info (POST /v2/data/companyinfo), a snapshot of every F&O stock each Saturday",
+            units = "marketCapCr and ebitdaCr in ₹ crore; eps, bookValue and the 52-week range in ₹; *Percent in percent; *ChangePoints in percentage points against the previous quarter",
+            latest = new
+            {
+                weekOf = latest.WeekOf,
+                takenUtc = latest.TakenUtc,
+                dhanSecurityId = latest.SecurityId,
+                overview = new
+                {
+                    marketCapCr = latest.MarketCapCr,
+                    sector = latest.Sector,
+                    industry = latest.Industry,
+                    eps = latest.Eps,
+                    ebitdaCr = latest.EbitdaCr,
+                    bookValue = latest.BookValue,
+                    dividendYieldPercent = latest.DividendYield,
+                    high52Week = latest.High52Week,
+                    low52Week = latest.Low52Week,
+                },
+                ratios = new
+                {
+                    pe = latest.PeRatio,
+                    pb = latest.PbRatio,
+                    peToSectorPe = latest.PeToSectorPe,
+                    debtToEquity = latest.DebtToEquity,
+                    roePercent = latest.Roe,
+                    rocePercent = latest.Roce,
+                },
+                shareholding = new
+                {
+                    quarter = latest.ReportingPeriod.Length > 0 ? latest.ReportingPeriod : null,
+                    promoterPercent = latest.PromoterHolding,
+                    fiiPercent = latest.FiiHolding,
+                    fiiChangePoints = latest.FiiHoldingChange,
+                    diiPercent = latest.DiiHolding,
+                    diiChangePoints = latest.DiiHoldingChange,
+                    publicPercent = latest.PublicHolding,
+                },
+                // Dhan's answer as stored: the industry averages (INDUSTRY_PB_RATIO, …) are only here.
+                dhan = raw.RootElement.Clone(),
+            },
+            history = rows.Select(r => new
+            {
+                weekOf = r.WeekOf,
+                marketCapCr = r.MarketCapCr,
+                pe = r.PeRatio,
+                pb = r.PbRatio,
+                roePercent = r.Roe,
+                rocePercent = r.Roce,
+                debtToEquity = r.DebtToEquity,
+                dividendYieldPercent = r.DividendYield,
+                promoterPercent = r.PromoterHolding,
+                fiiPercent = r.FiiHolding,
+                fiiChangePoints = r.FiiHoldingChange,
+                diiPercent = r.DiiHolding,
+                diiChangePoints = r.DiiHoldingChange,
+                publicPercent = r.PublicHolding,
+                quarter = r.ReportingPeriod.Length > 0 ? r.ReportingPeriod : null,
+            }),
+        });
+    }
+
     /// <summary>An expired options import. Offsets as [-3,…,3] or "-3..3"; types default to CE and PE.</summary>
     public sealed record OptionHistoryImportRequest(
         string? Underlying,
@@ -909,6 +1129,94 @@ public class DhanController : ControllerBase
         outcomes = _pollerState.Outcomes,
         laterOutcomes = _pollerState.LaterOutcomes,
     };
+
+    /// <summary>The read endpoint's answer: written for a reader who has never seen Dhan's API, Ira included.</summary>
+    private static object TechnicalView(DhanTechnicalLookup lookup)
+    {
+        var order = DhanTechnicalCatalog.All.Select((id, i) => (id, i)).ToDictionary(x => x.id, x => x.i, StringComparer.Ordinal);
+        string[] levelOrder = ["PP", "R1", "R2", "R3", "S1", "S2", "S3"];
+        var instrument = lookup.Symbol.Instrument;
+        bool index = instrument.Segment == DhanInstruments.IndexSegment;
+        return new
+        {
+            symbol = lookup.Symbol.Symbol,
+            name = lookup.Symbol.Name,
+            kind = index ? "index" : "stock",
+            interval = lookup.Timeframe,
+            candles = DhanTechnicalTimeframe.Describe(lookup.Timeframe),
+            asOf = "Dhan's latest closed candle; Dhan does not say which. Daily values can be a session behind until Dhan publishes the day.",
+            priceUnit = index ? "index points" : "rupees",
+            source = "Dhan Technical Data (POST /v2/data/technical)",
+            fetchedUtc = lookup.Answer.FetchedUtc,
+            cached = lookup.Cached,
+            dhan = new { exchangeSegment = instrument.Segment, securityId = instrument.SecurityId },
+            indicators = lookup.Answer.Values
+                .OrderBy(v => order.GetValueOrDefault(v.Id, int.MaxValue)).ThenBy(v => v.Id, StringComparer.Ordinal)
+                .Select(v =>
+                {
+                    var info = DhanTechnicalCatalog.Info(v.Id);
+                    return new { id = v.Id, name = info.Name, parameters = info.Parameters, scale = info.Scale, value = v.Value, reading = v.Reading };
+                }),
+            pivots = lookup.Answer.Pivots
+                .OrderBy(p => order.GetValueOrDefault(p.Id, int.MaxValue))
+                .Select(p =>
+                {
+                    var info = DhanTechnicalCatalog.Info(p.Id);
+                    var levels = new Dictionary<string, double>(StringComparer.Ordinal);
+                    foreach (var key in levelOrder.Where(p.Levels.ContainsKey).Concat(p.Levels.Keys.Where(k => !levelOrder.Contains(k)).Order(StringComparer.Ordinal)))
+                        levels[key] = p.Levels[key];
+                    return new { id = p.Id, name = info.Name, basis = info.Parameters, levels };
+                }),
+        };
+    }
+
+    private static object CrossCheckView(DateOnly? day, IReadOnlyList<AlgoTrading.Domain.Entities.DhanTechnicalCheck> rows, bool enabled, string? alert)
+    {
+        var pairs = rows.GroupBy(r => (r.Symbol, r.Timeframe)).ToList();
+        int Count(string status) => pairs.Count(p => p.First().Status == status);
+        return new
+        {
+            enabled,
+            day,
+            checkedUtc = rows.Count > 0 ? rows.Max(r => r.CheckedUtc) : (DateTime?)null,
+            summary = new
+            {
+                ok = Count(DhanTechnicalComparison.Ok),
+                mismatch = Count(DhanTechnicalComparison.Mismatch),
+                candles = Count(DhanTechnicalComparison.Candles),
+                skipped = Count(DhanTechnicalComparison.Skipped),
+            },
+            tolerances = new
+            {
+                averages = $"{Percent(DhanTechnicalTolerance.AverageShare)} of the price (SMA 20, EMA 20, EMA 50)",
+                macdHistogram = $"{Percent(DhanTechnicalTolerance.MacdShare)} of the price",
+                rsiDailyPoints = DhanTechnicalTolerance.RsiDailyPoints,
+                rsiIntradayPoints = DhanTechnicalTolerance.RsiIntradayPoints,
+                minCandles = DhanTechnicalTolerance.MinCandles,
+                maxLagCandles = DhanTechnicalTolerance.MaxLag,
+            },
+            alert,
+            checks = pairs.Select(p =>
+            {
+                var first = p.First();
+                return new
+                {
+                    symbol = first.Symbol,
+                    name = DhanTechnicalSymbols.Display(first.Symbol),
+                    timeframe = first.Timeframe,
+                    status = first.Status,
+                    lag = first.Lag,
+                    candleUtc = first.CandleUtc,
+                    candlesRead = first.CandlesRead,
+                    candleSource = first.CandleSource,
+                    note = first.Note,
+                    indicators = p.Select(r => new { indicator = r.Indicator, ours = r.Ours, dhan = r.Dhan, difference = r.Difference, tolerance = r.Tolerance, within = r.Within }),
+                };
+            }),
+        };
+    }
+
+    private static string Percent(double share) => (share * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
 
     private IActionResult Failure(Exception ex) => ex switch
     {

@@ -39,6 +39,10 @@ public static class DhanRegistration
                 s.Movers.Enabled = movers;
             if (bool.TryParse(configuration["DHAN_STOCK_CHAINS_ENABLED"], out bool stocks) && section.GetSection("StockChains")["Enabled"] is null)
                 s.StockChains.Enabled = stocks;
+            if (bool.TryParse(configuration["DHAN_TECHNICAL_ENABLED"], out bool technical) && section.GetSection("Technical")["Enabled"] is null)
+                s.Technical.Enabled = technical;
+            if (bool.TryParse(configuration["DHAN_COMPANY_INFO_ENABLED"], out bool companyInfo) && section.GetSection("CompanyInfo")["Enabled"] is null)
+                s.CompanyInfo.Enabled = companyInfo;
         });
 
         catalog.Add(DhanProvider.Descriptor);
@@ -123,6 +127,18 @@ public static class DhanRegistration
         services.AddScoped<DhanNewsRecorder>();
         services.AddScoped<DhanMoversRecorder>();
         services.AddScoped<DhanWatchedStocks>();
+
+        // Technical Data (₹999 plan): the read path behind GET /api/Dhan/technical, its
+        // cache and daily ceiling (one per process: the quota is the account's), and the
+        // daily cross-check of the desk's own indicators, run by a hosted loop in the API
+        // and off unless Dhan:Technical:Enabled.
+        services.AddSingleton(_ => new DhanTechnicalCache());
+        services.AddScoped<DhanTechnicalReader>();
+        services.AddScoped<DhanTechnicalCandles>();
+        services.AddScoped<DhanTechnicalCrossCheck>();
+
+        // Company Info: the weekly F&O snapshot, off unless Dhan:CompanyInfo:Enabled.
+        services.AddScoped<DhanCompanyInfoRecorder>();
 
         // Expired options history: imports queued from the console, run in the
         // background one at a time, idle until one is posted.

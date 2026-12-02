@@ -31,6 +31,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Daily sign-in with the API key (Connect, like FYERS) | **Working** |
 | Unattended daily sign-in (PIN + TOTP) | **Built** 2026-09-27: runs once `DHAN_PIN` and `DHAN_TOTP_SECRET` are set on the server |
 | News headlines with sentiment, and market movers (₹999 plan) | **Built** 2026-12-02, off until `DHAN_NEWS_ENABLED` / `DHAN_MOVERS_ENABLED`. Parsing tested against Dhan's own sample answers; no live call made yet. See [News and market movers](#news-and-market-movers). |
+| Technical Data (₹999 plan) and Company Info | **Built** 2026-12-03. `GET /api/Dhan/technical` works whenever Dhan is signed in; the daily indicator cross-check is off until `DHAN_TECHNICAL_ENABLED`, the weekly Company Info snapshot until `DHAN_COMPANY_INFO_ENABLED`. Both answers were read live on 3 Dec 2026 and the parsers are pinned to them. See [Technical data and company info](#technical-data-and-company-info). |
 | Closing auction recorder (CAS Live Feed, ₹999 plan) | **Built** 2026-12-02, off until `DHAN_CAS_ENABLED=true`. Parser tested against Dhan's documented layout only: the auction starts on 7 Dec 2026, so nothing could be recorded before it. See [Closing auction](#closing-auction-cas-live-feed). |
 | 200-level depth recorder (Full Market Depth, ₹999 plan): the NIFTY near-month future all session | **Built** 2026-12-03, off until `DHAN_DEPTH200_ENABLED=true`. Subscribe and packet layout checked on the socket on 3 Dec 2026 (market closed); the session's update rate not seen yet. See [200-level depth](#200-level-depth-full-market-depth). |
 | F&O stock option chains (near month, ATM±10), and their contracts' 1-minute bars with OI after the close | **Built** 2026-12-03, off until `DHAN_STOCK_CHAINS_ENABLED=true`. The request and answer shapes were checked against the live API on 3 Dec 2026 (market closed); no session recorded yet. See [F&O stock option chains](#fo-stock-option-chains). |
@@ -48,6 +49,8 @@ backup. The Dhan connector page shows each of these as on or off, live.
 | History with OI | History router (fallback behind FYERS and TrueData) | `candles` |
 | News headlines: title, summary, Dhan's sentiment, category, publish time, ISIN and NSE/BSE codes | News recorder, every 5 minutes 08:00–16:00 IST on trading days, every 30 minutes otherwise | `dhan_news_items`; Ira's "News" section; the overnight line of Ira's morning briefing |
 | Market movers: price gainers and losers, OI gainers and losers, top volume, highest OI, with PCR for options | Movers recorder, every quarter hour of the session, eight rankings | `dhan_market_movers`; Ira's "Movers" section on the hour and at the close |
+| Technical indicators: SMA and EMA 5–200, RSI, MACD histogram, Stochastic, ATR, ADX, pivots, for an NSE share or an index on 1/5/15-minute or daily candles | On request (`GET /api/Dhan/technical`), and the 16:30 cross-check of the desk's own indicators | Not stored when read; the cross-check's comparisons in `dhan_technical_checks` |
+| Company fundamentals: market cap, sector, PE, PB, ROE, ROCE, debt, dividend, promoter/FII/DII/public holding with the quarter's change | Weekly snapshot of the F&O stocks, Saturday 08:00 IST | `dhan_company_info`, one row per stock per week, with Dhan's answer as JSON |
 | NSE's closing auction: IEP, quantities at it, 5-level depth, imbalance, reference price; each index's indicative close | Closing-auction recorder, 15:28–15:42 IST on trading days from 7 Dec 2026, its own socket | `dhan_cas_packets`, every packet with its bytes |
 | The NIFTY near-month future's order book, 200 levels a side | Depth recorder, two minutes before the open to two after the derivatives close on trading days, its own socket | `dhan_depth200_updates`: a snapshot a side a minute, and the levels that moved in every packet between |
 | F&O stock option chains: the near month's ATM±10 strikes, with the same fields as the index chains | The chain recorder, in the chain calls each minute's index chains leave: about one stock a minute | `option_chain_snapshots` under the stock's name (`RELIANCE`), source `dhan` |
@@ -280,10 +283,15 @@ works clears the saved stop. To take the automatic sign-in off for longer, set
 | `POST /api/Dhan/cas/packets` | The recorder's packets, about two seconds' worth a post. A batch with one bad packet is refused whole (400). |
 | `GET /api/Dhan/news?limit=50` | The latest headlines recorded, newest first, each with `heardAs`: `watchlist`, `F&O`, `index`, or null when Ira is not told about it. |
 | `GET /api/Dhan/movers` | The latest movers snapshot, by query and rank. |
+| `GET /api/Dhan/technical?symbol=RELIANCE&interval=D` | Dhan's indicators for an NSE share or an index now, each named, with its parameters, scale and Dhan's reading. `interval` is `D`, `1`, `5` or `15`. 400 for anything but a share or an index, 404 for a share with no Dhan id, 429 past the day's ceiling, 502 when Dhan refuses. |
+| `GET /api/Dhan/technical/cross-check?day=2026-12-04` | A day's cross-check (the latest when no day is named): each symbol and candle length with its verdict and every value against its tolerance. |
+| `POST /api/Dhan/technical/cross-check` | The cross-check now, for the last session that is over; stored, no alert sent (the answer's `alert` is the text the scheduled run would send). 409 while the session runs. |
+| `GET /api/Dhan/company-info?symbol=RELIANCE&weeks=52` | An F&O stock's latest weekly Company Info in full and its history, newest first. From the store; no call to Dhan. |
 
-All of them are admin-only, except `session`, `resolve`, `universe`, `cas/universe`
-and `cas/packets`, which the Service account behind the live feed and the
-closing-auction recorder may call too.
+All of them are admin-only, except `session`, `resolve`, `universe`, `cas/universe`,
+`cas/packets`, `technical` and `company-info`, which the Service account (behind the
+live feed, the closing-auction recorder and the desk's other machine callers) may
+call too.
 
 ## Every trading day
 
@@ -886,6 +894,217 @@ has eight queries with rows; and the log says nothing like "not taken" for a que
 If Dhan refuses a query (for example a category it does not allow for that
 instrument), the log line names it and the others still record.
 
+## Technical data and company info
+
+Two more Market Analytics APIs, both REST data calls through `DhanApiClient` and the
+process-wide `DhanRateGate`, like news and movers.
+
+### Technical Data (`POST /data/technical`, ₹999 plan)
+
+Dhan computes SMA and EMA (5, 10, 20, 50, 100, 200), RSI 14, the MACD histogram (12, 26, 9),
+Stochastic (K 9, D 6), Stochastic RSI 14, ATR 14, ADX 14, the Ultimate Oscillator, ROC 12,
+Williams %R 14 and classic, Fibonacci and Camarilla pivots, for an NSE share (`NSE_EQ`) or an
+index (`IDX_I`), on 1, 5 or 15-minute candles or daily ones, "as of the latest closed candle".
+
+**What Dhan really answers.** Dhan's page shows a placeholder and says the fields are "not
+documented yet". Read live on 3 Dec 2026, the answer groups by family and does not use the
+identifiers it is asked by:
+
+```json
+{"securityId":"2885","timeframe":"D","data":{
+  "SMA":[{"period":20,"value":1349.98,"action":"Bullish"}],
+  "EMA":[{"period":50,"value":1298.2362,"action":"Bullish"}],
+  "RSI":{"value":62.453743,"action":"Neutral"},
+  "MACD_HIST":{"value":-0.8294268,"action":"Bearish"},
+  "PIVOT":{"Classic":{"PP":1374.9333,"R1":1382.1666,"S1":1361.8666}}}}
+```
+
+`DhanTechnicalParse` puts each value back under its request identifier (`SMA_20`, `RSI_14`,
+`PIVOT_CLASSIC`), and reads the placeholder shape the same way. The answer **names no
+candle**. That night the daily values were still on 1 Dec while the 5-minute ones were on 2 Dec's
+15:25 candle, and Dhan's history API had nothing of 2 Dec at all. Dhan also took a `60`
+timeframe it does not document; the platform keeps to the four it does.
+
+**The read endpoint**, `GET /api/Dhan/technical?symbol=RELIANCE&interval=D`, is for any caller
+that wants "the RSI of any stock", Ira among them:
+
+- `symbol` is the platform's symbol (`NSE:RELIANCE-EQ`, `NSE:NIFTY50-INDEX`) or what a person
+  says (`RELIANCE`, `NIFTY`, `BANKNIFTY`, `Nifty 50`). An index's Dhan id is the fixed table; a
+  share's comes from the instrument import's rows, so every NSE share the import mapped works,
+  not only the ones the desk streams.
+- `interval` is `D` (the default), `1`, `5` or `15`.
+- One call asks Dhan for every indicator: it costs the same as one. The answer is kept about a
+  candle's share of time (30 s on 1-minute candles, 1 min on 5, 2 min on 15, 10 min on daily)
+  in `DhanTechnicalCache`, and the process makes at most `Dhan:Technical:MaxCallsPerDay` (2,000)
+  Technical Data calls an IST day, the cross-check's included; past it the endpoint answers 429
+  until midnight. Admins and the Service account may call it.
+
+```json
+{
+  "symbol": "NSE:RELIANCE-EQ", "name": "RELIANCE", "kind": "stock",
+  "interval": "D", "candles": "daily candles",
+  "asOf": "Dhan's latest closed candle; Dhan does not say which. ...",
+  "priceUnit": "rupees", "source": "Dhan Technical Data (POST /v2/data/technical)",
+  "fetchedUtc": "2026-12-04T11:00:02Z", "cached": false,
+  "dhan": { "exchangeSegment": "NSE_EQ", "securityId": 2885 },
+  "indicators": [
+    { "id": "SMA_20", "name": "Simple moving average", "parameters": "20 candles", "scale": "price", "value": 1349.98, "reading": "Bullish" },
+    { "id": "RSI_14", "name": "Relative strength index (Wilder)", "parameters": "14 candles", "scale": "0 to 100", "value": 62.45, "reading": "Neutral" }
+  ],
+  "pivots": [
+    { "id": "PIVOT_CLASSIC", "name": "Classic floor pivots", "basis": "the previous session's high, low and close",
+      "levels": { "PP": 1374.93, "R1": 1382.17, "R2": 1395.23, "R3": 1402.47, "S1": 1361.87, "S2": 1354.63, "S3": 1341.57 } }
+  ]
+}
+```
+
+`reading` is Dhan's own word for the value ("Bullish", "Oversold", "Strong Trend"); `scale` says
+how to read the number (`price` is rupees for a share, points for an index).
+
+### The daily cross-check
+
+After every trading day's close the desk holds its own indicators against Dhan's, so a fault in
+its formulas or its candles shows the same day.
+
+- **When.** 16:30 IST on an NSE trading day (`Dhan:Technical:CrossCheckAtIst`), and never sooner
+  than 30 minutes after the derivatives close, which also moves it past an evening session
+  (Muhurat trading). Once a day; a restart that evening runs it again only if the day is not stored.
+- **What.** `Dhan:Technical:CrossCheckSymbols`: NIFTY 50, NIFTY BANK, RELIANCE, HDFCBANK, ICICIBANK,
+  INFY and SBIN, each on daily and 5-minute candles, comparing SMA 20, EMA 20, EMA 50, RSI 14 and
+  the MACD histogram.
+- **The desk's values** come from `IndicatorMath`, the C# port of the strategies'
+  `strategies/indicators.py` (the indicator alerts already use it; `Sma` and `MacdHistogram` were
+  added, pinned to the Python on the same bars), on the platform's candles, read the way a
+  strategy's warm-up reads them: the candle store (`candles`) first, then the platform's history
+  sync (Dhan first, then FYERS) when the store is short or misses a trading day. About 270 daily
+  candles and 14 sessions of 5-minute ones. The day's own 5-minute candles reach the store only
+  with the 23:50 archive, so they come from the store when it has them, else from the desk's live
+  1-minute bars (rolled up as the indicator alerts roll them), else from the history sync. A day
+  whose 15:25 candle none of these has is **skipped**, not called a mismatch.
+- **Which candle.** Dhan names none, so the desk's values are computed on each of its last three
+  candles. Of those whose SMA 20 agrees with Dhan's, the one closest over all five values (the sum
+  of each difference over its tolerance) is taken as the candle Dhan's values are "as of", and
+  judged there. `Lag` says how many candles behind Dhan was.
+- **The verdict** for a symbol and candle length: `ok`; `mismatch` (the candles agree, an indicator
+  does not); `candles` (the SMA 20, which has no warm-up, disagrees on all three candles: the two
+  sides' candles are not the same, from a missing day, a split, a stale side); `skipped` (with why).
+
+#### Tolerances, and why
+
+| Indicator | Daily | 5-minute |
+| --- | --- | --- |
+| SMA 20, EMA 20, EMA 50 | 0.05% of the price | 0.05% of the price |
+| RSI 14 | 1 point | 3 points |
+| MACD histogram | 0.02% of the price | 0.02% of the price |
+
+Two things make honest values differ:
+
+- **Warm-up.** EMAs, Wilder's RSI and the MACD remember every candle they have read, so they depend
+  a little on where the history starts; an SMA does not. With at least 250 candles (fewer and the
+  comparison is skipped), a 50-candle EMA keeps 0.03% of its seed's error and RSI under a millionth
+  of a point. Checked on 3 Dec 2026 with Dhan's own daily candles for RELIANCE and NIFTY BANK: the
+  desk's SMA 20, EMA 20, RSI 14 and MACD histogram agreed with Dhan's to Dhan's own precision (it
+  prints about seven significant digits), and the EMA 50 was within 0.001%. (The EMA 200 was 1.3%
+  away: Dhan seeds it on a shorter history. It is not compared.)
+- **The candles.** The day's 5-minute candles are built from the desk's own ticks, Dhan's from the
+  exchange's, and a candle's last trade can differ by a tick. On NIFTY 50's 2 Dec 5-minute candles
+  that moved the SMA 20 by 0.0024%, the EMAs by up to 0.004%, the MACD histogram by 0.0009% of the
+  price and RSI by 1.0 point: RSI feels the last candles most, more so on short candles.
+
+The tolerances sit about ten times above the worst of that, and well under what a different formula
+gives (Cutler's RSI for Wilder's, a 21 for a 20, a candle read twice or skipped). They are constants
+in `DhanTechnicalTolerance`, not settings, so they move only with a reason in a commit.
+
+#### Stored and said
+
+- `dhan_technical_checks`: one row per day, symbol, candle length and indicator, with both values,
+  the difference, the tolerance, the verdict, the candle compared on, the lag, how many candles the
+  desk read and where they came from (`dhan`, `live`, `fyers`, `live-bars`). Every day is kept; a run
+  by hand replaces its day.
+- **One alert a day** when anything is `mismatch` or `candles`, through `TelegramSender` to the
+  system channel and Ira's System section (`warn`), listing each symbol once:
+
+  ```text
+  Indicator cross-check · Fri 4 Dec (Dhan)
+  1 of 14 outside tolerance:
+  • RELIANCE, 5-minute: RSI 14 ours 57.10, Dhan 61.20 (tolerance 3.00)
+  Every value: GET /api/Dhan/technical/cross-check
+  ```
+
+  `Dhan:Technical:Alert=false` keeps the check and drops the message.
+- The log line, every run: `Dhan technical cross-check 2026-12-04: 13 ok, 1 with an indicator
+  outside tolerance, 0 whose candles differ, 0 not compared.`
+
+### Company Info (`POST /data/companyinfo`)
+
+Market cap (₹ crore), sector and industry, EPS, EBITDA, book value, the 52-week range (CO); PE, PB,
+debt to equity, PE against the sector's, ROE, ROCE and industry averages (RATIOS); promoter, FII, DII
+and public holding with the quarter-on-quarter change in FII and DII (SHP). Read live on 3 Dec 2026,
+Dhan sends the figures as JSON numbers, not the strings its annexure lists, and null for one it does
+not have (RELIANCE's ROE and the holdings' quarter); both are read, and null stays "not known".
+
+- **When: Saturday 08:00 IST** (`Dhan:CompanyInfo:RunAtIst`), every week. Market cap, PE and PB move
+  with the price, so a snapshot after the week's last session is the week's closing picture, and a
+  fixed day keeps snapshots seven days apart. The first non-trading day of the week would wander to
+  a mid-week holiday and photograph the week half-way through. On a Saturday the desk makes no Dhan
+  calls of its own, so the 210 calls share the budget with nothing. When Saturday trades (a special
+  session) the snapshot moves to Sunday; a Saturday missed (the API down) is caught up on Sunday,
+  never in the next week.
+- **What: every F&O stock**, the NSE stocks with a future still listed (`DhanFnoStocks`, about 210),
+  one call each with all three sections. A stock with no Dhan id is named in the log and skipped; one
+  Dhan refuses costs only its row. A run cut short keeps what it stored, and the next run that week
+  asks only for the rest.
+- **Stored** in `dhan_company_info`, one row per stock per week (`WeekOf`, the week's Monday), never
+  overwritten: the key figures as columns, and Dhan's whole answer in `RawJson` (jsonb), where the
+  industry averages are.
+- **Read** with `GET /api/Dhan/company-info?symbol=RELIANCE&weeks=52`: `latest` (overview, ratios and
+  shareholding, units in the names: `marketCapCr`, `roePercent`, `fiiChangePoints`, and Dhan's
+  answer as `dhan`) and `history`, newest first, the key figures a week.
+- **The log line**, every run: `Dhan company info, week of 2026-11-30: 209 stored now, 0 stored
+  before, of 210 F&O stocks; 1 without a Dhan id (…); 0 refused.`
+
+### Request budget
+
+Dhan allows 5 data calls a second and 100,000 a day per account, shared with history, the chain and
+the other recorders. These add, at most:
+
+| Job | Calls | When |
+| --- | --- | --- |
+| Cross-check | 14 Technical Data calls (7 symbols × 2 candle lengths), plus up to 21 history calls where the candle store is short (2 a symbol for daily, 1 for 5-minute; usually only the daily ones, until Dhan's history has the day) | 16:30 IST, trading days |
+| Read endpoint | One per symbol and interval per cache period, at most 2,000 a day with the cross-check's | on request |
+| Company Info | About 210 | Saturday 08:00 IST |
+
+So about 35 a trading day and 210 a week, under 0.1% of the daily quota, none of it inside the
+session. At 16:30 the stock-option bar pull ([after the close](#after-the-close-1-minute-bars-with-oi))
+is usually still running; both go through the same data gate, so the cross-check's calls take turns
+with it, one slot each, and count toward the same `DataRequestsPerDay`.
+
+### Turning them on (server)
+
+In the server's `.env`: `DHAN_TECHNICAL_ENABLED=true` for the daily cross-check and
+`DHAN_COMPANY_INFO_ENABLED=true` for the weekly snapshot. The next deploy writes them into
+`appsettings.Local.json` (`Dhan:Technical:Enabled`, `Dhan:CompanyInfo:Enabled`); both are read every
+half minute, so no restart is needed. `GET /api/Dhan/technical` needs neither.
+
+To check after turning them on:
+
+- `GET /api/Dhan/technical?symbol=NIFTY&interval=5` answers with `indicators` and `pivots`.
+- `POST /api/Dhan/technical/cross-check` after the close stores a day; `GET
+  /api/Dhan/technical/cross-check` shows it, with `summary.ok` near 14. A `candles` or `mismatch`
+  row's `note`, `candleSource` and `lag` say why.
+- After the first Saturday: `SELECT count(*) FROM dhan_company_info WHERE "WeekOf" = '<Monday>'`
+  near 210, and `GET /api/Dhan/company-info?symbol=RELIANCE`.
+
+### What is not verified live yet
+
+- Dhan's two answers were read live on 3 Dec 2026 (RELIANCE, NIFTY 50 and NIFTY BANK, daily and
+  5-minute), and the comparisons above were made by hand on that night's numbers. The cross-check
+  itself has not run against the server's candle store, nor the Company Info run over all 210 stocks.
+- From 7 Dec 2026 the cash market's closing auction runs 15:30–15:40. If Dhan then builds a share's
+  last 5-minute candle from the auction while the desk's session still ends at 15:30, the shares'
+  5-minute checks come out `candles`; the first evening's `GET /api/Dhan/technical/cross-check`
+  shows it, and the indices are not affected.
+
 ## Closing auction (CAS Live Feed)
 
 From **7 Dec 2026** NSE's cash market ends its continuous session at 15:30 IST and
@@ -1466,7 +1685,12 @@ is.
 | `Providers/Dhan/DhanInstruments.cs`, `DhanInstrumentMaster.cs`, `DhanInstrumentImporter.cs` | Symbol vocabulary, master parsing and matching, bulk import |
 | `Providers/Dhan/DhanCas.cs` | Closing-auction recorder, API side: the window and the retry rule (`DhanCasSchedule`), the day's state, the universe, the store |
 | `Providers/Dhan/DhanMarketAnalytics.cs` | News and movers: reading Dhan's answers, the recorders, which news the owner hears about, the Ira texts, the schedule |
-| `Api/Services/DhanMarketAnalyticsServices.cs` | The two hosted loops, and the Ira posts with their mark |
+| `Api/Services/DhanMarketAnalyticsServices.cs` | The hosted loops (news, movers, the indicator cross-check, the Company Info snapshot), and the Ira posts with their mark |
+| `Providers/Dhan/DhanTechnical.cs` | Technical Data: the indicator catalog, reading Dhan's answer, symbols and intervals, the cache and its daily ceiling, the reader |
+| `Providers/Dhan/DhanTechnicalCrossCheck.cs` | The cross-check: tolerances, the comparison and which candle Dhan's values are on, the desk's candles, the run, the schedule, the alert |
+| `Providers/Dhan/DhanCompanyInfo.cs` | Company Info: reading Dhan's answer, the weekly recorder, the Saturday schedule |
+| `Patterns/IndicatorMath.cs` | The strategies' indicator formulas in C#, `Sma` and `MacdHistogram` among them |
+| `tests/AlgoTrading.UnitTests/DhanTechnicalTests.cs`, `DhanCompanyInfoTests.cs` | Dhan's live answers read, the cache and ceiling, the tolerances against what was seen live, the comparison's verdicts, the candle sources, a day end to end with its alert, both schedules |
 | `tests/AlgoTrading.UnitTests/DhanMarketAnalyticsTests.cs` | Dhan's sample answers read, insert-only news, relevance, the watched stocks, the Ira texts, the overnight line, the movers snapshot end to end, the schedule |
 | `Api/Services/DhanCasScheduler.cs` | Starts `python -m market_data.live.dhan_cas` in the window; the System message for a day not recorded |
 | `market_data/live/dhan_cas.py`, `tests/test_dhan_cas.py` (Python engine) | The recorder: packet parser, subscriptions, the socket, the writer, exit codes |

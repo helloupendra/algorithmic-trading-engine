@@ -14,9 +14,11 @@ public readonly record struct SupertrendPoint(bool Up, double Line, double? Thro
 /// <remarks>
 /// <para>
 /// Ported line for line from the strategies (<c>strategies/indicators.py</c> in
-/// the Python engine: <c>ema</c>, <c>rsi</c>, <c>supertrend</c>, <c>vwap</c>), the
-/// same way the candle patterns reuse the strategies' thresholds: an alert and
-/// a strategy must never disagree about where RSI is. The Python functions
+/// the Python engine: <c>sma</c>, <c>ema</c>, <c>macd</c>, <c>rsi</c>, <c>supertrend</c>,
+/// <c>vwap</c>), the same way the candle patterns reuse the strategies' thresholds: an
+/// alert and a strategy must never disagree about where RSI is. The daily cross-check
+/// against Dhan's Technical Data reads the same functions (<c>DhanTechnicalCrossCheck</c>),
+/// so it checks the numbers the desk acts on. The Python functions
 /// return the value at the last bar and are called on a growing prefix; a
 /// series computed forward once gives the same number at every candle,
 /// because every step reads only what came before it. The unit tests hold the
@@ -29,6 +31,23 @@ public readonly record struct SupertrendPoint(bool Up, double Line, double? Thro
 /// </remarks>
 public static class IndicatorMath
 {
+    /// <summary>The simple moving average of the last <paramref name="period"/> values (defined from index period − 1).</summary>
+    /// <remarks>Each window is summed afresh, as the Python <c>sma</c> sums its slice, so the two agree to the last bit.</remarks>
+    public static double?[] Sma(IReadOnlyList<double> values, int period)
+    {
+        var result = new double?[values.Count];
+        if (period < 1) return result;
+
+        for (int i = period - 1; i < values.Count; i++)
+        {
+            double sum = 0;
+            for (int k = i - period + 1; k <= i; k++) sum += values[k];
+            result[i] = sum / period;
+        }
+
+        return result;
+    }
+
     /// <summary>EMA seeded with the SMA of the first <paramref name="period"/> values (defined from index period − 1).</summary>
     public static double?[] Ema(IReadOnlyList<double> values, int period)
     {
@@ -47,6 +66,27 @@ public static class IndicatorMath
             result[i] = value;
         }
 
+        return result;
+    }
+
+    /// <summary>
+    /// The MACD histogram: the MACD line (EMA <paramref name="fast"/> − EMA <paramref name="slow"/>)
+    /// minus its signal line (an EMA <paramref name="signal"/> of that line). Every EMA is
+    /// SMA-seeded, so the histogram is defined from index <c>slow + signal − 2</c>, as the
+    /// strategies' <c>macd</c> is.
+    /// </summary>
+    public static double?[] MacdHistogram(IReadOnlyList<double> values, int fast = 12, int slow = 26, int signal = 9)
+    {
+        var result = new double?[values.Count];
+        if (fast < 1 || signal < 1 || slow <= fast || values.Count < slow + signal - 1) return result;
+
+        var fastEma = Ema(values, fast);
+        var slowEma = Ema(values, slow);
+        var line = new List<double>(values.Count - slow + 1);
+        for (int i = slow - 1; i < values.Count; i++) line.Add(fastEma[i]!.Value - slowEma[i]!.Value);
+
+        var signalLine = Ema(line, signal);
+        for (int j = signal - 1; j < line.Count; j++) result[slow - 1 + j] = line[j] - signalLine[j]!.Value;
         return result;
     }
 

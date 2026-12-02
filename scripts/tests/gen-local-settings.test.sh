@@ -60,6 +60,9 @@ check "the stock option chains' switch is a boolean" \
 check "and is left out when unset or unreadable" \
   '{}' \
   "$(dhan DHAN_STOCK_CHAINS_ENABLED= DHAN_STOCK_CHAINS_ENABLED=on)"
+check "so are the technical cross-check and the company info snapshot" \
+  '{"CompanyInfo": {"Enabled": true}, "Technical": {"Enabled": true}}' \
+  "$(dhan DHAN_TECHNICAL_ENABLED=true DHAN_COMPANY_INFO_ENABLED=TRUE)"
 
 echo "Portfolio section"
 portfolio() {  # key=value ... -> the Portfolio section as sorted JSON

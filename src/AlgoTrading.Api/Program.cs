@@ -387,6 +387,11 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanDepth200Scheduler
 // each off unless Dhan:News:Enabled / Dhan:Movers:Enabled; their Ira sections too.
 builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanNewsService>();
 builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanMoversService>();
+// The daily cross-check of the desk's indicators against Dhan's Technical Data (16:30 IST)
+// and the weekly Company Info snapshot of the F&O stocks (Saturday 08:00 IST), each off
+// unless Dhan:Technical:Enabled / Dhan:CompanyInfo:Enabled.
+builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanTechnicalCrossCheckService>();
+builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanCompanyInfoService>();
 // Market intelligence: what moves the market, each row stamped with when the
 // desk first knew it (docs/modules/market_intelligence.md). Every recorder has
 // its own MarketIntelligence:*Enabled switch; none opens a broker or feed.

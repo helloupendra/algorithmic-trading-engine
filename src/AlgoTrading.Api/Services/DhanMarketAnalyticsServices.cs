@@ -8,7 +8,7 @@ using Microsoft.Extensions.Options;
 namespace AlgoTrading.Api.Services;
 
 /// <summary>
-/// What the two Dhan analytics loops share: a check every half minute, a scope per
+/// What the Dhan analytics loops share: a check every half minute, a scope per
 /// run, the setting read on every check (no restart to turn one on), and a failure
 /// logged when it starts, when it changes and when it ends, never every poll.
 /// </summary>
@@ -17,16 +17,21 @@ public abstract class DhanAnalyticsLoop : BackgroundService
     private static readonly TimeSpan CheckEvery = TimeSpan.FromSeconds(30);
 
     private readonly string _name;
+    private readonly string _noun;
     private bool? _saidEnabled;
     private string? _failing;
 
-    protected DhanAnalyticsLoop(IServiceScopeFactory scopes, IMarketSessionService sessions, IOptionsMonitor<DhanSettings> settings, ILogger logger, string name)
+    /// <param name="name">The settings section under Dhan ("News", "Technical").</param>
+    /// <param name="noun">What the log calls the loop: a "recorder", a "cross-check".</param>
+    protected DhanAnalyticsLoop(IServiceScopeFactory scopes, IMarketSessionService sessions, IOptionsMonitor<DhanSettings> settings, ILogger logger, string name,
+        string noun = "recorder")
     {
         Scopes = scopes;
         Sessions = sessions;
         Settings = settings;
         Logger = logger;
         _name = name;
+        _noun = noun;
     }
 
     protected IServiceScopeFactory Scopes { get; }
@@ -52,7 +57,7 @@ public abstract class DhanAnalyticsLoop : BackgroundService
             bool enabled = Enabled;
             if (_saidEnabled != enabled)
             {
-                Logger.LogInformation("Dhan {Name} recorder is {State}.", _name, enabled ? "on" : $"off (Dhan:{_name}:Enabled=false)");
+                Logger.LogInformation("Dhan {Name} {Noun} is {State}.", _name, _noun, enabled ? "on" : $"off (Dhan:{_name}:Enabled=false)");
                 _saidEnabled = enabled;
             }
 
@@ -61,7 +66,7 @@ public abstract class DhanAnalyticsLoop : BackgroundService
                 try
                 {
                     await TickAsync(DateTime.UtcNow, stoppingToken);
-                    if (_failing is not null) Logger.LogInformation("Dhan {Name} recorder works again.", _name);
+                    if (_failing is not null) Logger.LogInformation("Dhan {Name} {Noun} works again.", _name, _noun);
                     _failing = null;
                 }
                 catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -72,7 +77,7 @@ public abstract class DhanAnalyticsLoop : BackgroundService
                 {
                     // Not signed in, no plan, Dhan down: said once until it changes.
                     if (_failing != ex.Message)
-                        Logger.LogWarning("Dhan {Name} recorder failed: {Error}. Said once until it recovers or fails differently.", _name, ex.Message);
+                        Logger.LogWarning("Dhan {Name} {Noun} failed: {Error}. Said once until it recovers or fails differently.", _name, _noun, ex.Message);
                     _failing = ex.Message;
                 }
             }
@@ -198,4 +203,92 @@ public sealed class DhanMoversService : DhanAnalyticsLoop
             _telegram.PostToIra(DhanMoversText.Summary(slot, slot == DhanAnalyticsSchedule.LastSlot(session.SessionCloseUtc), rows), "Movers");
         }
     }
+}
+
+/// <summary>
+/// The daily cross-check of the desk's indicators against Dhan's Technical Data: on an
+/// NSE trading day at 16:30 IST (never sooner than 30 minutes after the derivatives
+/// close), once, into <c>dhan_technical_checks</c>. A value outside its tolerance sends
+/// one alert to Telegram's system channel and Ira's System section. Off unless
+/// <c>Dhan:Technical:Enabled</c>.
+/// </summary>
+/// <remarks>
+/// Tried once a day per process, marked before it runs, as the movers are: a refusal
+/// (Dhan not signed in) is logged and not repeated every half minute. A restart that
+/// evening tries again unless the day is already stored; <c>POST
+/// /api/Dhan/technical/cross-check</c> runs it by hand.
+/// </remarks>
+public sealed class DhanTechnicalCrossCheckService : DhanAnalyticsLoop
+{
+    private readonly TelegramSender _telegram;
+    private DateOnly? _triedDay;
+
+    public DhanTechnicalCrossCheckService(IServiceScopeFactory scopes, IMarketSessionService sessions, IOptionsMonitor<DhanSettings> settings,
+        TelegramSender telegram, ILogger<DhanTechnicalCrossCheckService> logger)
+        : base(scopes, sessions, settings, logger, "Technical", "cross-check")
+    {
+        _telegram = telegram;
+    }
+
+    protected override bool Enabled => Settings.CurrentValue.Technical.Enabled;
+
+    protected override async Task TickAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        var settings = Settings.CurrentValue.Technical;
+        var day = IstTime.DateOf(nowUtc);
+        if (_triedDay == day) return;
+        var session = Sessions.GetSessionInfo(IstTime.MiddayUtc(day), "NSE", "FO");
+        if (!DhanTechnicalSchedule.Due(nowUtc, settings.CrossCheckAtIst, session.IsTradingDay, session.SessionCloseUtc)) return;
+
+        _triedDay = day;
+        await using var scope = Scopes.CreateAsyncScope();
+        var check = scope.ServiceProvider.GetRequiredService<DhanTechnicalCrossCheck>();
+        if (await check.DoneAsync(day, ct)) return;
+
+        var report = await check.RunAsync(day, nowUtc, ct);
+        Logger.LogInformation(
+            "Dhan technical cross-check {Day:yyyy-MM-dd}: {Ok} ok, {Mismatch} with an indicator outside tolerance, {Candles} whose candles differ, {Skipped} not compared.",
+            day, report.Count(DhanTechnicalComparison.Ok), report.Count(DhanTechnicalComparison.Mismatch),
+            report.Count(DhanTechnicalComparison.Candles), report.Count(DhanTechnicalComparison.Skipped));
+
+        if (report.AlertText is { } alert && settings.Alert)
+            await _telegram.SendHtmlAsync(alert, TelegramChannel.System, section: null, severity: "warn", ct);
+    }
+}
+
+/// <summary>
+/// The weekly Company Info snapshot of every F&amp;O stock: Saturday from 08:00 IST (Sunday
+/// when Saturday trades), into <c>dhan_company_info</c>, each week kept. Off unless
+/// <c>Dhan:CompanyInfo:Enabled</c>.
+/// </summary>
+/// <remarks>
+/// One pass a week per process, marked before it runs; a stock that failed is asked again
+/// only after a restart that weekend, and the stocks stored are never asked twice.
+/// </remarks>
+public sealed class DhanCompanyInfoService : DhanAnalyticsLoop
+{
+    private DateOnly? _triedWeek;
+
+    public DhanCompanyInfoService(IServiceScopeFactory scopes, IMarketSessionService sessions, IOptionsMonitor<DhanSettings> settings,
+        ILogger<DhanCompanyInfoService> logger)
+        : base(scopes, sessions, settings, logger, "CompanyInfo", "snapshot")
+    {
+    }
+
+    protected override bool Enabled => Settings.CurrentValue.CompanyInfo.Enabled;
+
+    protected override async Task TickAsync(DateTime nowUtc, CancellationToken ct)
+    {
+        if (DhanCompanyInfoSchedule.Due(nowUtc, Settings.CurrentValue.CompanyInfo.RunAtIst, IsTradingDay) is not { } weekOf || weekOf == _triedWeek) return;
+
+        _triedWeek = weekOf;
+        await using var scope = Scopes.CreateAsyncScope();
+        var report = await scope.ServiceProvider.GetRequiredService<DhanCompanyInfoRecorder>().RecordWeekAsync(weekOf, nowUtc, ct);
+        Logger.LogInformation(
+            "Dhan company info, week of {Week:yyyy-MM-dd}: {Stored} stored now, {Already} stored before, of {Stocks} F&O stocks; {Unmapped} without a Dhan id{UnmappedList}; {Failed} refused{FailedList}.",
+            weekOf, report.Stored, report.AlreadyStored, report.Stocks, report.Unmapped.Count, List(report.Unmapped), report.Failures.Count, List(report.Failures));
+    }
+
+    private static string List(IReadOnlyList<string> items) =>
+        items.Count == 0 ? string.Empty : $" ({string.Join("; ", items.Take(5))}{(items.Count > 5 ? "; …" : string.Empty)})";
 }

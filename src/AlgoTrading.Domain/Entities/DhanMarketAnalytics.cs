@@ -113,3 +113,159 @@ public class DhanMarketMover
     /// <summary>The put-call ratio of the option universe the row belongs to; options only.</summary>
     public decimal? PutCallRatio { get; set; }
 }
+
+/// <summary>
+/// One indicator of one day's cross-check of the desk's own indicator values against
+/// Dhan's Technical Data (<c>POST /data/technical</c>, ₹999 plan): a symbol, a candle
+/// length, an indicator, both values and the tolerance they were held to.
+/// </summary>
+/// <remarks>
+/// Kept for every day, never overwritten by the scheduled run, so a drift shows over
+/// time. The fields from <see cref="Status"/> to <see cref="Note"/> describe the symbol
+/// and candle length as a whole and repeat on each of its indicators. A manual re-run
+/// of a day replaces that day's rows.
+/// </remarks>
+public class DhanTechnicalCheck
+{
+    public long Id { get; set; }
+
+    /// <summary>The IST trading day checked: the session whose close both sides were read after.</summary>
+    public DateOnly CheckDay { get; set; }
+
+    /// <summary>When the check ran.</summary>
+    public DateTime CheckedUtc { get; set; }
+
+    /// <summary>The platform's symbol, "NSE:NIFTY50-INDEX" or "NSE:RELIANCE-EQ".</summary>
+    public string Symbol { get; set; } = string.Empty;
+
+    /// <summary>Dhan's timeframe: "D" (daily) or "5" (5-minute).</summary>
+    public string Timeframe { get; set; } = string.Empty;
+
+    /// <summary>Dhan's identifier: SMA_20, EMA_20, EMA_50, RSI_14 or MACD_HIST.</summary>
+    public string Indicator { get; set; } = string.Empty;
+
+    /// <summary>The desk's value on the candle Dhan's values were matched to; null when it could not be computed.</summary>
+    public double? Ours { get; set; }
+
+    /// <summary>Dhan's value; null when Dhan did not send it.</summary>
+    public double? Dhan { get; set; }
+
+    /// <summary>Ours minus Dhan's.</summary>
+    public double? Difference { get; set; }
+
+    /// <summary>The largest difference that still counts as agreeing, in the indicator's own unit.</summary>
+    public double? Tolerance { get; set; }
+
+    /// <summary>Whether this indicator agreed; null when it was not compared.</summary>
+    public bool? Within { get; set; }
+
+    /// <summary>
+    /// For the symbol and candle length: "ok"; "mismatch" (the candles agree, an indicator
+    /// does not); "candles" (the 20-candle SMA disagrees, so the candles themselves differ);
+    /// "skipped" (not compared, <see cref="Note"/> says why).
+    /// </summary>
+    public string Status { get; set; } = string.Empty;
+
+    /// <summary>
+    /// How many candles before the desk's latest Dhan's values matched best: 0 when both
+    /// were on the same last candle, 1 when Dhan's were a candle behind.
+    /// </summary>
+    public int? Lag { get; set; }
+
+    /// <summary>The start of the candle the values were compared on.</summary>
+    public DateTime? CandleUtc { get; set; }
+
+    /// <summary>Candles the desk's values were computed from (the warm-up included).</summary>
+    public int CandlesRead { get; set; }
+
+    /// <summary>Where the desk's candles came from: the candle store's sources ("dhan", "live", "fyers") and "live-bars" for a day built from the live 1-minute bars.</summary>
+    public string CandleSource { get; set; } = string.Empty;
+
+    /// <summary>Why it was skipped, or what is worth knowing about the comparison.</summary>
+    public string Note { get; set; } = string.Empty;
+}
+
+/// <summary>
+/// One F&amp;O stock's fundamentals from Dhan's Company Info (<c>POST /data/companyinfo</c>)
+/// in one week's snapshot: the key figures as columns and Dhan's whole answer as JSON.
+/// </summary>
+/// <remarks>
+/// A snapshot is taken every week (Saturday, see <c>DhanCompanyInfoSchedule</c>) and never
+/// overwritten, so a change over time (FII holding falling for three quarters, the PE
+/// re-rating) is a query over <see cref="WeekOf"/>. Dhan sends the figures as numbers or
+/// as strings, and sends null for one it does not have; a null here is "Dhan did not say".
+/// </remarks>
+public class DhanCompanyInfoSnapshot
+{
+    public long Id { get; set; }
+
+    /// <summary>The Monday of the IST week the snapshot belongs to.</summary>
+    public DateOnly WeekOf { get; set; }
+
+    /// <summary>When Dhan answered.</summary>
+    public DateTime TakenUtc { get; set; }
+
+    /// <summary>The NSE trading symbol: RELIANCE, M&amp;M.</summary>
+    public string Symbol { get; set; } = string.Empty;
+
+    /// <summary>Dhan's NSE_EQ security id.</summary>
+    public long SecurityId { get; set; }
+
+    /// <summary>Market capitalisation, ₹ crore.</summary>
+    public decimal? MarketCapCr { get; set; }
+
+    public string Sector { get; set; } = string.Empty;
+    public string Industry { get; set; } = string.Empty;
+
+    /// <summary>Dividend yield, percent.</summary>
+    public decimal? DividendYield { get; set; }
+
+    /// <summary>Trailing twelve months' earnings per share, ₹.</summary>
+    public decimal? Eps { get; set; }
+
+    /// <summary>Trailing twelve months' EBITDA, ₹ crore.</summary>
+    public decimal? EbitdaCr { get; set; }
+
+    /// <summary>Book value per share, ₹.</summary>
+    public decimal? BookValue { get; set; }
+
+    public decimal? High52Week { get; set; }
+    public decimal? Low52Week { get; set; }
+
+    public decimal? PeRatio { get; set; }
+    public decimal? PbRatio { get; set; }
+    public decimal? DebtToEquity { get; set; }
+
+    /// <summary>The PE over its sector's PE.</summary>
+    public decimal? PeToSectorPe { get; set; }
+
+    /// <summary>Return on equity, percent.</summary>
+    public decimal? Roe { get; set; }
+
+    /// <summary>Return on capital employed, percent.</summary>
+    public decimal? Roce { get; set; }
+
+    /// <summary>The quarter the holdings are for, as Dhan sends it ("202609"); empty when Dhan sends none.</summary>
+    public string ReportingPeriod { get; set; } = string.Empty;
+
+    /// <summary>Promoter and promoter group holding, percent of shares.</summary>
+    public decimal? PromoterHolding { get; set; }
+
+    /// <summary>Foreign institutional holding, percent of shares.</summary>
+    public decimal? FiiHolding { get; set; }
+
+    /// <summary>The change in FII holding from the previous quarter, percentage points.</summary>
+    public decimal? FiiHoldingChange { get; set; }
+
+    /// <summary>Domestic institutional holding, percent of shares.</summary>
+    public decimal? DiiHolding { get; set; }
+
+    /// <summary>The change in DII holding from the previous quarter, percentage points.</summary>
+    public decimal? DiiHoldingChange { get; set; }
+
+    /// <summary>Public (retail) holding, percent of shares.</summary>
+    public decimal? PublicHolding { get; set; }
+
+    /// <summary>Dhan's answer as it came (<c>data</c> with its CO, RATIOS and SHP sections), the industry averages included.</summary>
+    public string RawJson { get; set; } = "{}";
+}

@@ -9,8 +9,8 @@ namespace AlgoTrading.UnitTests;
 /// </summary>
 /// <remarks>
 /// The reference numbers marked "Python" were produced by the strategies' own
-/// functions (<c>strategies/indicators.py</c>: <c>ema</c>, <c>rsi</c>,
-/// <c>supertrend</c>) on the same bars as <see cref="Series"/>; an alert and a
+/// functions (<c>strategies/indicators.py</c>: <c>sma</c>, <c>ema</c>, <c>macd</c>,
+/// <c>rsi</c>, <c>supertrend</c>) on the same bars as <see cref="Series"/>; an alert and a
 /// strategy must agree about where RSI is. The generator is written out in both
 /// languages rather than shared, so a change to either shows up here.
 /// </remarks>
@@ -79,6 +79,28 @@ public class IndicatorAlertRulesTests
         Assert.Equal(121.00873249845257, slow[45]!.Value, 9);
         Assert.Equal(131.81705971616083, fast[89]!.Value, 9);
         Assert.Equal(127.34762429819106, slow[89]!.Value, 9);
+    }
+
+    [Fact]
+    public void Sma_and_the_macd_histogram_match_the_strategies_python_on_the_same_bars()
+    {
+        var closes = Closes(Series(90, 30, 60));
+
+        // Python: sma(closes[:i + 1], 20).
+        var sma = IndicatorMath.Sma(closes, 20);
+        Assert.Null(sma[18]);
+        Assert.Equal(110.375, sma[19]!.Value, 9);
+        Assert.Equal(111.3, sma[20]!.Value, 9);
+        Assert.Equal(123.545, sma[45]!.Value, 9);
+        Assert.Equal(127.125, sma[89]!.Value, 9);
+
+        // Python: macd(closes[:i + 1])["histogram"], 12/26/9; None until slow + signal - 1 values.
+        var macd = IndicatorMath.MacdHistogram(closes);
+        Assert.Null(macd[32]);
+        Assert.Equal(-0.6087427620214356, macd[33]!.Value, 9);
+        Assert.Equal(-1.4798576197464048, macd[45]!.Value, 9);
+        Assert.Equal(-0.6883140908952008, macd[60]!.Value, 9);
+        Assert.Equal(0.5767567857081133, macd[89]!.Value, 9);
     }
 
     [Fact]

@@ -97,6 +97,7 @@ quotes until the close squares them off.
 | 15:50 | Forecasts scored | trading days | `ForecastScheduler.cs` |
 | 15:50 (16:05 from 7 Dec 2026) | Dhan stock-option minute bars with OI: every contract the stock chains recorded that day, one intraday call each (about 10,000, about 37 minutes), into `option_contract_bars`; 20 minutes after the derivatives close, and for any of the last five trading days not finished, never from 45 minutes before an open. Off until `DHAN_STOCK_CHAINS_ENABLED=true`. | trading days | `DhanStockBarSchedule` in `DhanStockOptionBars.cs` |
 | 16:00 | Sentinel's after-the-close checkup | trading days | `slots.py` |
+| 16:30 | Indicator cross-check: the desk's SMA 20, EMA 20/50, RSI 14 and MACD histogram against Dhan's Technical Data for NIFTY 50, NIFTY BANK and five F&O stocks, daily and 5-minute candles, into `dhan_technical_checks`; one System alert when a value is outside its tolerance ([Dhan connector](dhan_connector.md#technical-data-and-company-info)). Never sooner than 30 minutes after the derivatives close. Off until `DHAN_TECHNICAL_ENABLED=true`. | trading days | `DhanTechnicalSchedule` in `DhanTechnicalCrossCheck.cs`, `DhanMarketAnalyticsServices.cs` |
 | 16:40 | AI Assistant check (the daily golden test) | trading days | `Ai:AssistantCheckAfterIst`, `AssistantCheckAgent.cs` |
 | from 20:30 | SEBI, NSE and BSE circulars and FYERS notices recorded with their text, once a day ([market intelligence](market_intelligence.md#sebi-nse-and-bse-circulars)) | every day | `MarketIntelligenceSchedule.CircularsDue` |
 | 23:30 | Mutual fund NAV sync: AMFI's daily file, every scheme's latest NAV; weekends too, for the liquid funds' calendar-day NAVs. A failed run is tried again an hour later. | every day | `MutualFundSchedule.cs`, `MutualFundNavSyncService.cs` |
@@ -111,6 +112,10 @@ Always running: the desk checks the API's health every 30 seconds and GitHub eve
 refreshes every 6 hours.
 
 Sundays at 18:00 Sentinel sends the weekly review. At weekends deploys go out at once.
+
+Saturdays from 08:00 the API records Dhan's Company Info for every F&O stock, about 210 calls, into
+`dhan_company_info`; on Sunday instead when Saturday is a trading day, and a Saturday missed is caught up on Sunday
+(`DhanCompanyInfoSchedule` in `DhanCompanyInfo.cs`; off until `DHAN_COMPANY_INFO_ENABLED=true`).
 
 Saturdays from 10:00 the AI Compliance Triage reads the week's circulars (`Ai:ComplianceDay`, `Ai:ComplianceAfterIst`);
 Sundays from 11:00 the AI Strategy Researcher writes its weekly note (`Ai:ResearchDay`, `Ai:ResearchAfterIst`), never

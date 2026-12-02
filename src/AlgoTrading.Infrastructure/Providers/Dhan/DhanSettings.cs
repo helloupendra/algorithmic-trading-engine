@@ -86,6 +86,12 @@ public class DhanSettings
     /// <summary>Recording the F&amp;O stocks' option chains, and their contracts' minute bars after the close.</summary>
     public DhanStockChainSettings StockChains { get; set; } = new();
 
+    /// <summary>Dhan's Technical Data (₹999 plan): the read endpoint's budget and the daily cross-check.</summary>
+    public DhanTechnicalSettings Technical { get; set; } = new();
+
+    /// <summary>The weekly snapshot of Dhan's Company Info for the F&amp;O stocks.</summary>
+    public DhanCompanyInfoSettings CompanyInfo { get; set; } = new();
+
     /// <summary>
     /// Dhan's data-API quota per account per day (requests). Work that can wait,
     /// the evening's bar pull, stops at 90% of it as this process counts it.
@@ -119,6 +125,59 @@ public class DhanStockChainSettings
     /// still listed.
     /// </summary>
     public int BarsCatchUpDays { get; set; } = 5;
+}
+
+/// <summary>"Dhan:Technical" in configuration.</summary>
+public class DhanTechnicalSettings
+{
+    /// <summary>
+    /// The daily cross-check of the desk's indicators against Dhan's, off unless configured
+    /// (DHAN_TECHNICAL_ENABLED=true in .env on the server), on the one host that records.
+    /// The read endpoint (<c>GET /api/Dhan/technical</c>) does not need it: it works
+    /// whenever Dhan is signed in.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// When the cross-check runs on an NSE trading day, IST: after the 15:45 derivatives
+    /// close, so neither side's last candle is still forming and the live desk's own Dhan
+    /// calls have stopped, and before the owner's day ends, so an alert is read that day.
+    /// </summary>
+    public TimeSpan CrossCheckAtIst { get; set; } = new(16, 30, 0);
+
+    /// <summary>
+    /// The symbols checked, comma-separated platform symbols: NIFTY 50, NIFTY BANK and five
+    /// of the most traded F&amp;O stocks. Each costs two Technical Data calls a day (daily
+    /// and 5-minute candles).
+    /// </summary>
+    public string CrossCheckSymbols { get; set; } =
+        "NSE:NIFTY50-INDEX,NSE:NIFTYBANK-INDEX,NSE:RELIANCE-EQ,NSE:HDFCBANK-EQ,NSE:ICICIBANK-EQ,NSE:INFY-EQ,NSE:SBIN-EQ";
+
+    public IReadOnlyList<string> CrossCheckSymbolList => DhanSettingsLists.Split(CrossCheckSymbols);
+
+    /// <summary>Send the one alert when a day's check finds a value outside its tolerance (Telegram's system channel and Ira's System section).</summary>
+    public bool Alert { get; set; } = true;
+
+    /// <summary>
+    /// The most Technical Data calls this process makes in an IST day, the read endpoint's
+    /// and the cross-check's together; past it the endpoint answers 429 until midnight.
+    /// The data-API quota (100,000 a day) is shared with the live desk's history and chain
+    /// calls, and a caller in a loop must not spend it: 2,000 is 2% of it.
+    /// </summary>
+    public int MaxCallsPerDay { get; set; } = 2000;
+}
+
+/// <summary>"Dhan:CompanyInfo" in configuration.</summary>
+public class DhanCompanyInfoSettings
+{
+    /// <summary>Off unless configured (DHAN_COMPANY_INFO_ENABLED=true in .env on the server), on the one host that records.</summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// When the weekly snapshot starts on its day (Saturday, or Sunday when Saturday
+    /// trades), IST. After the overnight jobs and the 06:00 backup.
+    /// </summary>
+    public TimeSpan RunAtIst { get; set; } = new(8, 0, 0);
 }
 
 /// <summary>"Dhan:News" in configuration.</summary>
