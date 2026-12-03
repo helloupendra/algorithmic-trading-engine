@@ -47,7 +47,7 @@ def setup(ctx: ToolContext) -> None:
     _data_token = os.environ.get("OPENFNO_DATA_TOKEN") or None
 
 
-@tool
+@tool(untrusted=True)  # the desk's answers can quote news and feeds: text written by others
 def trading_desk(
     question: Annotated[
         str,
