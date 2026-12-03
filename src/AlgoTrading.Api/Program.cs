@@ -445,6 +445,10 @@ builder.Services.AddScoped<IAuthService, AuthService>();
 var jwtOptions = builder.Configuration.GetSection("Jwt").Get<JwtOptions>()
                 ?? throw new InvalidOperationException("Jwt configuration is missing.");
 
+// The repository is public, and so are the placeholder keys in appsettings.json and .env.example: a server left on
+// one of them signs tokens anyone can forge. Refused outside Development, as is a key too short for HMAC-SHA256.
+AlgoTrading.Api.Security.JwtKeyGuard.EnsureUsable(jwtOptions.SecretKey, builder.Environment.IsDevelopment());
+
 var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwtOptions.SecretKey));
 
 builder.Services
