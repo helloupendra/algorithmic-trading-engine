@@ -77,6 +77,9 @@ public class DhanSettings
     /// <summary>Recording one instrument's 200-level market depth all session (₹999 plan).</summary>
     public DhanDepth200Settings Depth200 { get; set; } = new();
 
+    /// <summary>The US stocks (Global Stocks Live Feed) recorder, at night; off unless switched on.</summary>
+    public DhanGlobalSettings Global { get; set; } = new();
+
     /// <summary>Recording Dhan's news headlines (₹999 plan).</summary>
     public DhanNewsSettings News { get; set; } = new();
 
@@ -235,6 +238,20 @@ public class DhanCasSettings
     /// dropped right after it is reconnected without them. False leaves them out.
     /// </summary>
     public bool SubscribeIndices { get; set; } = true;
+}
+
+/// <summary>"Dhan:Global" in configuration: the US stocks feed, recorded at night.</summary>
+public class DhanGlobalSettings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_GLOBAL_ENABLED=true in .env on the server). The
+    /// recorder holds one of the client id's five Dhan sockets through the US
+    /// session, which is the Indian night: only the one host that records turns it on.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Dhan's US instrument list, read for the security ids (no sign-in needed).</summary>
+    public string ScripMasterUrl { get; set; } = "https://api-global-stocks.dhan.co/api-data/us-stock-scrip-master.csv";
 }
 
 /// <summary>"Dhan:Depth200" in configuration.</summary>

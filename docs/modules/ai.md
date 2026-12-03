@@ -1417,9 +1417,12 @@ weekend or a holiday). Neither counts toward the hourly cap.
   Desk's own count). What is missing is said plainly. "Good morning. Macro: lean bullish, size 0.80. Technical: NIFTY
   bullish B, BANKNIFTY neutral C; SENSEX not graded. Options: NIFTY range-bound, BANKNIFTY bearish, SENSEX neutral.
   Morning plan: 1 of 3 runs started for admin, 0 of 2 for coderforchange." With nothing written yet: "No Macro report
-  yet today." and so on. Last, when the Dhan news recorder stored anything since the last NSE close, one sentence on it:
-  "Overnight news on F&O stocks and indices (Dhan): 12, 3 negative (RELIANCE, INFY, SBIN)." ([Dhan connector](dhan_connector.md#news-and-market-movers);
-  last so that a long briefing loses it before the plan).
+  yet today." and so on. Then, when the US stocks recorder has a US session that closed after NSE's last close, the
+  night in brief: "US overnight: INDY -0.5% vs NIFTY 50 -0.3%, SPY +0.1%, QQQ +0.9%." (the Indian ADRs first, once Dhan
+  lists them; [Dhan connector](dhan_connector.md#us-stocks-at-night-global-stocks-live-feed)). Last, when the Dhan news
+  recorder stored anything since the last NSE close, one sentence on it: "Overnight news on F&O stocks and indices
+  (Dhan): 12, 3 negative (RELIANCE, INFY, SBIN)." ([Dhan connector](dhan_connector.md#news-and-market-movers)). Both come
+  after the plan, so a long briefing loses them before it.
 - **Close, `CloseAt` (15:40 IST).** On a day whose session closes later, ten minutes after that close. Each account's
   day net after charges, the best and the worst run, and the AI Trader's day, through the same calls Today makes
   (`TodayBuilder.TradingAsync` and `AiTraderAsync`), so the two never differ. "The market has closed. Day net after

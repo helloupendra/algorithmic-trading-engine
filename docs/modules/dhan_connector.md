@@ -35,6 +35,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Closing auction recorder (CAS Live Feed, ₹999 plan) | **Built** 2026-12-02, off until `DHAN_CAS_ENABLED=true`. Parser tested against Dhan's documented layout only: the auction starts on 7 Dec 2026, so nothing could be recorded before it. See [Closing auction](#closing-auction-cas-live-feed). |
 | 200-level depth recorder (Full Market Depth, ₹999 plan): the NIFTY near-month future all session | **Built** 2026-12-03, off until `DHAN_DEPTH200_ENABLED=true`. Subscribe and packet layout checked on the socket on 3 Dec 2026 (market closed); the session's update rate not seen yet. See [200-level depth](#200-level-depth-full-market-depth). |
 | F&O stock option chains (near month, ATM±10), and their contracts' 1-minute bars with OI after the close | **Built** 2026-12-03, off until `DHAN_STOCK_CHAINS_ENABLED=true`. The request and answer shapes were checked against the live API on 3 Dec 2026 (market closed); no session recorded yet. See [F&O stock option chains](#fo-stock-option-chains). |
+| US stocks at night (Global Stocks Live Feed): about twenty US listings as minute bars, and the morning's overnight line | **Built** 2026-12-04, off until `DHAN_GLOBAL_ENABLED=true`. Subscribe, packet layout and trade-time encoding read on the socket on 4 Dec 2026 during the US session. Dhan lists none of the five Indian ADRs. See [US stocks at night](#us-stocks-at-night-global-stocks-live-feed). |
 | Orders | Not built |
 
 ## What the platform takes from Dhan
@@ -55,6 +56,7 @@ backup. The Dhan connector page shows each of these as on or off, live.
 | The NIFTY near-month future's order book, 200 levels a side | Depth recorder, two minutes before the open to two after the derivatives close on trading days, its own socket | `dhan_depth200_updates`: a snapshot a side a minute, and the levels that moved in every packet between |
 | F&O stock option chains: the near month's ATM±10 strikes, with the same fields as the index chains | The chain recorder, in the chain calls each minute's index chains leave: about one stock a minute | `option_chain_snapshots` under the stock's name (`RELIANCE`), source `dhan` |
 | 1-minute bars with OI of every stock-option contract recorded that day | After the derivatives close, one intraday call per contract | `option_contract_bars` |
+| US listings (the India 50 fund, SPY, QQQ, large US names; the Indian ADRs if Dhan lists them): trades and Dhan's OHLC, previous close, price band, 52-week range | US stocks recorder, each US session (the Indian night), its own socket | `dhan_global_bars` (a minute bar per listing), `dhan_global_sessions` (a row per listing per session); the overnight line of the 08:45 morning job and Ira's 09:10 briefing |
 
 ## Setting it up
 
@@ -1432,6 +1434,305 @@ failing) is said once to the System channel, "Depth not recorded".
    `lastOutcome` starts with `recorded`.
 5. Two days later, `disk` shows that day's chunk compressed, with its size before and
    after: put those numbers in place of the estimate above.
+
+## US stocks at night (Global Stocks Live Feed)
+
+Dhan streams US-listed stocks and funds (segment `INX_EQ`) on a socket of its own, the
+[Global Stocks Live Feed](https://docs.dhanhq.co/api/v2/global-stocks/data-apis/broadcast-websocket),
+`wss://global-stocks-api-feed.dhan.co`. The US session is the Indian night, when the
+day's Indian sockets are closed, so the desk records about twenty US listings through
+it: the India funds (and the Indian ADRs, if Dhan ever lists them) for the morning's
+"overnight" line, and a handful of large US names and index funds for context. This is
+the recording half of the research idea "ADR move → NSE open gap"; there is no
+strategy here.
+
+### What Dhan lists, and what is recorded
+
+Dhan's US instrument list
+([`us-stock-scrip-master.csv`](https://docs.dhanhq.co/api/v2/instruments), public, no
+sign-in) had 11,822 rows on 4 Dec 2026: NYSE, Nasdaq, NYSE Arca and Cboe listings,
+`SCRIP_CODE` the security id the feed takes and `SYMBOL` the ticker (the ids run from
+10000001 in ticker order).
+
+**None of the five Indian ADRs is in it**: not Infosys (INFY), Wipro (WIT), HDFC Bank
+(HDB), ICICI Bank (IBN) or Dr Reddy's (RDY), by ticker, by name or by ISIN, and the
+security ids leave no gap where they would sort. Dhan lists what its customers may buy
+from India, and no Indian company's ADR is among them. They stay in the catalogue
+(`DhanGlobalCatalogue`) with their NSE share and ratio, so the night Dhan lists one it
+is recorded and shown with no code change; until then `GET /api/Dhan/global` and the
+recorder's first line name them as not listed. MakeMyTrip (MMYT) is listed, but it is
+an Indian company's own Nasdaq shares, not an ADR of an NSE-listed company, so it is
+left out.
+
+| Role | Listings (Dhan's id) | Set against | In the morning line |
+| --- | --- | --- | --- |
+| Indian ADRs, not listed by Dhan | INFY, WIT, HDB, IBN, RDY | `NSE:INFY-EQ`, `NSE:WIPRO-EQ`, `NSE:HDFCBANK-EQ`, `NSE:ICICIBANK-EQ`, `NSE:DRREDDY-EQ`; NSE shares per ADS 1, 1, 3, 2, 1 | yes |
+| India funds | INDY, iShares India 50 (10005221); INDA, iShares MSCI India (10005211) | NIFTY 50 | INDY |
+| US index funds | SPY (10009619), QQQ (10008402), DIA (10002663), IWM (10005457) | — | SPY, QQQ |
+| Large US stocks | AAPL, MSFT, NVDA, AMZN, GOOGL, META, TSLA, JPM | — | no |
+| US peers of Indian IT | ACN (Accenture), CTSH (Cognizant) | — | no |
+
+Shares per ADS are from the companies' SEC filings: HDFC Bank kept three through its
+1:1 bonus of August 2025 (the ADSs doubled instead), and Dr Reddy's kept one through its
+5-for-1 split of October 2024. Sixteen listings are subscribed today.
+
+### What Dhan sends
+
+From Dhan's page, and read on the socket on 4 Dec 2026 at 01:53 IST (US session open,
+seven listings, 30 s) and again over the US close at 02:29–02:30 IST (five listings, 56 s):
+
+- **Connect** to `wss://global-stocks-api-feed.dhan.co/?clientId=…&token=…&authType=2&version=2`.
+- **Subscribe** with JSON, at most 100 instruments a message: request code 15 for
+  trades, 17 for OHLC, each listing as `{"exchangeSegment": "INX_EQ", "securityId": "10009619"}`.
+  Code 12 disconnects.
+- **Packets** are binary, little-endian, several to a frame (108-byte frames, four
+  27-byte packets, were the most common). Each starts with an 11-byte header: `uint8`
+  segment (14 for `INX_EQ`), `int32` security id, the id again, `uint8` length of the
+  packet, `uint8` code.
+
+| Code | Packet | Bytes | Body |
+| --- | --- | --- | --- |
+| 1 | Trade | 27 | `float32` last price, `int32` day volume, `int32` trade time (LTT), `int32` update time (LUT) |
+| 3 | OHLC | 27 | `float32` open, close, high, low, in that order |
+| 32 | Previous close | 15 | `float32` |
+| 33 | Price band | 19 | `float32` upper, lower |
+| 36 | 52-week range | 19 | `float32` high, low |
+| 29 | Market status | 18 | three bytes of market type, `int32` status |
+| 50 | Error | 13 | `int16` code (805 too many sockets, 806 no plan, 807–809 the token), alone in its frame |
+
+- On subscribing, each listing's last trade, previous close, band and 52-week range
+  come at once; then a trade packet and an OHLC packet about once a second for a liquid
+  listing (SPY, QQQ, AAPL), less for a thin one (INDY: a few a minute). Seven listings
+  sent 100 trade and 99 OHLC packets in 30 s.
+- **The OHLC packet's "close" is the previous close** during the session (SPY's read
+  738.86, its previous close, all night).
+- **At the close Dhan stops.** The last trade packets came at 20:59:59 UTC (15:59:59
+  New York); in the 35 s after 16:00:00 nothing came: no closing-auction print, no
+  after-hours trade, no market-status packet, no new OHLC packet. So the session's close
+  the recorder keeps is the last trade Dhan sent before 16:00, which can differ from the
+  official closing-auction price by a few cents; Dhan's previous-close packet on the
+  next night carries the official one. Whether an OHLC or status packet comes later in
+  the ten minutes the socket stays open is not known yet (the recorder logs any status
+  packet it gets).
+- The day volume moved in steps, not with every trade (SPY's stayed at 31,062,941
+  through the session's last 20 s): read it as Dhan's running figure, not a tape.
+
+**Trade times.** Dhan's page calls LTT a Unix epoch, and its own sample decodes to 2016
+unless read as seconds since 1980. On the socket LTT was **IST wall-clock time written
+as an epoch**, 5 h 30 m ahead of the clock (as the NSE feed's trade times were until
+2 Dec 2026), and LUT a **true UTC epoch**, within a second of the packet's arrival. Each
+trade's time is therefore read by what its own LUT proves (`trade_time` in
+`dhan_global.py`): LTT less 0, 5 h 30 m or the 1980 offset, whichever puts the trade at
+most 15 minutes before its update and not after it. A stale snapshot fits too, since its
+LUT travels with it (a thin fund's last trade, 44 minutes old, read correctly). If no
+reading fits, the update time stands in, and failing that the arrival. Which reading was
+used is counted in the log and kept with each session (`TradeTimeReading`), and every
+bar also keeps when its last packet arrived (`LastReceivedUtc`, the server's clock).
+
+### How it runs
+
+- **A process of its own,** `python -m market_data.live.dhan_global`, started by the API
+  (`DhanGlobalScheduler`) for each US session and stopping itself at the window's end.
+  The Indian feeds are not touched.
+- **The window** (`DhanGlobalSchedule`): five minutes before the New York open to ten
+  minutes after its close, so the socket is subscribed before the first trade. Nothing
+  is written in IST; the US session comes from `UsEquityCalendar`, with New York's
+  daylight saving from the operating system's time-zone database:
+
+  | New York | IST window | Example |
+  | --- | --- | --- |
+  | Standard time (first Sunday of November to second Sunday of March) | 19:55–02:40 | 3 Dec 2026 |
+  | Summer time | 18:55–01:40 | 9 Mar 2026, the first session after the change |
+  | An early close (13:00) | 19:55–23:40 (18:55–22:40 in summer) | 27 Nov 2026, 24 Dec 2026 |
+
+- **US holidays** are worked out from NYSE's rules, not kept as a list, so they never
+  run out of years: New Year's Day (not kept when it falls on a Saturday), Martin Luther
+  King Jr. Day, Washington's Birthday, Good Friday, Memorial Day, Juneteenth,
+  Independence Day, Labor Day, Thanksgiving and Christmas, a Saturday holiday kept on the
+  Friday and a Sunday one on the Monday; early closes on 3 July and 24 December (Monday
+  to Thursday) and the day after Thanksgiving. Tests pin 2026 and 2027 to NYSE's
+  published calendars. What the rules cannot know is a closure announced at short notice
+  (a national day of mourning, as on 9 Jan 2025): that night the recorder connects, no
+  trade comes, and it ends as "nothing streamed" (exit 3), said once to the System
+  channel.
+- **What it subscribes** (`GET /api/Dhan/global/instruments`): the catalogue matched by
+  ticker to Dhan's US instrument list, which the API reads at most every six hours
+  (about 2 MB; a failed read keeps the last copy).
+- **The token** comes the way the live feed takes it: the API's Dhan session, then
+  `.env`. It is never printed; the socket's address is never logged.
+
+### Dhan's socket limit
+
+Dhan's global-feed page repeats the rule: five sockets per client id, and a sixth
+disconnects the **oldest** with 805. In the day the oldest is the live NSE feed. This
+recorder takes a socket at night only:
+
+| Who | When |
+| --- | --- |
+| The live feed | 08:45 to the MCX close (23:30 or 23:55); `market-close.sh` stops it at 23:58 |
+| The closing-auction recorder | 15:28–15:42 |
+| The 200-level depth recorder | 09:13 to two minutes after the derivatives close |
+| **This recorder** | 19:55–02:40 IST (18:55–01:40 in New York's summer) |
+
+So at most two are open at night (the live feed until the MCX close, and this one).
+This recorder can never be more than one of them, and never in the Indian day:
+
+- **Never inside 08:30–16:30 IST**, on any date. `DhanGlobalSchedule.WindowFor` refuses a
+  window that touches that band (no US session comes near it; the guard is there so no
+  change of hours, zone data or code can make it happen), `Due` refuses a start, and the
+  Python process refuses to connect (exit 6) and stops before a reconnect that would.
+  A test walks every minute of that band through a winter and a summer month.
+- **One process.** The API starts the next only after the last has exited, and a file
+  lock (`$DESK_STATE_DIR/dhan-global.lock`) stops a second even when an API that died
+  hard left its child running (that one exits 5, "busy").
+- **One socket in the process.** A socket is opened only after the last one's thread
+  has ended; if a closed socket's thread will not end within 15 s, the process stops.
+- **No tight loop.** At most 10 connects a process, 5 s, 10 s, 20 s … up to 2 minutes
+  apart; at most 6 processes a night, 1, 2, 4, 8 and 16 minutes apart.
+- **Never after a refusal.** 805 and 806 end the night at once (exit 4). After 807–810 it
+  reconnects only if the API has a different token.
+
+### What is stored, and why minute bars
+
+Two tables:
+
+- `dhan_global_bars`, a TimescaleDB hypertable: **one bar per listing per minute** of
+  the regular session, built in the recorder from the trade packets by trade time. Key
+  `(SecurityId, BarStartUtc)`; `Open`, `High`, `Low`, `Close` (US dollars, four
+  decimals), `DayVolume` (Dhan's day volume at the bar's last trade; a minute's volume is
+  the difference from the bar before), `Updates` (trade packets in the minute),
+  `LastTradeUtc`, `LastReceivedUtc`, `SessionDate` (the New York date), `Ticker`.
+  One-day chunks (a US session falls inside one UTC day), compressed after two days,
+  segmented by listing; archived to Drive a day at a time like the other recorded
+  tables, and left out of the daily dump once archived. The closing print, stamped at
+  the close itself, goes into the last minute; trades before the open or after the
+  close (last night's after-hours print in the subscribe snapshot) make no bar and are
+  counted. A minute is posted five seconds after it ends, once; a minute posted again,
+  or by a second process after a restart, is merged (wider high and low, the later
+  close), never doubled.
+- `dhan_global_sessions`, a plain table: **one row per listing per US session** with
+  the previous close (Dhan's packet), the session's open, high, low and close from its
+  trades, the first and last trade times, Dhan's own OHLC packet with when it came, the
+  price band, the 52-week range, the trade-time reading, and the NSE pairing (role, NSE
+  symbol, shares per ADS) as it stood that night. Posted once a minute and at the end,
+  merged the same way.
+
+**Why minute bars, not a quote a second.** The morning needs the session's close and
+previous close; the research ahead needs the night's path (did the move come at the US
+open, or late?). A minute bar keeps both. Twenty listings over a 390-minute session:
+
+| Kept | Rows a night | Before compression | A year (252 nights), before | A year, compressed (estimate) |
+| --- | --- | --- | --- | --- |
+| **Minute bars** (the choice) | at most 7,800 | about 1.3 MB (about 165 bytes a row with its key) | about 0.33 GB | 20–40 MB |
+| A conflated quote a second | up to 468,000 (about 220,000 at the rate seen on 4 Dec) | 29–61 MB (about 130 bytes a row) | 7–15 GB | 1–3 GB |
+
+The quote a second is up to sixty times the rows (nearly thirty at the 4 Dec rate), for a path nobody reads at that
+grain; at Dhan's own rate (about one trade packet a second for a liquid listing) it would
+be most of what Dhan sends. The session rows are about twenty a night. Should a study
+need seconds, the recorder can keep them without a socket change.
+
+### The morning line
+
+`GET /api/Dhan/global/overnight` and Ira's 09:10 briefing read the same
+(`DhanGlobalOvernightReader`):
+
+- **Which night**: the latest US session that has closed, while it is news to NSE, that
+  is, it closed after NSE's last close. So from 02:30 IST (01:30 in New York's summer) to
+  the next NSE close; a Monday reads Friday's session; after a US holiday there is
+  nothing new and nothing is said.
+- **The move** is the US close against Dhan's previous close: how an ADR's night is
+  quoted ("Infosys ADR up 1.8% overnight").
+- **Against the NSE close.** The US session opens about four and a half hours after
+  NSE's close, so its move already holds that NSE day; beside it the line puts the
+  counterpart's own last NSE move (its close against the close before, from the desk's
+  minute bars), and the difference is roughly what the night added. For an ADR, when a
+  USD/INR rate is known (the latest daily close of Yahoo's `INR=X` that the
+  global-markets recorder keeps in `market_global_daily`), its close is also put in
+  rupees for one NSE share, `close × USD/INR ÷ shares per ADS`, against the NSE close.
+  That figure carries the ADR's standing premium (HDFC Bank's has been 10–20%), so it is
+  shown, never read as a gap. An India fund is compared in per cent only: its price is
+  not an index level.
+- **Nothing to say, nothing said**: no recorded session, none since NSE's last close,
+  or none of the briefing's listings with a close and a previous close.
+
+The 08:45 morning job (`scripts/market-open.sh`, step 6b) says the full line in its log
+and adds it to the tally's message, which the trades channel and Ira's feed get:
+
+```
+US overnight (Dhan, Thu 3 Dec close): India 50 ETF (INDY) -0.5% overnight vs NIFTY 50 at the NSE close -0.3%; S&P 500 (SPY) 0.0%, Nasdaq 100 (QQQ) +0.9%.
+```
+
+With an ADR listed it would lead: `Infosys ADR +1.8% overnight vs NSE close -0.4% (₹1,628.60 a share at ₹84.20/$, +2.9% vs the NSE close)`.
+Ira's briefing, which has about 350 characters for everything, takes the brief form,
+after the plan and before the night's news: `US overnight: INDY -0.5% vs NIFTY 50 -0.3%, SPY 0.0%, QQQ +0.9%.`
+
+### Endpoints
+
+- `GET /api/Dhan/global` (admin): whether it is on, tonight's US session and window (IST
+  and New York, the early close), or the holiday; the listings recorded and those Dhan
+  does not list; starts, running, the last outcome; what the night stored (bars,
+  listings, sessions, first and last minute); the bars table's last 31 days on disk
+  before and after compression.
+- `GET /api/Dhan/global/session?session=&ticker=` (admin): a night's session rows (the
+  latest when no date is given) with each listing's change, and one listing's minute
+  bars when a ticker is named.
+- `GET /api/Dhan/global/overnight` (admin, service account): the morning's moves, the
+  line (`text`) and its brief form (`brief`); both null when there is nothing to say.
+- `GET /api/Dhan/global/instruments`, `POST /api/Dhan/global/rows` (service account):
+  the recorder's. A batch that does not validate is refused whole (400) and the
+  recorder writes it to `logs/dhan-global/`.
+
+### What the API log says
+
+Once a minute, from the recorder:
+
+```
+[dhan-global] last minute: 1,512 packet(s) (756 trade, 756 OHLC, 0 unknown), 40.8 kB received; 16 of 16 listing(s)
+traded; 16 bar(s) posted; night so far: 98,213 session trade(s), 41 outside the session, 0 late; trade times read
+as ist; parse 0.004 ms a packet; 2,031 stored, 0 waiting; connects 1, reconnects 0
+```
+
+(numbers illustrative). The first lines of a night name the listings and the ones Dhan
+does not list, then `first session trade at 20:00:0x IST (…); trade times read as ist`.
+The end says `done: … trade packet(s), … in the session …; trade times read as …; N of
+16 listing(s) traded; … row(s) stored, 0 unstored`. Healthy: every listing trading,
+`unknown 0`, `late` near 0, `waiting` small. A night that loses its bars (nothing
+streamed, refused, or a process that kept failing) is said once to the System channel,
+"US stocks not recorded".
+
+### Turning it on (server)
+
+1. In the server's `.env`: `DHAN_GLOBAL_ENABLED=true`. The next deploy regenerates
+   `appsettings.Local.json` with `"Dhan": { "Global": { "Enabled": true } }`; the
+   setting is read every 15 s, so no restart is needed once it is there, and turning it
+   off stops a running recorder within 15 s.
+2. The account needs a Dhan data plan (the US feed is in the ₹499 plan and above).
+
+### Verifying on the first night
+
+1. Before the window, `GET /api/Dhan/global`: `enabled: true`, tonight's window
+   19:55–02:40 IST (winter), sixteen listings, the five ADRs under `notListedByDhan`.
+2. At 19:56 IST: `running: true`, `starts: 1`; in the API log `connected (connect 1);
+   subscribed trade and OHLC for 16 listing(s)`, then after 20:00 `first session trade
+   at 20:00:0x IST … trade times read as ist`, and a minute line each minute.
+3. During the night, `GET /api/Dhan/global/session?ticker=SPY`: SPY's bars minute by
+   minute, the session rows with `prevClose` and a moving `close`; in SQL,
+   `select count(*), count(distinct "SecurityId") from dhan_global_bars where "SessionDate" = '<date>'`.
+4. After 02:40 IST: `lastOutcome` starts with `recorded`; `stored.bars` near 16 × 390
+   (thin listings skip minutes).
+5. At 08:45 the morning job's log has the `US overnight (Dhan, … close): …` line, and the
+   tally's message carries it; at 09:10 Ira's briefing says `US overnight: …`. Check the
+   numbers against the session rows (`changePercent`).
+6. Two days later `disk` shows the night's chunk compressed: put its size in place of
+   the estimate above.
+
+### Not verified live yet
+
+- Whether Dhan sends an OHLC or market-status packet in the ten minutes after the close
+  (none came in the first 35 s on 4 Dec 2026), and so whether `DhanClose` ever holds the
+  session's own close.
+- A whole night: the rate over hours, reconnects, and the minute line's real numbers.
+- An early close and a daylight-saving change on the socket (both are pinned by tests).
 
 ## How symbols are translated
 

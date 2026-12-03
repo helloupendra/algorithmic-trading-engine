@@ -134,7 +134,9 @@ public static partial class IraAlertText
         parts.Add(Indices("Technical", m.Technical, "not graded"));
         parts.Add(Indices("Options", m.Options, "not read"));
         parts.Add(Plan(m.Plan));
-        // Last, so a long briefing loses this sentence rather than the plan.
+        // After the plan, so a long briefing loses these sentences rather than the plan; the US
+        // night before the news count, since it says more about the open.
+        if (m.UsOvernight is { Length: > 0 } us) parts.Add(us);
         if (m.OvernightNews is { } news) parts.Add(Overnight(news));
         return Fit(string.Join(' ', parts));
     }

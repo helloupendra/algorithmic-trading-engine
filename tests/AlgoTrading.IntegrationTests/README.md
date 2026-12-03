@@ -40,6 +40,11 @@ batch stored twice is stored once, a book is rebuilt from its snapshot and
 changes, and the read and the size query give the same answers after the day's
 chunk is compressed.
 
+And the US stocks tables (`DhanGlobalStoreTests`): `dhan_global_bars` is a
+hypertable of one-day chunks, a night posted twice, or a minute posted again by a
+second recorder process, is merged rather than doubled, and the bars, the session
+rows and the size query read the same after the night's chunk is compressed.
+
 `OPENFNO_TEST_REDIS` runs the actual Redis consumer-group implementation against a
 disposable Redis 7 server: failed delivery, replacement-consumer reclaim, successful
 acknowledgement and malformed-message dead-letter handling. It owns only random

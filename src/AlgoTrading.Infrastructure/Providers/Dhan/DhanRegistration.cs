@@ -33,6 +33,8 @@ public static class DhanRegistration
                 s.Cas.Enabled = cas;
             if (bool.TryParse(configuration["DHAN_DEPTH200_ENABLED"], out bool depth) && section.GetSection("Depth200")["Enabled"] is null)
                 s.Depth200.Enabled = depth;
+            if (bool.TryParse(configuration["DHAN_GLOBAL_ENABLED"], out bool global) && section.GetSection("Global")["Enabled"] is null)
+                s.Global.Enabled = global;
             if (bool.TryParse(configuration["DHAN_NEWS_ENABLED"], out bool news) && section.GetSection("News")["Enabled"] is null)
                 s.News.Enabled = news;
             if (bool.TryParse(configuration["DHAN_MOVERS_ENABLED"], out bool movers) && section.GetSection("Movers")["Enabled"] is null)
@@ -120,6 +122,14 @@ public static class DhanRegistration
         services.AddScoped<DhanDepth200Contracts>();
         services.AddScoped<DhanDepth200Store>();
         services.AddSingleton<DhanDepth200State>();
+
+        // The US stocks recorder's halves inside the API: which listings it records
+        // (Dhan's US instrument list, read at most every six hours) and where its bars
+        // go. The socket is a Python process the API starts for each US session, at
+        // night (DhanGlobalScheduler), off unless Dhan:Global:Enabled.
+        services.AddSingleton<DhanGlobalUniverseSource>();
+        services.AddScoped<DhanGlobalStore>();
+        services.AddSingleton<DhanGlobalState>();
 
         // News headlines and market movers (₹999 plan), REST through the rate
         // gate; the hosted loops that call them are in the API, off unless

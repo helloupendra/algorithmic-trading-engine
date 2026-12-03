@@ -732,6 +732,213 @@ public class DhanController : ControllerBase
     }
 
     /// <summary>
+    /// The US stocks recorder: whether it is on, tonight's US session and window (in
+    /// IST and New York time, the holiday or early close if any), the listings it
+    /// records and those Dhan does not list, its starts and last outcome, what the
+    /// night has stored, and the bars table's size on disk by day.
+    /// </summary>
+    [HttpGet("global")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> GlobalStatus(
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromServices] DhanGlobalState state,
+        [FromServices] DhanGlobalUniverseSource universe,
+        [FromServices] DhanGlobalStore store,
+        CancellationToken cancellationToken)
+    {
+        var now = DateTime.UtcNow;
+        var window = DhanGlobalSchedule.WindowAt(now);
+        var nyToday = UsEquityCalendar.NewYorkDate(now);
+        var session = window?.Session.Date ?? nyToday;
+        var night = state.Night(session);
+        var listings = await universe.BuildAsync(cancellationToken);
+        var counts = await store.CountsAsync(session, cancellationToken);
+        var chunks = await store.ChunkSizesAsync(cancellationToken);
+
+        static string Ist(DateTime utc) => AlgoTrading.Infrastructure.Services.IstTime.ToIst(utc).ToString("ddd HH:mm", CultureInfo.InvariantCulture);
+        static string NewYork(DateTime utc) => TimeZoneInfo.ConvertTimeFromUtc(utc, UsEquityCalendar.NewYork).ToString("HH:mm", CultureInfo.InvariantCulture);
+        return Ok(new
+        {
+            enabled = settings.CurrentValue.Global.Enabled,
+            session,
+            closedToday = window is null ? UsEquityCalendar.HolidayOn(nyToday) : null,
+            window = window is null ? null : new
+            {
+                openIst = Ist(window.Session.OpenUtc),
+                closeIst = Ist(window.Session.CloseUtc),
+                openNewYork = NewYork(window.Session.OpenUtc),
+                closeNewYork = NewYork(window.Session.CloseUtc),
+                earlyClose = window.Session.EarlyClose,
+                connectIst = Ist(window.ConnectUtc),
+                disconnectIst = Ist(window.DisconnectUtc),
+            },
+            listings = listings.Instruments.Select(i => new { ticker = i.Pick.Ticker, securityId = i.SecurityId, role = i.Pick.Role, exchange = i.Exchange }),
+            notListedByDhan = listings.NotListed.Select(p => p.Ticker),
+            listProblem = listings.Problem,
+            starts = night.Starts,
+            running = night.Running,
+            stoppedForTonight = night.Stopped,
+            lastOutcome = state.LastOutcome,
+            lastEndedUtc = state.LastEndedUtc,
+            stored = new { bars = counts.Bars, listings = counts.Listings, sessions = counts.Sessions, firstBarUtc = counts.FirstBarUtc, lastBarUtc = counts.LastBarUtc },
+            disk = chunks.Select(c => new
+            {
+                day = DateOnly.FromDateTime(c.DayStartUtc),
+                compressed = c.Compressed,
+                totalMb = Mb(c.TotalBytes),
+                beforeCompressionMb = Mb(c.BeforeCompressionBytes),
+                afterCompressionMb = Mb(c.AfterCompressionBytes),
+            }),
+        });
+
+        static double? Mb(long? bytes) => bytes is { } b ? Math.Round(b / 1e6, 2) : null;
+    }
+
+    /// <summary>
+    /// What the US stocks recorder subscribes: the catalogue's listings with the
+    /// security ids from Dhan's US instrument list, and the ones it does not list.
+    /// Read by the recorder as it starts.
+    /// </summary>
+    [HttpGet("global/instruments")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    public async Task<IActionResult> GlobalInstruments([FromServices] DhanGlobalUniverseSource universe, CancellationToken cancellationToken)
+    {
+        var listings = await universe.BuildAsync(cancellationToken);
+        return Ok(new
+        {
+            instruments = listings.Instruments.Select(i => new
+            {
+                ticker = i.Pick.Ticker,
+                securityId = i.SecurityId,
+                role = i.Pick.Role,
+                name = i.Pick.Name,
+                nseSymbol = i.Pick.NseSymbol,
+                nseSharesPerUnit = i.Pick.NseSharesPerUnit,
+                exchange = i.Exchange,
+            }),
+            notListed = listings.NotListed.Select(p => p.Ticker),
+            readUtc = listings.MasterReadUtc,
+            problem = listings.Problem,
+        });
+    }
+
+    /// <summary>
+    /// The US stocks recorder's closed minutes and the listings' sessions. A batch
+    /// that does not validate is refused whole; one posted again changes nothing.
+    /// </summary>
+    [HttpPost("global/rows")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    [RequestSizeLimit(8 * 1024 * 1024)]
+    public async Task<IActionResult> GlobalRows([FromBody] DhanGlobalBatch? batch, [FromServices] DhanGlobalStore store, CancellationToken cancellationToken)
+    {
+        if (batch is null) return BadRequest(new { message = "No batch." });
+        try
+        {
+            var (bars, sessions) = await store.StoreAsync(batch, DateTime.UtcNow, cancellationToken);
+            return Ok(new { bars, sessions });
+        }
+        catch (DhanGlobalBatchException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// A US session as recorded: every listing's session row (previous close, open,
+    /// high, low, close, Dhan's own OHLC), and the minute bars of one listing.
+    /// </summary>
+    /// <param name="session">The New York date; the latest recorded when left out.</param>
+    /// <param name="ticker">The listing whose minute bars to return ("SPY"); none when left out.</param>
+    [HttpGet("global/session")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> GlobalSession(
+        [FromServices] DhanGlobalStore store,
+        [FromQuery] DateOnly? session,
+        [FromQuery] string? ticker,
+        CancellationToken cancellationToken)
+    {
+        var day = session ?? await store.LatestSessionAsync(UsEquityCalendar.NewYorkDate(DateTime.UtcNow), cancellationToken);
+        if (day is null) return NotFound(new { message = "No US session has been recorded yet." });
+
+        var rows = await store.SessionsAsync(day.Value, cancellationToken);
+        var bars = string.IsNullOrWhiteSpace(ticker) ? [] : await store.BarsAsync(ticker, day.Value, cancellationToken);
+        return Ok(new
+        {
+            session = day.Value,
+            listings = rows.Select(r => new
+            {
+                ticker = r.Ticker,
+                securityId = r.SecurityId,
+                role = r.Role,
+                nseSymbol = r.NseSymbol,
+                nseSharesPerUnit = r.NseSharesPerUnit,
+                prevClose = r.PrevClose,
+                open = r.Open,
+                high = r.High,
+                low = r.Low,
+                close = r.Close,
+                changePercent = r.Close is { } c && r.PrevClose is > 0 ? DhanGlobalOvernight.Percent(c, r.PrevClose.Value) : (decimal?)null,
+                firstTradeUtc = r.FirstTradeUtc,
+                lastTradeUtc = r.LastTradeUtc,
+                dayVolume = r.DayVolume,
+                dhan = new { open = r.DhanOpen, high = r.DhanHigh, low = r.DhanLow, close = r.DhanClose, receivedUtc = r.DhanOhlcReceivedUtc },
+                upperCircuit = r.UpperCircuit,
+                lowerCircuit = r.LowerCircuit,
+                high52Week = r.High52Week,
+                low52Week = r.Low52Week,
+                tradeTimeReading = r.TradeTimeReading,
+            }),
+            ticker = string.IsNullOrWhiteSpace(ticker) ? null : ticker.Trim().ToUpperInvariant(),
+            bars = bars.Select(b => new
+            {
+                barStartUtc = b.BarStartUtc,
+                open = b.Open,
+                high = b.High,
+                low = b.Low,
+                close = b.Close,
+                dayVolume = b.DayVolume,
+                updates = b.Updates,
+                lastTradeUtc = b.LastTradeUtc,
+                lastReceivedUtc = b.LastReceivedUtc,
+            }),
+        });
+    }
+
+    /// <summary>
+    /// The night's US moves against the NSE close, and the line the 08:45 morning job
+    /// and Ira's 09:10 briefing say. <c>text</c> is null (and <c>moves</c> empty) when
+    /// there is nothing new since NSE's last close: the briefing then says nothing.
+    /// </summary>
+    [HttpGet("global/overnight")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    public async Task<IActionResult> GlobalOvernight([FromServices] AlgoTrading.Api.Services.DhanGlobalOvernightReader reader, CancellationToken cancellationToken)
+    {
+        var view = await reader.LatestAsync(DateTime.UtcNow, cancellationToken);
+        if (view is null) return Ok(new { session = (DateOnly?)null, text = (string?)null, brief = (string?)null, moves = Array.Empty<object>() });
+        return Ok(new
+        {
+            session = view.Session,
+            sessionCloseUtc = view.SessionCloseUtc,
+            text = view.Text,
+            brief = view.Brief,
+            moves = view.Moves.Select(m => new
+            {
+                ticker = m.Ticker,
+                name = m.Name,
+                role = m.Role,
+                close = m.Close,
+                prevClose = m.PrevClose,
+                changePercent = m.ChangePercent,
+                nse = m.Nse is null ? null : new { symbol = m.Nse.Symbol, day = m.Nse.Day, close = m.Nse.Close, previousClose = m.Nse.PreviousClose },
+                nseChangePercent = m.NseChangePercent,
+                usdInr = m.UsdInr,
+                impliedInr = m.ImpliedInr,
+                impliedVsNsePercent = m.ImpliedVsNsePercent,
+            }),
+        });
+    }
+
+    /// <summary>
     /// The latest Dhan headlines recorded, newest first, each with why the owner
     /// hears about it (watchlist, F&amp;O, index) or null when he does not.
     /// </summary>

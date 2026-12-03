@@ -185,6 +185,10 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
     depth = env.get("DHAN_DEPTH200_ENABLED", "").strip().lower()
     if depth in ("true", "false"):
         dhan["Depth200"] = {"Enabled": depth == "true"}
+    # The US stocks recorder (its own Dhan socket, at night: the US session).
+    global_ = env.get("DHAN_GLOBAL_ENABLED", "").strip().lower()
+    if global_ in ("true", "false"):
+        dhan["Global"] = {"Enabled": global_ == "true"}
     # News headlines and market movers (REST, Rs 999 plan), each to its Ira
     # section; the F&O stocks' option chains (in what each index round leaves)
     # with their contracts' minute bars after the close; the daily indicator

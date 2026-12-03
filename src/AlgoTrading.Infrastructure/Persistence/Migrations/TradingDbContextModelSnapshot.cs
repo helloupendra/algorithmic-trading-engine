@@ -2278,6 +2278,159 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("dhan_depth200_updates", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanGlobalBar", b =>
+                {
+                    b.Property<long>("SecurityId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("BarStartUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("Close")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<long>("DayVolume")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("High")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<DateTime>("LastReceivedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LastTradeUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("Low")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal>("Open")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<DateOnly>("SessionDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Ticker")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<int>("Updates")
+                        .HasColumnType("integer");
+
+                    b.HasKey("SecurityId", "BarStartUtc");
+
+                    b.ToTable("dhan_global_bars", (string)null);
+                });
+
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanGlobalSession", b =>
+                {
+                    b.Property<DateOnly>("SessionDate")
+                        .HasColumnType("date");
+
+                    b.Property<long>("SecurityId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal?>("Close")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<long?>("DayVolume")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal?>("DhanClose")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal?>("DhanHigh")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal?>("DhanLow")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<DateTime?>("DhanOhlcReceivedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("DhanOpen")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<DateTime?>("FirstTradeUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("High")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal?>("High52Week")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<DateTime?>("LastTradeUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("Low")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal?>("Low52Week")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal?>("LowerCircuit")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal?>("NseSharesPerUnit")
+                        .HasPrecision(10, 4)
+                        .HasColumnType("numeric(10,4)");
+
+                    b.Property<string>("NseSymbol")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<decimal?>("Open")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<decimal?>("PrevClose")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Ticker")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("TradeTimeReading")
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal?>("UpperCircuit")
+                        .HasPrecision(12, 4)
+                        .HasColumnType("numeric(12,4)");
+
+                    b.HasKey("SessionDate", "SecurityId");
+
+                    b.HasIndex("Ticker", "SessionDate");
+
+                    b.ToTable("dhan_global_sessions", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanMarketMover", b =>
                 {
                     b.Property<long>("Id")

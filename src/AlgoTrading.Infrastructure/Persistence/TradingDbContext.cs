@@ -54,6 +54,12 @@ public class TradingDbContext : DbContext
     /// <summary>One instrument's 200-level order book from Dhan, as snapshots and per-packet changes. See <see cref="DhanDepth200Update"/>.</summary>
     public DbSet<DhanDepth200Update> DhanDepth200Updates => Set<DhanDepth200Update>();
 
+    /// <summary>US listings' minute bars from Dhan's Global Stocks Live Feed, recorded at night. See <see cref="DhanGlobalBar"/>.</summary>
+    public DbSet<DhanGlobalBar> DhanGlobalBars => Set<DhanGlobalBar>();
+
+    /// <summary>Each US listing's session: previous close, open, high, low, close. See <see cref="DhanGlobalSession"/>.</summary>
+    public DbSet<DhanGlobalSession> DhanGlobalSessions => Set<DhanGlobalSession>();
+
     /// <summary>Dhan's news headlines with its own sentiment and stock codes. See <see cref="DhanNewsItem"/>.</summary>
     public DbSet<DhanNewsItem> DhanNewsItems => Set<DhanNewsItem>();
 

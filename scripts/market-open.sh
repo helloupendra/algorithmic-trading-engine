@@ -1001,6 +1001,32 @@ say "the day's feed: $DAY_FEED (the session keeper watches it from the end of th
 
 fi   # end of the live-only section a dry run skips
 
+# --- 6b. the night in the US ---------------------------------------------------
+# One line for the morning: the US listings Dhan's global feed recorded overnight
+# against the NSE close (the India 50 fund against NIFTY 50, the Indian ADRs once
+# Dhan lists them, SPY and QQQ). It goes into this log now and into the tally's
+# message below, which Ira's feed copies. Nothing is said when there is no line.
+
+# >>> us-overnight (also loaded by scripts/tests/market-open-us-overnight.test.sh)
+# The line from GET /api/Dhan/global/overnight, or nothing: the recorder is off, it
+# recorded nothing, nothing happened in the US since NSE's last close, or the API
+# did not answer. Never fails the morning.
+us_overnight_line() {
+  { api_get /api/Dhan/global/overnight 2>/dev/null || true; } | python3 -c '
+import json, sys
+try:
+    text = (json.load(sys.stdin) or {}).get("text")
+except Exception:
+    sys.exit(0)
+if isinstance(text, str) and text.strip():
+    print(" ".join(text.split()))
+' 2>/dev/null || true
+}
+# <<< us-overnight
+
+US_OVERNIGHT="$(us_overnight_line)"
+[ -z "$US_OVERNIGHT" ] || say "$US_OVERNIGHT"
+
 # --- 7. the morning's plan ---------------------------------------------------
 # Every account in ACCOUNTS gets every line of PLAN. The script is signed in as
 # the admin and names the owner on each start, so no trader's password is held
@@ -1230,7 +1256,8 @@ else
   SUMMARY="$(printf '%s\n' "$REPORT" | head -1)"
   [ "$TALLY_RC" = 0 ] || warn "$SUMMARY"
   # The tally is for the traders: the trades channel, not the system one.
-  notify_trades "AlgoTrading" "${SUMMARY:-Morning plan: the tally could not be taken}"
+  notify_trades "AlgoTrading" "${SUMMARY:-Morning plan: the tally could not be taken}${US_OVERNIGHT:+
+$US_OVERNIGHT}"
 
   # Who runs what, per account, as before: the tally says what is missing,
   # this says what is there.

@@ -51,6 +51,12 @@ check "the depth recorder's switch is a boolean" \
 check "anything but true or false leaves it out" \
   '{}' \
   "$(dhan DHAN_DEPTH200_ENABLED=on)"
+check "the US stocks recorder's switch is a boolean" \
+  '{"Global": {"Enabled": true}}' \
+  "$(dhan DHAN_GLOBAL_ENABLED=true)"
+check "and false is kept, unset left out" \
+  '{"Global": {"Enabled": false}}' \
+  "$(dhan DHAN_GLOBAL_ENABLED=False)"
 check "the news and movers switches are booleans of their own" \
   '{"Movers": {"Enabled": false}, "News": {"Enabled": true}}' \
   "$(dhan DHAN_NEWS_ENABLED=true DHAN_MOVERS_ENABLED=False)"

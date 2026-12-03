@@ -95,6 +95,9 @@ RETRY_WAIT_SECONDS = int(os.environ.get("ARCHIVE_RETRY_WAIT_SECONDS", "90"))
 #: option_contract_bars is the F&O stock-option contracts' minute bars with OI,
 #: pulled from Dhan after each close (from Dec 2026): about 3.7 million rows a
 #: trading day, the biggest table after the ticks.
+#: dhan_global_bars is the US listings' minute bars from Dhan's global feed (from
+#: Dec 2026), recorded at night and nowhere else; a US session falls inside one
+#: UTC day.
 TABLES: Dict[str, str] = {
     "live_ticks": "ReceivedUtc",
     "option_chain_snapshots": "CapturedUtc",
@@ -102,14 +105,17 @@ TABLES: Dict[str, str] = {
     "run_pnl_minutes": "AtUtc",
     "dhan_depth200_updates": "ReceivedUtc",
     "option_contract_bars": "BarStartUtc",
+    "dhan_global_bars": "BarStartUtc",
 }
 
 #: Tables that are TimescaleDB hypertables with one-day chunks, found by their
 #: chunks and freed with drop_chunks; the rest with a DELETE of the day.
 #: option_chain_snapshots became one on 31 Oct 2026 (scripts/compress_option_chain.py),
 #: dhan_depth200_updates was created as one (migration DhanDepth200Updates), and so
-#: was option_contract_bars (migration OptionContractBars).
-HYPERTABLES = {"live_ticks", "market_ticks", "option_chain_snapshots", "dhan_depth200_updates", "option_contract_bars"}
+#: were option_contract_bars (migration OptionContractBars) and dhan_global_bars
+#: (migration DhanGlobalStocks).
+HYPERTABLES = {"live_ticks", "market_ticks", "option_chain_snapshots", "dhan_depth200_updates", "option_contract_bars",
+               "dhan_global_bars"}
 
 #: What --drop-older-than frees, once a day is verified on Drive: the raw ticks
 #: only, by default. The chain, the bars and the runs' P&L minutes stay on the

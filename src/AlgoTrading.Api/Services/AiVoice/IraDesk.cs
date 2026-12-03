@@ -46,6 +46,13 @@ public sealed record IraMorning(IraMacro? Macro, IReadOnlyList<IraIndexView>? Te
     /// Dhan news recorder stored nothing in that time (off, or not signed in), and then the briefing says nothing.
     /// </summary>
     public AlgoTrading.Infrastructure.Providers.Dhan.DhanOvernightNews? OvernightNews { get; init; }
+
+    /// <summary>
+    /// The night's US moves against the NSE close, in brief ("US overnight: INDY -0.5% vs NIFTY 50 -0.3%, SPY +0.1%, QQQ +0.9%.";
+    /// <see cref="AlgoTrading.Api.Services.DhanGlobalOvernightReader"/>);
+    /// null when the US stocks recorder has nothing since NSE's last close, and then the briefing says nothing.
+    /// </summary>
+    public string? UsOvernight { get; init; }
 }
 
 /// <summary>The Macro Analyst's bias band and its checked size modifier, as its report states them ("0.80").</summary>
@@ -137,7 +144,8 @@ public sealed class IraDesk(
     IMarketPulseService? pulse = null,
     IOptionsMonitor<AiSettings>? settings = null,
     AlgoTrading.Infrastructure.Services.MarketFactors.MarketFactorsQueries? factors = null,
-    IMarketSessionService? sessions = null) : IIraDesk
+    IMarketSessionService? sessions = null,
+    AlgoTrading.Api.Services.DhanGlobalOvernightReader? usOvernight = null) : IIraDesk
 {
     /// <summary>Rows read from a source in one pass at most; the rest wait for the next minute.</summary>
     public const int Batch = 200;
@@ -563,7 +571,22 @@ public sealed class IraDesk(
         return new IraMorning(macro, technical, options, await PlanAsync(cancellationToken))
         {
             OvernightNews = await OvernightNewsAsync(nowUtc, cancellationToken),
+            UsOvernight = await UsOvernightAsync(nowUtc, cancellationToken),
         };
+    }
+
+    /// <summary>The night's US line; null without one, or when it could not be read: the briefing goes without it.</summary>
+    private async Task<string?> UsOvernightAsync(DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        if (usOvernight is null) return null;
+        try
+        {
+            return (await usOvernight.LatestAsync(nowUtc, cancellationToken))?.Brief;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
 
     /// <summary>
