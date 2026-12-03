@@ -419,6 +419,7 @@ builder.Services.AddHostedService<AlgoTrading.Api.Hubs.LiveSessionMonitor>();
 // them. The broker clients are registered by the infrastructure (PortfolioRegistration); the link states and the sync
 // gate live in memory, one per process; old snapshots are deleted after 90 days.
 builder.Services.AddSingleton<AlgoTrading.Api.Services.BrokerOAuthStates>();
+builder.Services.AddSingleton<AlgoTrading.Api.Security.SignInThrottle>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.BrokerOAuthFlow>();
 builder.Services.AddSingleton<AlgoTrading.Api.Services.Portfolio.PortfolioLinkStates>();
 builder.Services.AddSingleton<AlgoTrading.Api.Services.Portfolio.PortfolioSyncGate>();

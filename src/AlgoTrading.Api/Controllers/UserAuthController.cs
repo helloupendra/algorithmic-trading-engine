@@ -19,11 +19,13 @@ namespace AlgoTrading.Api.Controllers
 
         private readonly IAuthService _authService;
         private readonly BrokerOAuthStates _brokerStates;
+        private readonly SignInThrottle _throttle;
 
-        public UserAuthController(IAuthService authService, BrokerOAuthStates brokerStates)
+        public UserAuthController(IAuthService authService, BrokerOAuthStates brokerStates, SignInThrottle throttle)
         {
             _authService = authService;
             _brokerStates = brokerStates;
+            _throttle = throttle;
         }
 
         [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
@@ -69,9 +71,24 @@ namespace AlgoTrading.Api.Controllers
             // never touched.
             string attempted = request.UserNameOrEmail?.Trim() ?? string.Empty;
 
+            // Counted per name as well as per address: see SignInThrottle. The desk's own programs sign in on
+            // loopback and are left out, so nobody can stop them by failing the admin's sign-in on purpose.
+            bool counted = SignInThrottle.Applies(HttpContext.Connection.RemoteIpAddress);
+            if (counted && _throttle.RetryAfter(attempted) is TimeSpan wait)
+            {
+                int seconds = Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds));
+                Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                HttpContext.Describe($"Sign-in for \"{attempted}\" refused: too many failed attempts.", "user", attempted);
+                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                {
+                    message = $"Too many failed sign-ins for this account. Try again in {Math.Max(1, (int)Math.Ceiling(wait.TotalMinutes))} minute(s).",
+                });
+            }
+
             try
             {
                 var result = await _authService.LoginAsync(request, cancellationToken);
+                if (counted) _throttle.Succeeded(attempted);
                 _brokerStates.EndBrowserSession(HttpContext);
 
                 HttpContext.AttributeTo(result.User.Id, result.User.UserName, result.User.Role);
@@ -84,6 +101,7 @@ namespace AlgoTrading.Api.Controllers
             }
             catch (InvalidOperationException ex)
             {
+                if (counted) _throttle.Failed(attempted);
                 HttpContext.Describe($"Failed sign-in for \"{attempted}\".", "user", attempted);
                 return BadRequest(new { message = ex.Message });
             }

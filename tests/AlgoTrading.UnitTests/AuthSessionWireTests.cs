@@ -161,6 +161,7 @@ public sealed class AuthSessionWireTests
             builder.Services.AddScoped<ITokenValidityService, TokenValidityService>();
             builder.Services.AddScoped<IUserAdminService, UserAdminService>();
             builder.Services.AddSingleton<BrokerOAuthStates>();
+            builder.Services.AddSingleton<AlgoTrading.Api.Security.SignInThrottle>();
             builder.Services.AddLiveFeedHub(builder.Configuration);
             builder.Services.AddSingleton<LiveSessionMonitor>();
             builder.Services.AddControllers().AddApplicationPart(typeof(UserAuthController).Assembly);

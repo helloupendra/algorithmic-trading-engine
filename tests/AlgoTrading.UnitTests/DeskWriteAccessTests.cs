@@ -249,6 +249,7 @@ public class DeskWriteAccessTests
         s.AddDbContext<TradingDbContext>(o => o.UseInMemoryDatabase($"oauth-{Guid.NewGuid():N}"));
         s.AddFake<IProviderRegistry>();
         s.AddSingleton<BrokerOAuthStates>();
+        s.AddSingleton<AlgoTrading.Api.Security.SignInThrottle>();
         s.AddScoped<BrokerOAuthFlow>();
     }
 

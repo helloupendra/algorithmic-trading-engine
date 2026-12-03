@@ -3,6 +3,7 @@ using System.Reflection;
 using System.Security.Claims;
 using System.Text.Json;
 using AlgoTrading.Api.Controllers;
+using AlgoTrading.Api.Security;
 using AlgoTrading.Api.Services;
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Application.Providers;
@@ -148,7 +149,7 @@ public class BrokerOAuthTests
             "LogoutAsync" => Task.CompletedTask,
             _ => throw new NotSupportedException(name),
         });
-        var controller = new UserAuthController(auth, desk.States) { ControllerContext = context };
+        var controller = new UserAuthController(auth, desk.States, new SignInThrottle()) { ControllerContext = context };
         if (action == "login") Assert.IsType<OkObjectResult>(await controller.Login(new(), default));
         else Assert.IsType<OkObjectResult>(await controller.Logout(new(), default));
         Assert.Null(desk.States.Consume(state, cookie));
