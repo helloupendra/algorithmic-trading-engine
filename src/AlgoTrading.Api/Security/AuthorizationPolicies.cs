@@ -21,6 +21,13 @@ public static class AuthorizationPolicies
     /// </summary>
     public const string IraPhone = "IraPhone";
 
+    /// <summary>
+    /// A data token, and nothing else: Ira's server reading the read-only data gateway (<c>GET api/data/…</c>).
+    /// Authenticated by the data token's own scheme (<see cref="IraDataAuthentication"/>), never the console's JWT or a
+    /// phone token.
+    /// </summary>
+    public const string IraData = "IraData";
+
     /// <summary>The monitoring scraper's credential; never a console JWT or a local-address exemption.</summary>
     public const string MetricsScrape = "MetricsScrape";
 
@@ -41,6 +48,10 @@ public static class AuthorizationPolicies
                 .AddAuthenticationSchemes(IraPhoneAuthentication.Scheme)
                 .RequireAuthenticatedUser()
                 .RequireClaim(IraPhoneAuthentication.TokenIdClaim))
+            .AddPolicy(IraData, policy => policy
+                .AddAuthenticationSchemes(IraDataAuthentication.Scheme)
+                .RequireAuthenticatedUser()
+                .RequireClaim(IraDataAuthentication.TokenIdClaim))
             .AddPolicy(MetricsScrape, policy => policy
                 .AddAuthenticationSchemes(MetricsAuthentication.Scheme)
                 .RequireAuthenticatedUser()

@@ -314,6 +314,17 @@ public class UserAdminService : IUserAdminService
             .ToListAsync(cancellationToken);
         foreach (var phone in phones) phone.RevokedUtc = now;
 
+        // The data gateway's tokens this account made: a password reset is often the answer to a stolen session, and a
+        // stolen admin session could have made one.
+        var dataTokens = await _dbContext.IraDataTokens
+            .Where(t => t.CreatedByUserId == userId && t.RevokedUtc == null)
+            .ToListAsync(cancellationToken);
+        foreach (var token in dataTokens)
+        {
+            token.RevokedUtc = now;
+            token.RevokedBy = "sessions revoked";
+        }
+
         string? userName = await _dbContext.AppUsers
             .Where(u => u.Id == userId)
             .Select(u => u.UserName)
@@ -325,12 +336,12 @@ public class UserAdminService : IUserAdminService
                 .ToListAsync(cancellationToken);
         _dbContext.SystemSettings.RemoveRange(links);
 
-        if (phones.Count > 0 || links.Count > 0)
+        if (phones.Count > 0 || dataTokens.Count > 0 || links.Count > 0)
         {
             await _dbContext.SaveChangesAsync(cancellationToken);
             _logger.LogInformation(
-                "Revoked {Phones} Ira phone token(s) and {Links} Telegram link(s) of user {UserId} with its sessions.",
-                phones.Count, links.Count, userId);
+                "Revoked {Phones} Ira phone token(s), {DataTokens} Ira data token(s) and {Links} Telegram link(s) of user {UserId} with its sessions.",
+                phones.Count, dataTokens.Count, links.Count, userId);
         }
     }
 

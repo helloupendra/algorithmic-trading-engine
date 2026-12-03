@@ -105,7 +105,7 @@ public class ActivityLogMiddleware
         string path = context.Request.Path.Value ?? string.Empty;
         string method = context.Request.Method;
 
-        if (!ShouldRecord(method, path))
+        if (!ShouldRecord(method, path) && !IsDataGatewayCall(context.Request))
         {
             await _next(context);
             return;
@@ -131,13 +131,42 @@ public class ActivityLogMiddleware
 
             try
             {
-                await WriteAsync(context, failure, method, path, (int)stopwatch.ElapsedMilliseconds);
+                await WriteAsync(_scopes, context, failure, method, path, (int)stopwatch.ElapsedMilliseconds);
             }
             catch (Exception ex)
             {
                 // Recording history must never break the thing being recorded.
                 _logger.LogWarning(ex, "Could not write the activity log entry for {Method} {Path}.", method, path);
             }
+        }
+    }
+
+    /// <summary>
+    /// The one kind of read that is recorded: a call to the data gateway with a data token, accepted or refused. It is
+    /// a machine outside the desk reading its data, and "what did Ira's server ask, and when" must have an answer. A
+    /// request to those paths without a data token is not recorded, so a stranger's probing cannot fill the table.
+    /// </summary>
+    internal static bool IsDataGatewayCall(HttpRequest request) =>
+        DataGateway.DataGatewayRoutes.IsGateway(request.Path.Value) && IraDataAuthentication.CarriesDataToken(request);
+
+    /// <summary>
+    /// Records a data-token call its scheme refused. The authorization middleware answers such a call before this
+    /// middleware is reached, so the scheme's challenge records it here: a revoked token still in use is the row most
+    /// worth seeing.
+    /// </summary>
+    internal static async Task RecordRefusedDataCallAsync(HttpContext context, ILogger logger)
+    {
+        if (!IsDataGatewayCall(context.Request)) return;
+
+        string method = context.Request.Method;
+        string path = context.Request.Path.Value ?? string.Empty;
+        try
+        {
+            await WriteAsync(context.RequestServices.GetRequiredService<IServiceScopeFactory>(), context, null, method, path, 0);
+        }
+        catch (Exception ex)
+        {
+            logger.LogWarning(ex, "Could not write the activity log entry for {Method} {Path}.", method, path);
         }
     }
 
@@ -158,7 +187,8 @@ public class ActivityLogMiddleware
         return !IgnoredPathPrefixes.Any(prefix => lower.StartsWith(prefix, StringComparison.Ordinal));
     }
 
-    private async Task WriteAsync(
+    private static async Task WriteAsync(
+        IServiceScopeFactory scopes,
         HttpContext context,
         Exception? failure,
         string method,
@@ -185,7 +215,10 @@ public class ActivityLogMiddleware
             OccurredUtc = DateTime.UtcNow,
             UserId = user?.GetUserId() ?? actor?.UserId,
             UserName = user?.GetUserName() ?? actor?.UserName ?? "anonymous",
-            Role = user?.FindFirst("role")?.Value ?? actor?.Role ?? string.Empty,
+            Role = user?.FindFirst("role")?.Value
+                   ?? (user?.DataTokenId() is not null ? IraDataAuthentication.Scheme : null)
+                   ?? actor?.Role
+                   ?? string.Empty,
             Module = ModuleFor(path),
             Action = ActionFor(method, path),
             Method = method,
@@ -205,7 +238,7 @@ public class ActivityLogMiddleware
         // so saving this row there sent that insert again, failed the same way,
         // and the request's row was lost. Sharing the context would also save
         // anything else a request changed and chose not to save.
-        await using var scope = _scopes.CreateAsyncScope();
+        await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
         db.ActivityLog.Add(entry);
         await db.SaveChangesAsync(context.RequestAborted);
@@ -216,6 +249,7 @@ public class ActivityLogMiddleware
     {
         string lower = path.ToLowerInvariant();
 
+        if (DataGateway.DataGatewayRoutes.IsGateway(lower)) return "ira-data";
         if (lower.StartsWith("/api/strategy", StringComparison.Ordinal) ||
             lower.StartsWith("/api/simulator", StringComparison.Ordinal)) return "strategies";
         if (lower.StartsWith("/api/backtest", StringComparison.Ordinal)) return "backtesting";

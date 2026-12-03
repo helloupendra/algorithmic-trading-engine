@@ -2640,6 +2640,11 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Symbol", "FirstSeenUtc");
 
+                    b.HasIndex(new[] { "Title", "Summary" }, "IX_dhan_news_items_search")
+                        .HasAnnotation("Npgsql:TsVectorConfig", "english");
+
+                    NpgsqlIndexBuilderExtensions.HasMethod(b.HasIndex(new[] { "Title", "Summary" }, "IX_dhan_news_items_search"), "GIN");
+
                     b.ToTable("dhan_news_items", (string)null);
                 });
 
@@ -3215,6 +3220,58 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("instrument_vendor_symbols", (string)null);
+                });
+
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.IraDataToken", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("CreatedByUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("CreatedByUserName")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime?>("ExpiresUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("character varying(60)");
+
+                    b.Property<DateTime?>("LastUsedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("RevokedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime?>("RevokedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedByUserId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("ira_data_tokens", (string)null);
                 });
 
             modelBuilder.Entity("AlgoTrading.Domain.Entities.LevelAlertFire", b =>

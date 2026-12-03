@@ -22,7 +22,11 @@ the token — there isn't one yet. The endpoint names the actor itself:
 **Not recorded, deliberately:**
 
 * **Reads.** They change nothing and are the overwhelming majority of traffic.
-  Recording them would bury everything that matters.
+  Recording them would bury everything that matters. One exception: a call to
+  [Ira's data gateway](ira_data_gateway.md#activity-log) (`GET /api/data/…`)
+  with a data token, accepted or refused, is recorded under the module
+  `ira-data`. It is a machine outside the desk reading its data, and "what did
+  it ask, and when" must have an answer.
 * **Request and response bodies.** They carry passwords, broker secrets and
   tokens. An audit log that leaks credentials is worse than no audit log. The
   envelope — who, what path, what status, how long — plus the endpoint's own

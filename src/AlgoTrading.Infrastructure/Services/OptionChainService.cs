@@ -799,9 +799,12 @@ public class OptionChainService
 
     /// <summary>
     /// The smallest expiry not before <paramref name="day"/> with a capture on
-    /// that IST day at or before <paramref name="untilUtc"/>.
+    /// that IST day at or before <paramref name="untilUtc"/>. Probes of the
+    /// (underlying, expiry, time) index only: the data gateway asks it a day at
+    /// a time, as finding an underlying's newest capture across every expiry
+    /// can read many rows.
     /// </summary>
-    private async Task<DateOnly?> NearestRecordedExpiryAsync(string key, DateOnly day, DateTime untilUtc, CancellationToken cancellationToken)
+    public async Task<DateOnly?> NearestRecordedExpiryAsync(string key, DateOnly day, DateTime untilUtc, CancellationToken cancellationToken)
     {
         var dayStartUtc = IstTime.StartOfDayUtc(day);
         var rows = _dbContext.OptionChainSnapshots.AsNoTracking().Where(x => x.Underlying == key);

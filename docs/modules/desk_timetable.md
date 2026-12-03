@@ -112,6 +112,11 @@ quotes until the close squares them off.
 Always running: the desk checks the API's health every 30 seconds and GitHub every 2 minutes. The AI docs index
 refreshes every 6 hours.
 
+Ira's data gateway (`GET /api/data/…`, [Ira's data gateway](ira_data_gateway.md)) answers whenever it is asked, the
+session included, with no job of its own. Its limits are the same at every hour, sized for the session: 30 calls a
+minute and 2 at once per token, 4 at once in all, and 3 s per query in a read-only transaction. Its catalog re-reads
+the data's coverage at most every 10 minutes.
+
 Sundays at 18:00 Sentinel sends the weekly review. At weekends deploys go out at once.
 
 Saturdays from 08:00 the API records Dhan's Company Info for every F&O stock, about 210 calls, into

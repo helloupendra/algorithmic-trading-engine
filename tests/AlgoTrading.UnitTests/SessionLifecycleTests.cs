@@ -81,19 +81,21 @@ public class SessionLifecycleTests
 
         public Task<bool> VictimsTokenAcceptedAsync() => Validity.IsTokenAcceptableAsync(Victim, IssuedEarlier);
 
-        /// <summary>An Ira phone token and a linked Telegram chat for the account, as the console makes them.</summary>
+        /// <summary>An Ira phone token, a data token it made and a linked Telegram chat for the account, as the console makes them.</summary>
         public async Task LinkPhoneAndTelegramAsync(long userId, string userName, long telegramUserId)
         {
             _db.AiPhoneTokens.Add(new AiPhoneToken { UserId = userId, UserName = userName, Label = "Pixel", TokenHash = $"phone-{userId}", CreatedUtc = DateTime.UtcNow });
+            _db.IraDataTokens.Add(new IraDataToken { CreatedByUserId = userId, CreatedByUserName = userName, Label = "Ira server", TokenHash = $"data-{userId}", CreatedUtc = DateTime.UtcNow });
             _db.SystemSettings.Add(new SystemSetting { Key = UserAdminService.TelegramOwnerPrefix + telegramUserId, Value = userName, Reason = "@" + userName });
             await _db.SaveChangesAsync();
         }
 
-        /// <summary>The account's phone tokens still accepted, and its Telegram links still kept.</summary>
-        public async Task<(int Phones, int Links)> LinkedAccessAsync(long userId, string userName)
+        /// <summary>The account's phone tokens and the data tokens it made still accepted, and its Telegram links still kept.</summary>
+        public async Task<(int Phones, int DataTokens, int Links)> LinkedAccessAsync(long userId, string userName)
         {
             await using var fresh = new TradingDbContext(_options);
             return (await fresh.AiPhoneTokens.CountAsync(x => x.UserId == userId && x.RevokedUtc == null),
+                await fresh.IraDataTokens.CountAsync(x => x.CreatedByUserId == userId && x.RevokedUtc == null),
                 await fresh.SystemSettings.CountAsync(x => x.Key.StartsWith(UserAdminService.TelegramOwnerPrefix) && x.Value == userName));
         }
 
@@ -288,7 +290,7 @@ public class SessionLifecycleTests
     }
 
     [Fact]
-    public async Task Ending_an_accounts_sessions_also_ends_its_phone_tokens_and_telegram_links()
+    public async Task Ending_an_accounts_sessions_also_ends_its_phone_tokens_data_tokens_and_telegram_links()
     {
         // 24 Nov 2026 review: "every session signed out" left the Ira phone token and the Telegram chat working.
         await using var desk = new Desk(UserRoles.Admin);
@@ -297,8 +299,8 @@ public class SessionLifecycleTests
 
         await desk.Users.ChangeOwnPasswordAsync(Victim, OldPassword, NewPassword);
 
-        Assert.Equal((0, 0), await desk.LinkedAccessAsync(Victim, "victim"));
-        Assert.Equal((1, 1), await desk.LinkedAccessAsync(AdminId, "admin"));
+        Assert.Equal((0, 0, 0), await desk.LinkedAccessAsync(Victim, "victim"));
+        Assert.Equal((1, 1, 1), await desk.LinkedAccessAsync(AdminId, "admin"));
     }
 
     // ---------------------------------------------------------------- through the API's policies

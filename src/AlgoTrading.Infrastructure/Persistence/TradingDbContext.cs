@@ -168,6 +168,9 @@ public class TradingDbContext : DbContext
     /// <summary>The phones that may ask Ira by Apple Shortcut ("Hey Siri, Ira"): a hash of each token, never the token. See <see cref="AiPhoneToken"/>.</summary>
     public DbSet<AiPhoneToken> AiPhoneTokens => Set<AiPhoneToken>();
 
+    /// <summary>The credentials Ira's server reads the data gateway (<c>api/data</c>) with: a hash of each, never the token. See <see cref="IraDataToken"/>.</summary>
+    public DbSet<IraDataToken> IraDataTokens => Set<IraDataToken>();
+
     /// <summary>The Desk Assistant's exam: a frozen bank of questions about finished days, its sittings and their answers. See <see cref="AiExamQuestion"/>.</summary>
     public DbSet<AiExamQuestion> AiExamQuestions => Set<AiExamQuestion>();
 

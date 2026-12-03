@@ -259,6 +259,10 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.AiVoice.IraAlertServi
 builder.Services.AddScoped<AlgoTrading.Api.Services.AiPhone.IraPhoneTokens>();
 builder.Services.AddSingleton<AlgoTrading.Api.Services.AiPhone.IraPhoneConversations>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.AiPhone.IraPhoneAsk>();
+// The read-only data gateway (GET api/data/…, docs/modules/ira_data_gateway.md): Ira's server asks the desk's news,
+// movers, company info, indicators, chains, prices and paper runs with a data token an admin made (only its SHA-256 is
+// stored), rate-limited per token, every query in a READ ONLY transaction with a statement timeout.
+AlgoTrading.Api.Services.DataGateway.DataGatewayRegistration.AddDataGateway(builder.Services, builder.Configuration);
 // The agents' memory: the owner's notes, verdicts and corrections, and the check's lessons (AI → Memory).
 builder.Services.AddScoped<AlgoTrading.Api.Services.AgentMemory.AiMemoryService>();
 // The owner's one page (Today): trading, agents, learning, system and decisions at a glance.
@@ -492,9 +496,10 @@ builder.Services
                     return Task.CompletedTask;
                 }
 
-                // A phone token (Bearer ira_…) is not a JWT and opens only POST api/Ira/ask, through its own scheme:
-                // left alone here, it is no credential on any other endpoint, and is never validated or logged as a JWT.
-                if (IraPhoneAuthentication.CarriesPhoneToken(context.Request))
+                // A phone token (Bearer ira_…) is not a JWT and opens only POST api/Ira/ask, through its own scheme, as
+                // a data token (Bearer irad_…) opens only the data gateway's GETs: left alone here, neither is a
+                // credential on any other endpoint, and neither is ever validated or logged as a JWT.
+                if (IraPhoneAuthentication.CarriesPhoneToken(context.Request) || IraDataAuthentication.CarriesDataToken(context.Request))
                 {
                     context.NoResult();
                     return Task.CompletedTask;
@@ -514,6 +519,8 @@ builder.Services
     })
     // The phone token's scheme, consulted only by the IraPhone policy on POST api/Ira/ask.
     .AddIraPhoneTokens()
+    // The data token's scheme, consulted only by the IraData policy on the data gateway (GET api/data/…).
+    .AddIraDataTokens()
     .AddMetricsScraping(builder.Configuration);
 
 // Deny by default. Any endpoint without explicit authorization metadata requires a

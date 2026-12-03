@@ -85,6 +85,7 @@ export const NAV = [
       { slug: 'modules/external-integrations', src: 'docs/modules/external_integrations.md', title: 'Privacy & external integrations' },
       { slug: 'modules/ai', src: 'docs/modules/ai.md', title: 'AI workspace & agents' },
       { slug: 'modules/ai-trader', src: 'docs/modules/ai_trader.md', title: 'AI Trader' },
+      { slug: 'modules/ira-data-gateway', src: 'docs/modules/ira_data_gateway.md', title: 'Ira data gateway' },
       { slug: 'modules/analysis', src: 'docs/modules/analysis.md', title: 'Forecasts & analysis' },
       { slug: 'modules/market-intelligence', src: 'docs/modules/market_intelligence.md', title: 'Market intelligence' },
       { slug: 'modules/mutual-funds', src: 'docs/modules/mutual_funds_module.md', title: 'Mutual funds' },

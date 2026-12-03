@@ -31,7 +31,17 @@ public class DhanNewsItemConfiguration : IEntityTypeConfiguration<DhanNewsItem>
         // "What was known by then", overall and per stock.
         builder.HasIndex(x => x.FirstSeenUtc);
         builder.HasIndex(x => new { x.Symbol, x.FirstSeenUtc });
+
+        // Full-text search over the headline and its summary, for the data gateway's news search (api/data/news?q=).
+        // An expression index, to_tsvector('english', "Title" || ' ' || "Summary"): a query uses it only when it
+        // writes the same expression (GatewayNews.Matching). About 300 bytes of tsvector a row; 50,000 rows a year.
+        builder.HasIndex(x => new { x.Title, x.Summary }, "IX_dhan_news_items_search")
+            .HasMethod("GIN")
+            .IsTsVectorExpressionIndex(SearchConfiguration);
     }
+
+    /// <summary>The text-search configuration of the news search: English stemming ("orders" finds "order").</summary>
+    public const string SearchConfiguration = "english";
 }
 
 /// <summary>EF configuration for <see cref="DhanMarketMover"/>.</summary>
