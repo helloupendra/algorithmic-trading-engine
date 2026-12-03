@@ -7,6 +7,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Read-only for every job: nothing here pushes, comments or publishes, so a compromised step gets no write token.
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -153,7 +157,8 @@ jobs:
       # (`grep -q … <<<"$(cmd)"`) stops a failed command from failing the test;
       # until that is done, a ShellCheck release does not fail unrelated work.
       - name: ShellCheck
-        uses: ludeeus/action-shellcheck@master
+        # Pinned by commit: a third-party action on a moving branch runs whatever is pushed to it.
+        uses: ludeeus/action-shellcheck@00b27aa7cb85167568cb48a3838b75f4265f2bca # master, 2024-06-20
         with:
           scandir: ./scripts
           severity: warning
