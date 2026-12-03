@@ -46,8 +46,8 @@ public sealed class DhanGlobalStoreTests
             var store = new DhanGlobalStore(db);
             var batch = new DhanGlobalBatch(Session,
             [
-                new(10009619, "SPY", Minute, 738.50m, 739.00m, 738.20m, 738.687m, 25_844_603, 3, Minute.AddSeconds(51), Minute.AddSeconds(52.4)),
-                new(10009619, "SPY", Minute.AddMinutes(1), 738.70m, 738.90m, 738.60m, 738.80m, 25_850_000, 2, Minute.AddSeconds(119), Minute.AddSeconds(119.6)),
+                new(10009619, "SPY", Minute, 738.50m, 739.00m, 738.20m, 738.687m, 25_844_603, 3, Minute.AddSeconds(51), Minute.AddMilliseconds(52_400)),
+                new(10009619, "SPY", Minute.AddMinutes(1), 738.70m, 738.90m, 738.60m, 738.80m, 25_850_000, 2, Minute.AddSeconds(119), Minute.AddMilliseconds(119_600)),
                 new(10005221, "INDY", Minute, 47.065m, 47.065m, 47.057m, 47.057m, 109_591, 2, Minute.AddSeconds(49), Minute.AddSeconds(50)),
             ],
             [
@@ -62,7 +62,7 @@ public sealed class DhanGlobalStoreTests
 
             // A second process that saw only the end of the first minute.
             await store.StoreAsync(new DhanGlobalBatch(Session,
-                [new(10009619, "SPY", Minute, 738.90m, 739.40m, 738.90m, 739.30m, 25_846_000, 1, Minute.AddSeconds(58), Minute.AddSeconds(58.3))], null), Now);
+                [new(10009619, "SPY", Minute, 738.90m, 739.40m, 738.90m, 739.30m, 25_846_000, 1, Minute.AddSeconds(58), Minute.AddMilliseconds(58_300))], null), Now);
 
             await AssertTheNightAsync(store);
             Assert.True((await store.ChunkSizesAsync()).Single().TotalBytes > 0);
@@ -90,7 +90,7 @@ public sealed class DhanGlobalStoreTests
         var bars = await store.BarsAsync("SPY", Session);
         Assert.Equal(2, bars.Count);
         Assert.Equal((738.50m, 739.40m, 738.20m, 739.30m), (bars[0].Open, bars[0].High, bars[0].Low, bars[0].Close));
-        Assert.Equal(Minute.AddSeconds(58.3), bars[0].LastReceivedUtc);     // the later trade's arrival, to the microsecond
+        Assert.Equal(Minute.AddMilliseconds(58_300), bars[0].LastReceivedUtc);     // the later trade's arrival, to the microsecond
 
         var spy = (await store.SessionsAsync(Session)).Single(s => s.Ticker == "SPY");
         Assert.Equal((738.86m, 738.80m, 960.518m, "ist"), (spy.PrevClose!.Value, spy.Close!.Value, spy.UpperCircuit!.Value, spy.TradeTimeReading));
