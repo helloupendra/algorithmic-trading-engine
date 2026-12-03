@@ -147,11 +147,17 @@ jobs:
             bash "$t"
           done
 
+      # Pinned: "stable" moved to 0.12.0 on 3 Dec 2026, whose new SC2337
+      # (grep -q at the end of a pipe under pipefail) flags 17 older lines in
+      # live desk scripts. Each needs reading on its own, since the usual fix
+      # (`grep -q … <<<"$(cmd)"`) stops a failed command from failing the test;
+      # until that is done, a ShellCheck release does not fail unrelated work.
       - name: ShellCheck
         uses: ludeeus/action-shellcheck@master
         with:
           scandir: ./scripts
           severity: warning
+          version: v0.11.0
 
       # Parsed, not run: nothing here executes the Windows deploy scripts. The
       # runner has PowerShell; a developer's Mac or the Linux server may not.
