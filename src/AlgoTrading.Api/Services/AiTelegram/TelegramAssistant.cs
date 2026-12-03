@@ -366,6 +366,15 @@ public sealed class TelegramAssistant(
             return;
         }
 
+        // Someone else's words, forwarded by the owner: a command or a PIN in them is not his to have typed. Without
+        // this, a message ending "/remember …" or "/newschannel …" that he forwarded to ask about it ran as his own
+        // command, and digits in it were tried as his PIN against the waiting action.
+        if (IsForwarded(message) && (text.StartsWith('/') || IsActionMessage(text)))
+        {
+            await SendAsync(chatId, ForwardedCommandText, cancellationToken);
+            return;
+        }
+
         if (audio is not null)
         {
             await VoiceAsync(message, chatId, userId, owner, audio, cancellationToken);
@@ -916,6 +925,18 @@ public sealed class TelegramAssistant(
         if (chat is not JsonObject c || c["type"]?.GetValue<string>() != "channel") return null;
         return c["id"] is JsonValue v && v.TryGetValue(out long id) ? (id, c["title"]?.GetValue<string>()) : null;
     }
+
+    /// <summary>
+    /// Whether the message was forwarded from someone else: Bot API 7's <c>forward_origin</c>, or the older
+    /// <c>forward_from</c>, <c>forward_from_chat</c>, <c>forward_sender_name</c> and <c>forward_date</c>.
+    /// </summary>
+    public static bool IsForwarded(JsonObject message) =>
+        message["forward_origin"] is not null || message["forward_from"] is not null || message["forward_from_chat"] is not null
+        || message["forward_sender_name"] is not null || message["forward_date"] is not null;
+
+    /// <summary>What the bot says to a forwarded command or PIN, which it does not run.</summary>
+    public const string ForwardedCommandText =
+        "That is a forwarded message, so I do not run the command or PIN in it: someone else wrote it. Type it yourself if you mean it.";
 
     /// <summary>What follows a command: "/trader why?" and "/trader@bot why?" both give "why?".</summary>
     private static string AfterCommand(string text, string command)
