@@ -52,8 +52,8 @@ public sealed class DeskHost(string contentRoot, IReadOnlyList<string> stateDire
             Proc: proc,
             Os: new OsFacts(
                 DeskHostText.OsName(OperatingSystem.IsLinux() ? TryRead("/etc/os-release") : null) ?? RuntimeInformation.OSDescription,
-                // On Linux the runtime's description is uname's system, release and version: the kernel, no node name.
-                OperatingSystem.IsLinux() ? RuntimeInformation.OSDescription : null,
+                // The kernel's own release file: the runtime's OS description is the distribution's name on current .NET.
+                OperatingSystem.IsLinux() ? DeskHostText.Kernel(TryRead("/proc/sys/kernel/osrelease")) : null,
                 RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant()),
             Cpu: new CpuFacts(Environment.ProcessorCount, proc ? DeskHostText.CpuModel(TryRead("/proc/cpuinfo")) : null),
             Memory: proc ? ProcText.ParseMemInfo(TryRead("/proc/meminfo")) : null,
@@ -243,6 +243,13 @@ public static partial class DeskHostText
         return null;
     }
 
+    /// <summary>/proc/sys/kernel/osrelease ("6.8.0-1017-azure"): its first line when it looks like a kernel release; null otherwise.</summary>
+    public static string? Kernel(string? osRelease)
+    {
+        string first = (osRelease ?? string.Empty).Split('\n')[0].Trim();
+        return KernelRelease().IsMatch(first) ? first : null;
+    }
+
     /// <summary>
     /// /proc/cpuinfo's first "model name" ("Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz"); null when it names none,
     /// as on most ARM servers, which list part numbers instead.
@@ -386,4 +393,7 @@ public static partial class DeskHostText
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Spaces();
+
+    [GeneratedRegex("^[0-9][0-9A-Za-z._+~-]{0,63}$")]
+    private static partial Regex KernelRelease();
 }

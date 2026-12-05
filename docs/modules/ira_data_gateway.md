@@ -369,7 +369,7 @@ Each part is read on its own, and one that cannot be read says why in its place 
 
 | Part | What | Read from |
 | --- | --- | --- |
-| `os` | `name` (the distribution), `kernel`, `architecture` | `/etc/os-release`'s `PRETTY_NAME`; the runtime's OS description, which on Linux is `uname`'s system, release and version: no node name |
+| `os` | `name` (the distribution), `kernel`, `architecture` | `/etc/os-release`'s `PRETTY_NAME`; `/proc/sys/kernel/osrelease` (the kernel release only: no node name) |
 | `cpu` | `cores`, `model` | the processor count; `/proc/cpuinfo`'s first `model name` (ARM servers name none, and none is made up) |
 | `memory` | `totalGb`, `usedGb`, `availableGb`, `usedPercent`, `swapTotalGb`, `swapUsedGb` | `/proc/meminfo`; used is total minus `MemAvailable`, as on the System page |
 | `disk` | `/`: `totalGb`, `usedGb`, `freeGb`, `usedPercent` | the root filesystem, as `df` counts it |
@@ -396,7 +396,7 @@ deploy record's finish, or the state file's time when the record is missing.
   "note": "Sizes are GB of 1024³ bytes, as df -h counts. A part that says \"not readable\" could not be read by the API on this machine …",
   "data": {
     "server": "the OpenFNO desk server",
-    "os": { "name": "Ubuntu 24.04.1 LTS", "kernel": "Linux 6.8.0-49-generic #49-Ubuntu SMP …", "architecture": "x64" },
+    "os": { "name": "Ubuntu 24.04.1 LTS", "kernel": "6.8.0-1017-azure", "architecture": "x64" },
     "cpu": { "cores": 4, "model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz" },
     "memory": { "totalGb": 15.62, "usedGb": 6.11, "availableGb": 9.51, "usedPercent": 39.12, "swapTotalGb": 0, "swapUsedGb": 0 },
     "disk": { "mount": "/", "totalGb": 123.87, "usedGb": 81.2, "freeGb": 42.67, "usedPercent": 65.55 },

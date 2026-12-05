@@ -14,6 +14,16 @@ namespace AlgoTrading.UnitTests;
 /// </remarks>
 public class DeskHostTextTests
 {
+    [Theory]
+    [InlineData("6.8.0-1017-azure\n", "6.8.0-1017-azure")]
+    [InlineData("7.0.0-1018-gcp", "7.0.0-1018-gcp")]
+    [InlineData("6.1.0-rpi7-rpi-v8+\n", "6.1.0-rpi7-rpi-v8+")]
+    [InlineData("Ubuntu 24.04.5 LTS", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void Kernel_is_the_release_line_or_nothing(string? file, string? expected) =>
+        Assert.Equal(expected, DeskHostText.Kernel(file));
+
     private const string SystemctlShow = """
         Id=algotrading-desk.service
         LoadState=loaded
