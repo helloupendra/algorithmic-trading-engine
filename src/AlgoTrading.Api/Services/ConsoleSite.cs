@@ -1,3 +1,5 @@
+using Microsoft.Extensions.FileProviders;
+
 namespace AlgoTrading.Api.Services;
 
 /// <summary>
@@ -60,6 +62,33 @@ public static class ConsoleSite
 
     /// <summary>The public homepage: plain HTML, built from web/home.html, that "/" serves before any app loads.</summary>
     public const string HomePage = "home.html";
+
+    /// <summary>
+    /// The folder form of an address asked without its trailing slash, when wwwroot has that folder with an index.html:
+    /// "/report2/spark" → "/report2/spark/". Otherwise null. A page in a folder (the docs, a published report) has
+    /// one address, and the short form people type or share opens it instead of the app's 404. Until 5 Dec 2026 this
+    /// was done for /docs alone.
+    /// </summary>
+    public static string? FolderRedirect(string path, IFileProvider files)
+    {
+        if (path.Length < 2 || path[0] != '/' || path.EndsWith('/') || Path.HasExtension(path)) return null;
+        return files.GetFileInfo(path[1..] + "/index.html").Exists ? path + "/" : null;
+    }
+
+    /// <summary>Sends a folder page's short address to its folder form (<see cref="FolderRedirect"/>) with a 301.</summary>
+    public static IApplicationBuilder UseFolderRedirects(this IApplicationBuilder app)
+    {
+        var files = app.ApplicationServices.GetRequiredService<IWebHostEnvironment>().WebRootFileProvider;
+        return app.Use(async (context, next) =>
+        {
+            if (FolderRedirect(context.Request.Path.Value ?? string.Empty, files) is { } folder)
+            {
+                context.Response.Redirect(folder + context.Request.QueryString, permanent: true);
+                return;
+            }
+            await next();
+        });
+    }
 
     /// <summary>
     /// The default document of a folder: home.html where there is one (only the site's root has it), then index.html
