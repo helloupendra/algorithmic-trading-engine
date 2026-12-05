@@ -3,6 +3,7 @@ using AlgoTrading.Api.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 
 namespace AlgoTrading.UnitTests;
@@ -25,11 +26,14 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_root, "ira.html"), "<!doctype html><title>Ira</title>");
         await File.WriteAllTextAsync(Path.Combine(_root, "docs", "index.html"), "<!doctype html><title>docs</title>");
         await File.WriteAllTextAsync(Path.Combine(_root, "docs", "architecture", "index.html"), "<!doctype html><title>architecture</title>");
+        Directory.CreateDirectory(Path.Combine(_root, "report2", "spark"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "report2", "spark", "index.html"), "<!doctype html><title>report</title>");
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Test", ContentRootPath = _root, WebRootPath = _root });
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
         _app = builder.Build();
+        _app.UseFolderRedirects();
         _app.UseConsoleDefaultFiles();
         _app.UseStaticFiles();
         _app.UseRouting();
@@ -128,5 +132,39 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
         Assert.Empty(await api.Content.ReadAsStringAsync());
         Assert.Equal(HttpStatusCode.OK, ira.StatusCode);
         Assert.Equal("<!doctype html><title>Ira</title>", await ira.Content.ReadAsStringAsync());
+    }
+    [Theory]
+    [InlineData("/report2/spark", "/report2/spark/")]
+    [InlineData("/docs", "/docs/")]
+    [InlineData("/docs/architecture", "/docs/architecture/")]
+    [InlineData("/report2/spark?v=2", "/report2/spark/?v=2")]
+    public async Task A_folder_page_asked_without_its_slash_moves_to_its_folder_form(string asked, string location)
+    {
+        var response = await _client.GetAsync(asked);
+
+        Assert.Equal(HttpStatusCode.MovedPermanently, response.StatusCode);
+        Assert.Equal(location, response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task A_folder_page_opens_at_its_folder_form()
+    {
+        var response = await _client.GetAsync("/report2/spark/");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("<title>report</title>", await response.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("/report2")]          // a folder with no index.html of its own
+    [InlineData("/admin")]            // a console route, not a folder
+    [InlineData("/report2/missing")]
+    [InlineData("/index.html")]
+    [InlineData("/")]
+    public void Only_a_folder_with_an_index_page_is_redirected(string path)
+    {
+        var files = _app.Services.GetRequiredService<IWebHostEnvironment>().WebRootFileProvider;
+
+        Assert.Null(ConsoleSite.FolderRedirect(path, files));
     }
 }

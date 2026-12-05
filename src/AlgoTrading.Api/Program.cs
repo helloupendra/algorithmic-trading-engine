@@ -674,16 +674,11 @@ app.Use(async (context, next) =>
 // Signed-in console paths: never indexed (X-Robots-Tag below).
 string[] ConsolePrefixes = ["/admin", "/trader", "/desk", "/markets", "/trade", "/research", "/data", "/system", "/account",
     "/notebook", "/login", "/invite", "/api", "/hubs", "/ira", "/portfolio", "/ai", "/today", "/forbidden", "/r/"];
+// A folder page asked without its trailing slash (/docs, /docs/architecture, /report2/spark) → its folder form.
+AlgoTrading.Api.Services.ConsoleSite.UseFolderRedirects(app);
 app.Use(async (context, next) =>
 {
     var p = context.Request.Path.Value ?? string.Empty;
-    // /docs and /docs/<page> → their trailing-slash form (a directory with an index.html).
-    if ((p == "/docs" || (p.StartsWith("/docs/", StringComparison.Ordinal) && !p.EndsWith('/') && !Path.HasExtension(p)))
-        && Directory.Exists(Path.Combine(app.Environment.WebRootPath ?? string.Empty, p.TrimStart('/'))))
-    {
-        context.Response.Redirect(p + "/" + context.Request.QueryString, permanent: true);
-        return;
-    }
     // The console is behind a sign-in and is not a page to index; the landing
     // page and the docs are the public face. The workspaces' paths are the
     // console's pages (web/src/lib/routeMap.ts); /admin and /trader stay listed
