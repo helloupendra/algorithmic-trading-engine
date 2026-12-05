@@ -13,7 +13,8 @@ for the owner's PIN on the desk.
 
 The data token is made by an admin at ``POST /api/Ira/data-tokens`` (docs/modules/ira_data_gateway.md). It opens only
 the desk's read-only data gateway, ``GET /api/data/...``: news, market movers, company info, technical indicators, the
-option chain, price history and the paper runs, each a compact answer with its data's own time ("asOfIst") and source.
+option chain, price history, the paper runs and the desk server's own health, each a compact answer with its data's
+own time ("asOfIst") and source.
 The market data is not copied into Ira's memory: each tool asks the desk when it is called.
 
 Nothing here can place, change or close a trade.
@@ -120,7 +121,8 @@ def _data(endpoint: str, **params: Any) -> dict:
 def desk_data_catalog() -> dict:
     """What the desk's data tools can answer: each one's endpoint, parameters and limits, and the first and last
     dates of the data behind it with rough row counts (news, market movers, company info, the option chain, price
-    history, the paper runs). Read it when unsure whether the desk has some data, or which desk_ tool to use."""
+    history, the paper runs, the desk server). Read it when unsure whether the desk has some data, or which desk_ tool
+    to use."""
     return _data("catalog")
 
 
@@ -219,3 +221,14 @@ def desk_runs(
     by day or by strategy over a range (from_date to to_date, at most 31 days; the last 7 by default), the runs
     themselves, or one day's trades (view=trades with date, today by default)."""
     return _data("runs", view=view, date=date, strategy=strategy, account=account, limit=limit, **{"from": from_date, "to": to_date})
+
+
+@tool(untrusted=True)  # the deploy record quotes commit messages, and the feeds name their own state: text from elsewhere
+def desk_server_info() -> dict:
+    """The OpenFNO desk server's health and configuration summary: its OS, CPU, memory, disk, uptime and load; the
+    state of its services (the desk supervisor, Sentinel, the Cloudflare tunnel, the pager); the commit deployed and
+    when; the database's size and largest tables; the live feeds' heartbeats; and the last archive to Drive. A part
+    the desk could not read says so ("not readable") rather than being guessed. When the person asks about "the
+    servers", "both servers" or server info in general, also call server_info (the Ira server's own tool) if you have
+    it, and report both, naming each: the Ira server and the OpenFNO desk server."""
+    return _data("server")

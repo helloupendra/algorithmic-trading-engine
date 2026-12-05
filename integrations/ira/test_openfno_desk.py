@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 import openfno_desk as desk
-from ira import ToolError
+from ira import ToolError, default_registry
 
 
 def _desk_answers(status: int, body: dict, seen: list):
@@ -97,6 +97,7 @@ def test_each_data_tool_asks_its_own_endpoint(monkeypatch, data_token):
     desk.desk_option_chain("NIFTY", strikes=5)
     desk.desk_price_history("NIFTY", interval="5m", date="2026-12-02", from_date="09:15", to_date="10:00")
     desk.desk_runs(view="trades", date="today")
+    desk.desk_server_info()
 
     assert [(url.rsplit("/api/data/", 1)[1], params) for url, params, _ in seen] == [
         ("catalog", {}),
@@ -106,7 +107,39 @@ def test_each_data_tool_asks_its_own_endpoint(monkeypatch, data_token):
         ("option-chain", {"underlying": "NIFTY", "strikes": 5}),
         ("price-history", {"symbol": "NIFTY", "interval": "5m", "date": "2026-12-02", "from": "09:15", "to": "10:00"}),
         ("runs", {"view": "trades", "date": "today", "limit": 50}),
+        ("server", {}),
     ]
+
+
+def test_server_info_returns_the_desk_servers_answer_as_it_came_and_is_marked_untrusted(monkeypatch, data_token):
+    seen: list = []
+    answer = {
+        "dataset": "server",
+        "asOfIst": "2026-12-05 14:30",
+        "data": {
+            "server": "the OpenFNO desk server",
+            "services": [{"unit": "algotrading-desk", "state": "active (running)"}],
+            "deploy": {"commit": "01234567", "subject": "Data gateway: the desk server's health"},
+            "memory": "not readable: no /proc on this machine",
+        },
+    }
+    monkeypatch.setattr(desk.httpx, "get", _gateway_answers(200, answer, seen))
+
+    assert desk.desk_server_info() == answer
+    assert seen == [("https://desk.example/api/data/server", {}, {"Authorization": "Bearer irad_test"})]
+    # Commit subjects and feed states are text from elsewhere: the model is told to read them as data.
+    assert default_registry.get("desk_server_info").untrusted is True
+
+
+def test_server_info_asks_for_the_ira_servers_own_tool_too_when_both_servers_are_meant():
+    doc = desk.desk_server_info.__doc__
+    assert "server_info" in doc and "both servers" in doc and "the Ira server and the OpenFNO desk server" in doc
+
+
+def test_a_server_info_refusal_is_a_tool_error_with_the_desks_words(monkeypatch, data_token):
+    monkeypatch.setattr(desk.httpx, "get", _gateway_answers(401, {"error": "This data token has expired. Ask the owner for a new one."}, []))
+    with pytest.raises(ToolError, match="has expired"):
+        desk.desk_server_info()
 
 
 def test_a_gateway_refusal_is_a_tool_error_with_the_desks_words_and_the_wait(monkeypatch, data_token):
