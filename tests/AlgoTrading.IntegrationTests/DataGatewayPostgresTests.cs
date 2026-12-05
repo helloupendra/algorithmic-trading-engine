@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Npgsql;
@@ -18,7 +19,8 @@ namespace AlgoTrading.IntegrationTests;
 /// The data gateway on a real TimescaleDB with the full migration history: the news search is PostgreSQL's full-text
 /// search and the SQL EF writes for it is served by the migration's GIN index; every chain read is a probe of the
 /// (underlying, expiry, time) index and never a scan of the 70-million-row table; the call's transaction refuses a write
-/// and stops a slow statement; and the catalog's own SQL (row estimates, the skip scan of underlyings) runs.
+/// and stops a slow statement; the catalog's own SQL (row estimates, the skip scan of underlyings) runs; and the server
+/// answer's sizes are read inside that transaction.
 /// </summary>
 /// <remarks>
 /// The tables here are tiny, where PostgreSQL would rightly scan them, so each plan is asked with sequential scans
@@ -49,6 +51,7 @@ public sealed class DataGatewayPostgresTests
             await TheChainIsReadByIndexProbesOnlyAsync(db, commands, connection);
             await TheCallsTransactionRefusesAWriteAndStopsASlowStatementAsync(db);
             await TheCatalogsOwnSqlRunsAsync(db);
+            await TheServerAnswersSizesAreReadInTheCallsTransactionAsync(db);
         }
         finally
         {
@@ -144,6 +147,42 @@ public sealed class DataGatewayPostgresTests
         Assert.Equal(["BANKNIFTY", "NIFTY"], chain.GetProperty("underlyings").EnumerateArray().Select(u => u.GetString()));
         Assert.Equal(2 * 2 * 21 * 2, chain.GetProperty("approxRows").GetInt64());    // underlyings × captures × strikes × sides
         Assert.Equal(3, endpoints["/api/data/news"].GetProperty("coverage").GetProperty("approxRows").GetInt64());
+    }
+
+    /// <summary>
+    /// The server answer's database parts (the version, pg_database_size, the largest tables by hypertable_size and
+    /// pg_total_relation_size) and the feeds' heartbeats, inside the call's READ ONLY transaction with its timeout.
+    /// </summary>
+    private static async Task TheServerAnswersSizesAreReadInTheCallsTransactionAsync(TradingDbContext db)
+    {
+        string state = Directory.CreateTempSubdirectory("gateway-server-").FullName;
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var server = new GatewayServer(db, new DeskHost(state, [state], NullLogger<DeskHost>.Instance), cache);
+        await db.Database.OpenConnectionAsync();
+        try
+        {
+            DataGatewayAnswer answer;
+            await using (await DataGatewayReadScope.BeginAsync(db, statementTimeoutMs: 3000, CancellationToken.None))
+            {
+                answer = await server.ReadAsync(Query(), CancellationToken.None);
+            }
+
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(answer.Data, DataGatewayJson.Options));
+            var database = json.RootElement.GetProperty("database");
+            Assert.True(database.ValueKind == JsonValueKind.Object, database.ToString());
+            Assert.Contains("TimescaleDB", database.GetProperty("engine").GetString());
+            Assert.True(database.GetProperty("sizeGb").GetDecimal() > 0);
+            var tables = database.GetProperty("largestTables").EnumerateArray().ToList();
+            Assert.Equal(GatewayServer.LargestTables, tables.Count);
+            Assert.All(tables, t => Assert.False(string.IsNullOrEmpty(t.GetProperty("table").GetString())));
+            Assert.StartsWith("none: ", json.RootElement.GetProperty("feeds").GetString());
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+            db.Database.SetCommandTimeout((int?)null);
+            Directory.Delete(state, recursive: true);
+        }
     }
 
     // ---------------------------------------------------------------- seed

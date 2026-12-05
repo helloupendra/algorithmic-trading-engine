@@ -163,6 +163,13 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
             },
             coverage = c.Datasets["runs"],
         },
+        new
+        {
+            endpoint = "/api/data/server",
+            answers = "The desk server's health and configuration: OS, CPU, memory, disk, uptime and load; the desk, Sentinel, tunnel and pager services; the deployed commit; the database's size and largest tables; the feeds' heartbeats; the last archive to Drive.",
+            parameters = new { },
+            coverage = (object)new { live = "read from the server when called; nothing is stored" },
+        },
     ];
 
     // ------------------------------------------------------------------

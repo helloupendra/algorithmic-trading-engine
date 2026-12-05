@@ -1,8 +1,9 @@
 # Ira's data gateway
 
 A small, read-only API through which Ira, the owner's assistant on her own server, answers questions from the desk's
-data: Dhan's news and market movers, company fundamentals, technical indicators, the option chain, prices and the
-desk's paper runs. `GET /api/data/…`, opened by a dedicated data token and nothing else.
+data: Dhan's news and market movers, company fundamentals, technical indicators, the option chain, prices, the
+desk's paper runs, and the desk server's own health. `GET /api/data/…`, opened by a dedicated data token and nothing
+else.
 
 The market data is not copied into Ira's memory. Copies go stale, drift from the source and cost a sync job each; the
 desk already keeps every row with its own time. Ira asks the desk when a question needs it, and keeps only the
@@ -28,6 +29,7 @@ Every answer is shaped for a language model to read in one go:
 | `GET /api/data/option-chain` | A chain at a moment, ATM ± N strikes, PCR, max pain | `underlying`, `expiry`, `at`, `strikes` | 10 / 25 each side |
 | `GET /api/data/price-history` | OHLC per day, or one day's 5/15-minute bars | `symbol`, `interval`, `from`, `to`, `date`, `limit` | 50 days or 75 bars / 100; 1,830 days |
 | `GET /api/data/runs` | Paper runs' P&L by day, strategy, run, or a day's trades | `view`, `from`, `to`, `date`, `strategy`, `account`, `limit` | 50 / 100 rows; 7 / 31 days |
+| `GET /api/data/server` | The desk server's health and configuration: host, services, deploy, database, feeds, archive | none | 10 tables; 10 feeds |
 
 Conventions, the same everywhere:
 
@@ -92,7 +94,7 @@ curl -fsS -X DELETE "$DESK/api/Ira/data-tokens/1" -H "Authorization: Bearer $JWT
 ```
 
 Then on Ira's server, in her instance's `.env` (chmod 600): `OPENFNO_DATA_TOKEN=irad_…`, and restart the instance. Check
-it: `curl -fsS "$DESK/api/data/catalog" -H "Authorization: Bearer irad_…" | jq .rows` answers 7.
+it: `curl -fsS "$DESK/api/data/catalog" -H "Authorization: Bearer irad_…" | jq .rows` answers 8.
 
 | `api/Ira/data-tokens` | Who | What |
 | --- | --- | --- |
@@ -119,7 +121,7 @@ one probe per underlying) and the candle coverage of the four indices the desk f
   "asOfIst": "2026-12-04 04:30",
   "source": "the desk's database: first and last dates from index ends, rows from PostgreSQL's estimates; read at most every 10 minutes",
   "query": {},
-  "rows": 7,
+  "rows": 8,
   "truncated": false,
   "note": "Every endpoint is GET under /api/data with Authorization: Bearer irad_…. …",
   "data": { "limits": { "callsPerMinute": 30, "callsAtOnce": 2, "queryTimeoutMs": 3000 } },
@@ -356,6 +358,95 @@ out. Accounts are named by user name only; nothing else of a user is read.
 
 (The figures are illustrative.)
 
+### server
+
+`GET /api/data/server`, no parameters. The desk server's health and configuration in one answer, for "how is the
+server doing" and "what is it running". Ira's own server has its own `server_info` tool; asked about "the servers",
+she calls both and names each (see [Ira's side](#iras-side)).
+
+Each part is read on its own, and one that cannot be read says why in its place (`"not readable: …"`, `"not known: …"`,
+`"not found: …"`, `"none: …"`) instead of failing the answer: a part is an object, a list, or that sentence.
+
+| Part | What | Read from |
+| --- | --- | --- |
+| `os` | `name` (the distribution), `kernel`, `architecture` | `/etc/os-release`'s `PRETTY_NAME`; the runtime's OS description, which on Linux is `uname`'s system, release and version: no node name |
+| `cpu` | `cores`, `model` | the processor count; `/proc/cpuinfo`'s first `model name` (ARM servers name none, and none is made up) |
+| `memory` | `totalGb`, `usedGb`, `availableGb`, `usedPercent`, `swapTotalGb`, `swapUsedGb` | `/proc/meminfo`; used is total minus `MemAvailable`, as on the System page |
+| `disk` | `/`: `totalGb`, `usedGb`, `freeGb`, `usedPercent` | the root filesystem, as `df` counts it |
+| `uptime`, `load` | `bootedIst`, `upFor`; the 1, 5 and 15-minute load averages | `/proc/uptime`, `/proc/loadavg` |
+| `services` | `algotrading-desk`, `algotrading-sentinel`, `cloudflared`, `openfno-pager`: `unit`, `what`, `state` (`active (running)`, `activating (auto-restart)`, `failed`, `not installed`…) | one `systemctl show --property=Id,LoadState,ActiveState,SubState`, 3 s at most |
+| `api` | `builtFromCommit`, `startedIst`, `runtime` | the commit the .NET SDK stamps into the API's informational version when it builds from the repository; the process's start |
+| `deploy` | `commit`, `subject`, `deployedIst`, `outcome`, `summary` | desk.sh's `deployed-sha` in the desk's state directory (written once the deploy's API build passed) and that deploy's record in `data/deploy-history.json`, the Deployments page's file |
+| `database` | `engine`, `sizeGb`, `largestTables` (10: `table`, `sizeGb`, `hypertable`) | `current_setting('server_version')`, `pg_database_size`, `hypertable_size` and `pg_total_relation_size` (`TableSizes`, shared with the System page), in the call's read-only transaction; kept a minute |
+| `feeds` | each feed that beat this week (10 at most): `source`, `status`, `running`, `lastHeartbeatIst`, `heartbeatAgeSeconds`, `symbols`, `replay`, `reportsAnError` | the feeds' own heartbeats (`live_ingestor_statuses`); `running` is the Providers page's rule: status `Running` and a beat at most 15 s old |
+| `archive` | `lastArchivedIst`, `unverifiedDays`, and per table the newest verified day | the Drive archive's manifest (`archive-manifest.jsonl` in the desk's state directory) |
+
+Sizes are GB of 1024³ bytes. `deploy.commit` is what the desk last deployed; `api.builtFromCommit` is what the
+running API was built from, older when only scripts or the Python engine changed since. The deploy time is the
+deploy record's finish, or the state file's time when the record is missing.
+
+```json
+{
+  "dataset": "server",
+  "asOfIst": "2026-12-05 14:30",
+  "source": "the desk server itself, read now: /proc and /etc/os-release, systemd's unit states, the API process, the desk's deploy and archive records, the feeds' heartbeats and PostgreSQL's catalog (sizes at most 1 minute old)",
+  "query": {},
+  "rows": 13,
+  "truncated": false,
+  "note": "Sizes are GB of 1024³ bytes, as df -h counts. A part that says \"not readable\" could not be read by the API on this machine …",
+  "data": {
+    "server": "the OpenFNO desk server",
+    "os": { "name": "Ubuntu 24.04.1 LTS", "kernel": "Linux 6.8.0-49-generic #49-Ubuntu SMP …", "architecture": "x64" },
+    "cpu": { "cores": 4, "model": "Intel(R) Xeon(R) Platinum 8370C CPU @ 2.80GHz" },
+    "memory": { "totalGb": 15.62, "usedGb": 6.11, "availableGb": 9.51, "usedPercent": 39.12, "swapTotalGb": 0, "swapUsedGb": 0 },
+    "disk": { "mount": "/", "totalGb": 123.87, "usedGb": 81.2, "freeGb": 42.67, "usedPercent": 65.55 },
+    "uptime": { "bootedIst": "2026-12-03 09:02", "upFor": "2 days 5 hours" },
+    "load": { "oneMinute": 0.52, "fiveMinutes": 0.61, "fifteenMinutes": 0.58 },
+    "services": [
+      { "unit": "algotrading-desk", "what": "the desk supervisor (scripts/desk.sh): keeps the API up, deploys, runs the morning and evening jobs", "state": "active (running)" },
+      { "unit": "openfno-pager", "what": "the pager: pages the owner when the live desk is in serious trouble", "state": "not installed" }
+    ],
+    "api": { "builtFromCommit": "ddd4a600", "startedIst": "2026-12-04 23:10", "runtime": ".NET 10.0.8" },
+    "deploy": { "commit": "ddd4a600", "subject": "Ira desk tool: its answers are untrusted text, as the security review asked", "deployedIst": "2026-12-04 23:10", "outcome": "ok", "summary": "API rebuilt and restarted" },
+    "database": {
+      "engine": "PostgreSQL 15.10 with TimescaleDB 2.17.2", "sizeGb": 212.4,
+      "largestTables": [ { "table": "live_ticks", "sizeGb": 61.3, "hypertable": true }, { "table": "option_chain_snapshots", "sizeGb": 48.75 } ]
+    },
+    "feeds": [
+      { "source": "python-dhan-feed", "status": "Running", "running": true, "lastHeartbeatIst": "2026-12-05 14:29", "heartbeatAgeSeconds": 6, "symbols": 412 }
+    ],
+    "archive": {
+      "lastArchivedIst": "2026-12-05 06:14", "manifestUpdatedIst": "2026-12-05 06:14", "unverifiedDays": 0,
+      "tables": [ { "table": "live_ticks", "lastVerifiedDay": "2026-12-04", "lastArchivedIst": "2026-12-05 06:02", "unverifiedDays": 0 } ],
+      "note": "The market data's days, archived to Drive and verified each morning. The daily database dump to Drive keeps no record on the server beyond its log."
+    }
+  }
+}
+```
+
+(The figures are illustrative.)
+
+**What it never holds**: an address, a hostname or the machine's name, an environment variable, a setting, a
+connection string, a token, a key or a password. Nothing behind it reads the environment, the settings or the network
+interfaces; of the deploy record it passes on the commit, its subject, the outcome and the summary, never the record's
+`machine` field (a hostname) or its steps. A feed's error text stays on the desk, since it can quote a URL or an
+address: `reportsAnError: true` says there is one, and `trading_desk` can tell what it says. A unit test fills the
+API's settings with test secrets and checks the answer for every setting's name and value, the `.env` names, the
+process's secret-looking environment values, the machine's name and addresses, and any IPv4 address.
+
+**What it leaves out, and why**:
+
+- **The containers** (TimescaleDB, Redis, Prometheus, Grafana). Seeing them takes the Docker socket, which is root on
+  the host in all but name, and the API is not given it. The database answering the `database` part is the database
+  container's health; Sentinel watches the containers (`docker ps`) and reports a stopped one to Telegram.
+- **The services' since-when.** systemd writes its timestamps in the server's own time zone, and a guess at a zone
+  abbreviation is worse than none; the states alone are reported.
+- **The daily database dump's time.** `backup-db-to-drive.sh` keeps no record on the server beyond its log, so it is
+  not read; the archive's manifest is the bookkeeping there is.
+- **Where it cannot read.** systemd is read only where it is the init and visible to the API (`/run/systemd/system`
+  exists): on a Mac, on Windows or in a container the services are "not readable", never guessed. The same for the
+  `/proc` parts off Linux.
+
 ## Limits and the live desk
 
 Nothing the gateway does can slow the live desk, at 09:15–15:45 IST or at any other time:
@@ -373,6 +464,9 @@ Nothing the gateway does can slow the live desk, at 09:15–15:45 IST or at any 
   PostgreSQL integration test asks every chain query's plan with sequential scans priced out and finds an index on each.
 - **The rate limits** hold the gateway to 2 queries in flight per token and 4 across tokens, whatever Ira does.
 - **The catalog** reads index ends and PostgreSQL's estimates, and is kept 10 minutes.
+- **The server answer** reads a few small files and runs one `systemctl show`; its database part is catalog reads
+  only, and kept a minute, since `pg_database_size` stats every file of the database. It reads the feeds before the
+  sizes: a statement stopped at the timeout ends the transaction, and only the parts after it say "not readable".
 
 | `DataGateway` | Default | Meaning |
 | --- | --- | --- |
@@ -412,9 +506,12 @@ probing cannot fill the table.
 `integrations/ira/openfno_desk.py` is Ira's instance file for the desk. Beside `trading_desk` (the phone token's
 `POST /api/Ira/ask`) it carries one read tool per endpoint, each a thin `GET` with the data token from
 `OPENFNO_DATA_TOKEN`: `desk_data_catalog`, `desk_news` (marked untrusted: headlines are text written by others),
-`desk_movers`, `desk_company_info`, `desk_technical`, `desk_option_chain`, `desk_price_history`, `desk_runs`. A refusal is
-a `ToolError` carrying the desk's own sentence, and a 429 the wait. Its tests run with an IRA virtualenv:
-`python -m pytest integrations/ira`.
+`desk_movers`, `desk_company_info`, `desk_technical`, `desk_option_chain`, `desk_price_history`, `desk_runs`, and
+`desk_server_info` (marked untrusted: the deploy record quotes commit messages). A refusal is a `ToolError` carrying
+the desk's own sentence, and a 429 the wait. Its tests run with an IRA virtualenv: `python -m pytest integrations/ira`.
+
+`desk_server_info` tells the model that, asked about "the servers" or "both servers", it also calls `server_info`, the
+Ira server's own tool, when it has it, and reports both, naming each: the Ira server and the OpenFNO desk server.
 
 Ira keeps the catalog's answer as her "data catalog" note and refreshes it when it is a day old.
 
@@ -434,12 +531,14 @@ Ira keeps the catalog's answer as her "data catalog" note and refreshes it when 
 
 | File | What |
 | --- | --- |
-| `Api/Controllers/DataGatewayController.cs` | The eight GETs, their refusals |
+| `Api/Controllers/DataGatewayController.cs` | The nine GETs, their refusals |
 | `Api/Controllers/IraDataTokensController.cs` | Making, listing and revoking tokens |
 | `Api/Security/IraDataAuthentication.cs` | The `IraData` scheme; `AuthorizationPolicies.IraData` |
-| `Api/Services/DataGateway/` | Tokens, limiter, call filter, read-only scope, the strict query reader, symbols, one class per endpoint |
+| `Api/Services/DataGateway/` | Tokens, limiter, call filter, read-only scope, the strict query reader, symbols, one class per endpoint; `DeskHost.cs` reads the machine for `server` |
+| `Api/Services/DeskState.cs`, `Api/Services/SystemHostMetrics.cs` | Where the desk keeps its state; the /proc parsers, the archive manifest and the largest-tables SQL, shared with the System page |
 | `Domain/Entities/IraDataToken.cs`, `…/Configurations/IraDataTokenConfiguration.cs` | `ira_data_tokens` |
 | `…/Migrations/*_IraDataGateway.cs` | The token table and the news search index |
-| `tests/AlgoTrading.UnitTests/DataGatewayTests.cs` | The token opens the gateway alone; revoked, expired, orphaned and over-limit tokens; the activity log; every parameter refusal; every endpoint over seeded data |
-| `tests/AlgoTrading.IntegrationTests/DataGatewayPostgresTests.cs` | On TimescaleDB with every migration: full-text search and its index, the chain's plans, the read-only transaction and its timeout, the catalog's SQL |
+| `tests/AlgoTrading.UnitTests/DataGatewayTests.cs` | The token opens the gateway alone; revoked, expired, orphaned and over-limit tokens; the activity log; every parameter refusal; every endpoint over seeded data; the server answer holds no setting, secret, address or machine name |
+| `tests/AlgoTrading.UnitTests/DeskHostTextTests.cs` | The server answer's parsers: systemctl's unit states, os-release, cpuinfo, the deployed commit, the deploy history |
+| `tests/AlgoTrading.IntegrationTests/DataGatewayPostgresTests.cs` | On TimescaleDB with every migration: full-text search and its index, the chain's plans, the read-only transaction and its timeout, the catalog's SQL, the server answer's sizes in that transaction |
 | `integrations/ira/openfno_desk.py` | Ira's tools |

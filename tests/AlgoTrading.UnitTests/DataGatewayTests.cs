@@ -53,7 +53,14 @@ public sealed class DataGatewayTests : IDisposable
     private readonly DhanTestKit.Clock _clock = new(Now);
     private readonly DataGatewayOptions _options = new();
 
-    public void Dispose() => _desk.Dispose();
+    /// <summary>The desk's state directory and repository root for the server answer: its deploy and archive records.</summary>
+    private readonly string _state = Directory.CreateTempSubdirectory("gateway-desk-state-").FullName;
+
+    public void Dispose()
+    {
+        _desk.Dispose();
+        Directory.Delete(_state, recursive: true);
+    }
 
     // ---------------------------------------------------------------- the token: what it opens
 
@@ -108,7 +115,7 @@ public sealed class DataGatewayTests : IDisposable
         Assert.Equal(AuthorizationPolicies.IraData, typeof(DataGatewayController).GetCustomAttribute<AuthorizeAttribute>()!.Policy);
         Assert.Null(typeof(DataGatewayController).GetCustomAttribute<AllowAnonymousAttribute>());
         var actions = typeof(DataGatewayController).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly);
-        Assert.Equal(8, actions.Length);
+        Assert.Equal(9, actions.Length);
         foreach (var action in actions)
         {
             var verbs = action.GetCustomAttributes<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>().SelectMany(a => a.HttpMethods).ToList();
@@ -272,6 +279,7 @@ public sealed class DataGatewayTests : IDisposable
     [InlineData("/api/data/runs?view=trades&from=2026-12-01", "view=trades is one day: give date=yyyy-MM-dd (today by default), not from and to.")]
     [InlineData("/api/data/runs?from=2026-10-01", "From from to to is at most 31 days; ask for a shorter range.")]
     [InlineData("/api/data/catalog?verbose=true", "'verbose' is not a parameter: this endpoint takes none.")]
+    [InlineData("/api/data/server?verbose=true", "'verbose' is not a parameter: this endpoint takes none.")]
     public async Task A_parameter_out_of_bounds_is_refused_with_what_is_accepted(string path, string error)
     {
         await using var host = await StartAsync();
@@ -536,7 +544,7 @@ public sealed class DataGatewayTests : IDisposable
 
         var catalog = await host.JsonAsync("/api/data/catalog", token);
         var endpoints = catalog["items"]!.AsArray();
-        Assert.Equal(["/api/data/news", "/api/data/movers", "/api/data/company-info", "/api/data/technical", "/api/data/option-chain", "/api/data/price-history", "/api/data/runs"],
+        Assert.Equal(["/api/data/news", "/api/data/movers", "/api/data/company-info", "/api/data/technical", "/api/data/option-chain", "/api/data/price-history", "/api/data/runs", "/api/data/server"],
             endpoints.Select(e => e!["endpoint"]!.GetValue<string>()));
         Assert.Equal("2026-12-03 11:30", endpoints[0]!["coverage"]!["lastSeenIst"]!.GetValue<string>());
         Assert.Equal(["NIFTY"], endpoints[4]!["coverage"]!["underlyings"]!.AsArray().Select(u => u!.GetValue<string>()));
@@ -546,7 +554,230 @@ public sealed class DataGatewayTests : IDisposable
         Assert.Contains("asOfIst", catalog["note"]!.GetValue<string>());
     }
 
+    // ---------------------------------------------------------------- the server answer
+
+    [Fact]
+    public async Task The_server_answer_is_the_desk_s_health_and_configuration_part_by_part()
+    {
+        await using var host = await StartAsync();
+        SeedDeskState();
+        SeedFeeds();
+        string token = await host.MakeTokenAsync();
+
+        var answer = await host.JsonAsync("/api/data/server", token);
+        Assert.Equal(("server", "2026-12-03 12:00", 0), (answer["dataset"]!.GetValue<string>(), answer["asOfIst"]!.GetValue<string>(), answer["query"]!.AsObject().Count));
+        var data = answer["data"]!.AsObject();
+        Assert.Equal(["server", "os", "cpu", "memory", "disk", "uptime", "load", "services", "api", "deploy", "database", "feeds", "archive"], data.Select(p => p.Key));
+        Assert.Equal(data.Count, answer["rows"]!.GetValue<int>());
+        Assert.Equal("the OpenFNO desk server", data["server"]!.GetValue<string>());
+
+        // The deploy: the commit desk.sh recorded, and from the history the deploy that put it out (not the deferred one after it).
+        var deploy = data["deploy"]!;
+        Assert.Equal(("01234567", "Data gateway: the desk server's health", "2026-12-02 23:34", "ok", "API rebuilt and restarted"),
+            (deploy["commit"]!.GetValue<string>(), deploy["subject"]!.GetValue<string>(), deploy["deployedIst"]!.GetValue<string>(),
+             deploy["outcome"]!.GetValue<string>(), deploy["summary"]!.GetValue<string>()));
+
+        // The feeds' own heartbeats this week, newest first; one a month old is left out, an error is flagged and not quoted.
+        var feeds = data["feeds"]!.AsArray();
+        Assert.Equal(["python-dhan-feed", "python-fyers-feed"], feeds.Select(f => f!["source"]!.GetValue<string>()));
+        Assert.Equal(("Running", true, "2026-12-03 11:59", 5L, 2), (feeds[0]!["status"]!.GetValue<string>(), feeds[0]!["running"]!.GetValue<bool>(),
+            feeds[0]!["lastHeartbeatIst"]!.GetValue<string>(), feeds[0]!["heartbeatAgeSeconds"]!.GetValue<long>(), feeds[0]!["symbols"]!.GetValue<int>()));
+        Assert.Null(feeds[0]!["reportsAnError"]);
+        Assert.Equal(("Disconnected", false, 72000L, true), (feeds[1]!["status"]!.GetValue<string>(), feeds[1]!["running"]!.GetValue<bool>(),
+            feeds[1]!["heartbeatAgeSeconds"]!.GetValue<long>(), feeds[1]!["reportsAnError"]!.GetValue<bool>()));
+
+        // The archive manifest: per table the newest day proven on Drive, and a day whose every attempt failed.
+        var archive = data["archive"]!;
+        Assert.Equal(("2026-12-03 06:15", 1), (archive["lastArchivedIst"]!.GetValue<string>(), archive["unverifiedDays"]!.GetValue<int>()));
+        Assert.Equal([("live_ticks", "2026-12-02", 0), ("option_chain_snapshots", "2026-12-02", 1)], archive["tables"]!.AsArray()
+            .Select(t => (t!["table"]!.GetValue<string>(), t["lastVerifiedDay"]!.GetValue<string>(), t["unverifiedDays"]!.GetValue<int>())));
+
+        // EF's in-memory store here: the sizes say they cannot be read, rather than failing the answer.
+        Assert.Equal("not readable: the database here is not PostgreSQL", data["database"]!.GetValue<string>());
+
+        // The machine itself: read where this runs, or said not to be readable, never made up.
+        Assert.Equal(Environment.ProcessorCount, data["cpu"]!["cores"]!.GetValue<int>());
+        Assert.False(string.IsNullOrWhiteSpace(data["os"]!["name"]!.GetValue<string>()));
+        Assert.StartsWith(".NET", data["api"]!["runtime"]!.GetValue<string>());
+        Assert.Matches("^([0-9a-f]{8}|not known: .+)$", data["api"]!["builtFromCommit"]!.GetValue<string>());
+        if (File.Exists("/proc/meminfo"))
+        {
+            Assert.True(data["memory"]!["totalGb"]!.GetValue<decimal>() > 0);
+            Assert.NotNull(data["uptime"]!["upFor"]);
+            Assert.NotNull(data["load"]!["oneMinute"]);
+        }
+        else
+        {
+            foreach (string part in new[] { "memory", "uptime", "load" })
+                Assert.Equal("not readable: no /proc on this machine", data[part]!.GetValue<string>());
+        }
+
+        if (data["services"] is JsonArray units)
+            Assert.Equal(DeskHost.Units.Select(u => u.Unit), units.Select(u => u!["unit"]!.GetValue<string>()));
+        else
+            Assert.StartsWith("not readable: ", data["services"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task Without_the_desk_s_records_the_server_answer_says_what_is_not_known()
+    {
+        await using var host = await StartAsync();
+        var data = (await host.JsonAsync("/api/data/server", await host.MakeTokenAsync()))["data"]!;
+
+        Assert.StartsWith("not known: ", data["deploy"]!.GetValue<string>());
+        Assert.StartsWith("not found: ", data["archive"]!.GetValue<string>());
+        Assert.StartsWith("none: ", data["feeds"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task The_server_route_opens_to_the_data_token_alone_and_the_token_still_opens_no_admin_route()
+    {
+        await using var host = await StartAsync();
+        string token = await host.MakeTokenAsync();
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/api/data/server", token)).Status);
+
+        // As on every gateway route: an admin's, a trader's or the Service account's JWT, a phone token or nothing is refused, in words.
+        foreach (string? other in new[] { host.Admin, Jwt(RunnerDesk.TraderId, "coderforchange", UserRoles.Trader), Jwt(99, "engine", UserRoles.Service), "ira_" + new string('a', 43), null })
+        {
+            var refused = await host.GetAsync("/api/data/server", other);
+            Assert.Equal(HttpStatusCode.Unauthorized, refused.Status);
+            Assert.False(string.IsNullOrWhiteSpace(Error(refused.Body)));
+        }
+
+        // The data token on admin routes, the admin's own host report among them: 401, as with no credential.
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/api/System/host", token)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.SendAsync(HttpMethod.Post, "/probe/admin", token)).Status);
+        Assert.Equal(HttpStatusCode.Unauthorized, (await host.GetAsync("/api/Ira/data-tokens", token)).Status);
+
+        // And the admin routes still answer an admin, and still refuse a trader.
+        Assert.Equal(HttpStatusCode.OK, (await host.SendAsync(HttpMethod.Post, "/probe/admin", host.Admin)).Status);
+        Assert.Equal(HttpStatusCode.OK, (await host.GetAsync("/api/Ira/data-tokens", host.Admin)).Status);
+        Assert.Equal(HttpStatusCode.Forbidden, (await host.SendAsync(HttpMethod.Post, "/probe/admin", Jwt(RunnerDesk.TraderId, "coderforchange", UserRoles.Trader))).Status);
+
+        // Logged like every gateway call.
+        await using var db = _desk.Db();
+        Assert.Contains(await db.ActivityLog.Where(a => a.Module == "ira-data").Select(a => a.Summary).ToListAsync(), s => s == "Ira data: server");
+    }
+
+    /// <summary>The API's secret settings by the names it reads them under (appsettings.json, the options classes), with test values.</summary>
+    private static readonly Dictionary<string, string?> SecretSettings = new()
+    {
+        ["ConnectionStrings:TradingDb"] = "Host=db.internal.example;Port=5432;Database=algotrading;Username=desk;Password=pw-test-7f3a9c",
+        ["ConnectionStrings:Redis"] = "cache.internal.example:6379,password=redis-test-51d2e8",
+        ["Jwt:SecretKey"] = "jwt-test-signing-key-6b1f0e2d4c8a9b7f3e5d1c0a",
+        ["Fyers:ClientId"] = "FYERS-TEST-CLIENT-ID",
+        ["Fyers:SecretKey"] = "fyers-test-secret-0c9e",
+        ["Telegram:BotToken"] = "123456789:telegram-test-bot-token-AAAA",
+        ["Metrics:ScrapeToken"] = "metrics-test-scrape-token-77aa",
+        ["Dhan:ApiKey"] = "dhan-test-api-key-3e4f",
+        ["Dhan:ApiSecret"] = "dhan-test-api-secret-9a8b",
+        ["Dhan:Pin"] = "246813",
+        ["Angel:TotpSecret"] = "ANGELTESTTOTPSECRET",
+    };
+
+    /// <summary>The .env names those settings come from (.env.example).</summary>
+    private static readonly string[] SecretEnvNames =
+    [
+        "POSTGRES_PASSWORD", "REDIS_PASSWORD", "JWT_SECRET_KEY", "FYERS_SECRET_KEY", "METRICS_SCRAPE_TOKEN", "ADMIN_PASSWORD",
+        "ENGINE_SERVICE_PASSWORD", "ANGEL_API_KEY", "ANGEL_PIN", "ANGEL_TOTP_SECRET", "DHAN_API_KEY", "DHAN_API_SECRET", "DHAN_PIN",
+        "DHAN_TOTP_SECRET", "TELEGRAM_BOT_TOKEN", "IRA_FEED_KEY",
+    ];
+
+    [Fact]
+    public async Task The_server_answer_carries_no_setting_secret_address_or_machine_name()
+    {
+        await using var host = await StartAsync(SecretSettings);
+        SeedDeskState();
+        SeedFeeds();
+        var answer = await host.GetAsync("/api/data/server", await host.MakeTokenAsync());
+        Assert.Equal(HttpStatusCode.OK, answer.Status);
+        string body = answer.Body;
+
+        // No field is named for a secret or an address.
+        var forbidden = new System.Text.RegularExpressions.Regex(
+            "(?i)(password|passwd|secret|token|apikey|api_key|connection|credential|totp|jwt|hostname|machine|address|^ips?$|url|environment|^env$|^pin$|key$)");
+        Assert.All(PropertyNames(JsonNode.Parse(body)!), name => Assert.DoesNotMatch(forbidden, name));
+
+        // No setting's value or name, no .env name, the feed's error text, the deploy record's machine field.
+        foreach (var (name, value) in SecretSettings)
+        {
+            Assert.DoesNotContain(value!, body, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain(name, body, StringComparison.OrdinalIgnoreCase);
+        }
+
+        foreach (string name in SecretEnvNames.Concat(["ConnectionStrings", "SecretKey", "BotToken", "ScrapeToken", "TradingDb"]))
+            Assert.DoesNotContain(name, body, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("10.1.2.3", body);
+        Assert.DoesNotContain("feed-test-token", body);
+        Assert.DoesNotContain("desk-host-example", body);
+
+        // Nor the values of this process's own secret-looking environment variables, its machine name or its addresses.
+        foreach (System.Collections.DictionaryEntry e in Environment.GetEnvironmentVariables())
+        {
+            if (e.Key is string key && System.Text.RegularExpressions.Regex.IsMatch(key, "(?i)(token|secret|password|key|connection)")
+                && e.Value is string { Length: >= 8 } value)
+                Assert.DoesNotContain(value, body);
+        }
+
+        // A name of three letters or so could be in any word; one of six or more is the machine's.
+        if (Environment.MachineName.Length >= 6) Assert.DoesNotContain(Environment.MachineName, body, StringComparison.OrdinalIgnoreCase);
+        foreach (var address in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                     .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+                     .Where(a => !System.Net.IPAddress.IsLoopback(a.Address)))
+            Assert.DoesNotContain(address.Address.ToString(), body);
+        Assert.DoesNotMatch(@"(?<![\d.])((25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(25[0-5]|2[0-4]\d|1?\d?\d)(?![\d.])", body);
+    }
+
+    private static IEnumerable<string> PropertyNames(JsonNode node) => node switch
+    {
+        JsonObject o => o.SelectMany(p => new[] { p.Key }.Concat(p.Value is null ? [] : PropertyNames(p.Value))),
+        JsonArray a => a.SelectMany(i => i is null ? [] : PropertyNames(i)),
+        _ => [],
+    };
+
     // ---------------------------------------------------------------- seeds
+
+    /// <summary>
+    /// What desk.sh leaves where the desk keeps its state, and in the repository's data/: the commit it deployed, the
+    /// deploy history (that deploy, and a later one deferred), and the Drive archive's manifest. Made-up commits.
+    /// </summary>
+    private void SeedDeskState()
+    {
+        File.WriteAllText(Path.Combine(_state, DeskHost.DeployedShaFile), "0123456789abcdef0123456789abcdef01234567\n");
+        Directory.CreateDirectory(Path.Combine(_state, "data"));
+        File.WriteAllText(Path.Combine(_state, "data", "deploy-history.json"), """
+            [
+              { "startedUtc": "2026-12-03T04:00:00Z", "finishedUtc": "2026-12-03T04:00:05Z", "outcome": "skipped",
+                "summary": "Deferred: the session is open", "fromCommit": "01234567", "toCommit": "fedcba98",
+                "commits": ["fedcba98 Something newer"], "filesChanged": 3, "steps": [], "machine": "desk-host-example" },
+              { "startedUtc": "2026-12-02T18:00:00Z", "finishedUtc": "2026-12-02T18:04:30Z", "outcome": "ok",
+                "summary": "API rebuilt and restarted", "fromCommit": "aaaaaaa1", "toCommit": "01234567",
+                "commits": ["01234567 Data gateway: the desk server's health", "aaaaaaa2 An older one"], "filesChanged": 12,
+                "steps": [{ "name": "Pulled from GitHub", "status": "ok", "detail": "2 commit(s)" }], "machine": "desk-host-example" }
+            ]
+            """);
+        File.WriteAllLines(Path.Combine(_state, ArchiveManifest.FileName),
+        [
+            """{"table": "live_ticks", "day": "2026-12-02", "verified": true, "archived_utc": "2026-12-03T00:31:00Z"}""",
+            """{"table": "option_chain_snapshots", "day": "2026-12-01", "verified": false, "archived_utc": "2026-12-02T00:45:00Z"}""",
+            """{"table": "option_chain_snapshots", "day": "2026-12-02", "verified": true, "archived_utc": "2026-12-03T00:45:00Z"}""",
+        ]);
+    }
+
+    /// <summary>Feeds' heartbeats: Dhan beating now, FYERS stopped last evening with an error, TrueData a month ago.</summary>
+    private void SeedFeeds()
+    {
+        using var db = _desk.Db();
+        db.LiveIngestorStatuses.AddRange(
+            new LiveIngestorStatus { SourceName = "python-dhan-feed", Status = "Running", LastHeartbeatUtc = Now.AddSeconds(-5), CurrentSubscribedSymbolsJson = """["NSE:NIFTY50-INDEX","NSE:NIFTYBANK-INDEX"]""" },
+            new LiveIngestorStatus
+            {
+                SourceName = "python-fyers-feed", Status = "Disconnected", LastHeartbeatUtc = Now.AddHours(-20),
+                LastError = "HTTPConnectionPool(host='10.1.2.3', port=5000): Max retries exceeded (token=feed-test-token)",
+            },
+            new LiveIngestorStatus { SourceName = "python-truedata-feed", Status = "Running", LastHeartbeatUtc = Now.AddDays(-30) });
+        db.SaveChanges();
+    }
 
     private void SeedNews()
     {
@@ -708,7 +939,7 @@ public sealed class DataGatewayTests : IDisposable
 
     private static List<string> Titles(JsonNode answer) => answer["items"]!.AsArray().Select(i => i!["title"]!.GetValue<string>()).ToList();
 
-    private async Task<GatewayHost> StartAsync()
+    private async Task<GatewayHost> StartAsync(IDictionary<string, string?>? settings = null)
     {
         using (var db = _desk.Db())
         {
@@ -721,7 +952,7 @@ public sealed class DataGatewayTests : IDisposable
             db.SaveChanges();
         }
 
-        return await GatewayHost.StartAsync(_desk, _clock, _options);
+        return await GatewayHost.StartAsync(_desk, _clock, _options, new DeskHost(_state, [_state], NullLogger<DeskHost>.Instance), settings);
     }
 
     /// <summary>
@@ -748,11 +979,13 @@ public sealed class DataGatewayTests : IDisposable
 
         public string Admin { get; } = Jwt(RunnerDesk.AdminId, "admin", UserRoles.Admin);
 
-        public static async Task<GatewayHost> StartAsync(RunnerDesk desk, TimeProvider clock, DataGatewayOptions options)
+        public static async Task<GatewayHost> StartAsync(RunnerDesk desk, TimeProvider clock, DataGatewayOptions options, DeskHost deskHost,
+            IDictionary<string, string?>? settings)
         {
             var logs = new LogSink();
             var dhan = new DhanTestKit.Transport(_ => (HttpStatusCode.OK, TechnicalAnswer));
             var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Test" });
+            if (settings is not null) builder.Configuration.AddInMemoryCollection(settings);
             builder.WebHost.UseTestServer();
             builder.Logging.ClearProviders();
             builder.Logging.AddProvider(logs);
@@ -790,6 +1023,7 @@ public sealed class DataGatewayTests : IDisposable
             builder.Services.AddDataGateway(builder.Configuration);
             builder.Services.AddSingleton<IOptionsMonitor<DataGatewayOptions>>(new Monitor<DataGatewayOptions>(options));
             builder.Services.AddSingleton<IOptions<DataGatewayOptions>>(Microsoft.Extensions.Options.Options.Create(options));
+            builder.Services.AddSingleton(deskHost);
             builder.Services.AddSingleton(clock);
             builder.Services.AddMemoryCache();
             builder.Services.AddScoped(_ => desk.Db());
@@ -852,6 +1086,7 @@ public sealed class DataGatewayTests : IDisposable
             protected override bool IsController(TypeInfo typeInfo) =>
                 typeInfo.AsType() == typeof(DataGatewayController)
                 || typeInfo.AsType() == typeof(IraDataTokensController)
+                || typeInfo.AsType() == typeof(SystemController)
                 || typeInfo.AsType() == typeof(ProbeController);
         }
     }

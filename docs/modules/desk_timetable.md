@@ -115,7 +115,7 @@ refreshes every 6 hours.
 Ira's data gateway (`GET /api/data/…`, [Ira's data gateway](ira_data_gateway.md)) answers whenever it is asked, the
 session included, with no job of its own. Its limits are the same at every hour, sized for the session: 30 calls a
 minute and 2 at once per token, 4 at once in all, and 3 s per query in a read-only transaction. Its catalog re-reads
-the data's coverage at most every 10 minutes.
+the data's coverage at most every 10 minutes, and its server answer the database's sizes at most every minute.
 
 Sundays at 18:00 Sentinel sends the weekly review. At weekends deploys go out at once.
 

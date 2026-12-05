@@ -8,7 +8,8 @@ namespace AlgoTrading.Api.Controllers;
 
 /// <summary>
 /// The read-only data gateway Ira's server asks the desk's data through: news, movers, company info, indicators, the
-/// option chain, prices and the paper runs, each a compact JSON answer with its data's own time and source.
+/// option chain, prices, the paper runs and the desk server's own health, each a compact JSON answer with its data's
+/// own time and source.
 /// docs/modules/ira_data_gateway.md.
 /// </summary>
 /// <remarks>
@@ -69,6 +70,11 @@ public sealed class DataGatewayController(IOptionsMonitor<DataGatewayOptions> op
     [HttpGet("runs")]
     public Task<IActionResult> Runs([FromServices] GatewayRuns runs, CancellationToken cancellationToken) =>
         AnswerAsync(runs.ReadAsync, cancellationToken);
+
+    /// <summary>The desk server's health and configuration: host, services, deploy, database, feeds, archive. No parameters.</summary>
+    [HttpGet("server")]
+    public Task<IActionResult> Server([FromServices] GatewayServer server, CancellationToken cancellationToken) =>
+        AnswerAsync(server.ReadAsync, cancellationToken);
 
     /// <summary>
     /// Runs one endpoint's query and answers its envelope, or its refusal as <c>{ error }</c>: 400/404/429/502 as the

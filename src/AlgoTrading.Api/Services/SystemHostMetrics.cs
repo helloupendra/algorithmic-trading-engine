@@ -265,6 +265,9 @@ public static class StorageGrowth
 /// </summary>
 public static class ArchiveManifest
 {
+    /// <summary>Its name in the desk's state directory (<see cref="DeskState"/>).</summary>
+    public const string FileName = "archive-manifest.jsonl";
+
     public sealed record TableArchive(
         string Table,
         string? LastVerifiedDay,
@@ -276,6 +279,17 @@ public static class ArchiveManifest
         IReadOnlyList<TableArchive> Tables,
         int UnverifiedDays,
         int UnreadableLines);
+
+    /// <summary>The manifest at <paramref name="path"/>, summarized; throws <see cref="IOException"/> when it cannot be read.</summary>
+    public static Summary ReadFile(string path)
+    {
+        // Shared read: the archive script may be appending right now.
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+        using var reader = new StreamReader(stream);
+        var lines = new List<string>();
+        while (reader.ReadLine() is { } line) lines.Add(line);
+        return Summarize(lines);
+    }
 
     /// <summary>
     /// Per table: the newest day proven on Drive, and the days whose every
@@ -381,5 +395,48 @@ public static class TimescalePolicy
         {
             return null;
         }
+    }
+}
+
+/// <summary>The database's largest tables, as the System page and the data gateway's server answer both list them.</summary>
+public static class TableSizes
+{
+    /// <summary>
+    /// The SQL for the <paramref name="limit"/> largest tables (the hypertables and the public schema's tables), largest first:
+    /// <c>"Name"</c>, <c>"Bytes"</c>, <c>"IsHypertable"</c>. Catalog reads only.
+    /// </summary>
+    /// <remarks>
+    /// A hypertable's rows live in its chunks, so <c>pg_total_relation_size</c> of its parent reads near zero; on
+    /// TimescaleDB each hypertable is measured with <c>hypertable_size</c> instead, and left out of the plain-table half.
+    /// </remarks>
+    public static string LargestSql(bool timescale, int limit)
+    {
+        string hyperPart = timescale
+            ? """
+              select h.hypertable_name::text as name,
+                     hypertable_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) as bytes,
+                     true as is_hyper
+              from timescaledb_information.hypertables h
+              union all
+              """
+            : "";
+        string notHyper = timescale
+            ? """
+              and not exists (select 1 from timescaledb_information.hypertables h
+                              where h.hypertable_schema = n.nspname and h.hypertable_name = c.relname)
+              """
+            : "";
+
+        return $"""
+            select name as "Name", bytes as "Bytes", is_hyper as "IsHypertable" from (
+                {hyperPart}
+                select c.relname::text as name, pg_total_relation_size(c.oid) as bytes, false as is_hyper
+                from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                where n.nspname = 'public' and c.relkind in ('r', 'p', 'm')
+                {notHyper}
+            ) t
+            order by bytes desc nulls last
+            limit {limit.ToString(CultureInfo.InvariantCulture)}
+            """;
     }
 }

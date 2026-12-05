@@ -22,6 +22,11 @@ public static class DataGatewayRegistration
         services.AddScoped<GatewayOptionChain>();
         services.AddScoped<GatewayPriceHistory>();
         services.AddScoped<GatewayRuns>();
+        services.AddScoped<GatewayServer>();
+        services.AddSingleton(sp => new DeskHost(
+            sp.GetRequiredService<IWebHostEnvironment>().ContentRootPath,
+            DeskState.Directories(),
+            sp.GetRequiredService<ILogger<DeskHost>>()));
         return services;
     }
 }

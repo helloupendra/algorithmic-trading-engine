@@ -307,33 +307,7 @@ public sealed class SystemHostService
                             RetentionJob: JobReport(r, 6, 7, 8, 9))));
                 }
 
-                string hyperPart = timescale
-                    ? """
-                      select h.hypertable_name::text as name,
-                             hypertable_size(format('%I.%I', h.hypertable_schema, h.hypertable_name)::regclass) as bytes,
-                             true as is_hyper
-                      from timescaledb_information.hypertables h
-                      union all
-                      """
-                    : "";
-                string notHyper = timescale
-                    ? """
-                      and not exists (select 1 from timescaledb_information.hypertables h
-                                      where h.hypertable_schema = n.nspname and h.hypertable_name = c.relname)
-                      """
-                    : "";
-
-                await ReadRowsAsync(connection, $"""
-                    select name, bytes, is_hyper from (
-                        {hyperPart}
-                        select c.relname::text, pg_total_relation_size(c.oid), false
-                        from pg_class c join pg_namespace n on n.oid = c.relnamespace
-                        where n.nspname = 'public' and c.relkind in ('r', 'p', 'm')
-                        {notHyper}
-                    ) t
-                    order by bytes desc nulls last
-                    limit 8
-                    """,
+                await ReadRowsAsync(connection, TableSizes.LargestSql(timescale, limit: 8),
                     r =>
                     {
                         string name = r.GetString(0);
@@ -542,44 +516,22 @@ public sealed class SystemHostService
 
     /// <summary>
     /// The Drive archive's manifest, where scripts/archive_to_drive.py writes it:
-    /// DESK_STATE_DIR when set, otherwise the XDG state directory the desk
-    /// scripts use (and, on a Mac, their Application Support directory).
+    /// the desk's state directory (<see cref="DeskState"/>).
     /// </summary>
     private ArchiveReport? ReadArchive()
     {
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        var candidates = new List<string?>
+        if (DeskState.Find(ArchiveManifest.FileName, DeskState.Directories()) is not { } path) return null;
+
+        try
         {
-            Environment.GetEnvironmentVariable("DESK_STATE_DIR"),
-            Environment.GetEnvironmentVariable("XDG_STATE_HOME") is { Length: > 0 } xdg ? Path.Combine(xdg, "algotrading") : null,
-            Path.Combine(home, ".local", "state", "algotrading"),
-            OperatingSystem.IsMacOS() ? Path.Combine(home, "Library", "Application Support", "algotrading") : null,
-        };
-
-        foreach (var dir in candidates)
-        {
-            if (string.IsNullOrWhiteSpace(dir)) continue;
-            var path = Path.Combine(dir, "archive-manifest.jsonl");
-            if (!File.Exists(path)) continue;
-
-            try
-            {
-                // Shared read: the archive script may be appending right now.
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
-                using var reader = new StreamReader(stream);
-                var lines = new List<string>();
-                while (reader.ReadLine() is { } line) lines.Add(line);
-
-                var summary = ArchiveManifest.Summarize(lines);
-                return new ArchiveReport(summary.Tables, summary.UnverifiedDays, summary.UnreadableLines, File.GetLastWriteTimeUtc(path));
-            }
-            catch (IOException ex)
-            {
-                Warn("Could not read the archive manifest.", ex);
-                return null;
-            }
+            var summary = ArchiveManifest.ReadFile(path);
+            return new ArchiveReport(summary.Tables, summary.UnverifiedDays, summary.UnreadableLines, File.GetLastWriteTimeUtc(path));
         }
-        return null;
+        catch (IOException ex)
+        {
+            Warn("Could not read the archive manifest.", ex);
+            return null;
+        }
     }
 
     // --------------------------------------------------------------- helpers
