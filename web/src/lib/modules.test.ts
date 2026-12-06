@@ -112,7 +112,7 @@ describe('navFor', () => {
     const nav = navFor(admin)
     expect(pagesOf(nav, 'markets')).toEqual(['Watchlist', 'Commodity', 'Chart', 'Option chain', 'Strategy builder', 'Movers', 'Factors', 'News', 'Alerts', 'Patterns'])
     expect(pagesOf(nav, 'trade')).toEqual(['Runs', 'Library', 'History', 'Positions', 'Orders', 'Manual order', 'Risk'])
-    expect(pagesOf(nav, 'research')).toEqual(['Backtests', 'New backtest', 'Runs', 'Compare', 'Forecasts', 'Filter lab', 'Notebook'])
+    expect(pagesOf(nav, 'research')).toEqual(['Backtests', 'New backtest', 'Runs', 'Compare', 'Strategy Lab', 'Forecasts', 'Filter lab', 'Notebook'])
     expect(pagesOf(nav, 'system')).toEqual(['Health', 'Incidents', 'Log', 'Calendar', 'Connectors', 'People'])
     expect(pagesOf(nav, 'ai')).toEqual(['Overview', 'AI Trader', 'Assistant', 'Memory', 'Agents', 'Reports', 'Models', 'Calls'])
     expect(pagesOf(nav, 'data')).toEqual(['Overview', 'Feeds', 'Historical', 'Instruments', 'Mutual funds', 'Replay'])
@@ -197,6 +197,15 @@ describe('locate', () => {
     expect(at(adminNav, '/system/connectors/dhan')).toBe('System / Connectors')
     expect(at(adminNav, '/system/people/packages')).toBe('System / People')
     expect(at(adminNav, '/system/checkups')).toBe('System / Health')
+    expect(at(adminNav, '/research/strategy-lab/new')).toBe('Research / Strategy Lab')
+    expect(at(adminNav, '/research/strategy-lab/12')).toBe('Research / Strategy Lab')
+    expect(at(adminNav, '/research/strategy-lab/runs/40')).toBe('Research / Strategy Lab')
+  })
+
+  it('keeps the Strategy Lab, its editor and its reports an admin page', () => {
+    expect(at(adminNav, '/research/strategy-lab')).toBe('Research / Strategy Lab')
+    expect(at(traderNav, '/research/strategy-lab')).toBeNull()
+    expect(at(traderNav, '/research/strategy-lab/runs/40')).toBeNull()
   })
 
   it('gives admins and traders the one Positions and Orders page', () => {
@@ -290,6 +299,7 @@ describe('tabGroups', () => {
     const research = navFor(admin).find((w) => w.key === 'research')!
     expect(tabGroups(research.pages).map((g) => g.map((p) => p.label))).toEqual([
       ['Backtests', 'New backtest', 'Runs', 'Compare'],
+      ['Strategy Lab'],
       ['Forecasts'],
       ['Filter lab'],
       ['Notebook'],

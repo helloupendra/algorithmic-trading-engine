@@ -333,7 +333,7 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
     key: 'research',
     label: 'Research',
     home: '/research',
-    description: 'Evidence before money: backtests, forecasts, the filter lab and notebooks.',
+    description: 'Evidence before money: backtests, the strategy lab, forecasts, the filter lab and notebooks.',
     icon: IconFlask,
     tabs: [
       {
@@ -347,6 +347,22 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
           { label: 'New backtest', to: '/research/backtests/new', only: 'admin' },
           { label: 'Runs', to: '/research/backtests/runs', only: 'admin', keywords: ['backtest results'] },
           { label: 'Compare', to: '/research/backtests/compare', only: 'admin', keywords: ['compare backtests', 'side by side'] },
+        ],
+      },
+      {
+        // A strategy written in words, checked and backtested on minute data (docs/modules/strategy_lab.md).
+        // Admin only, as the API is: the editor, a saved strategy and a run's report all live under it.
+        key: 'strategy-lab',
+        label: 'Strategy Lab',
+        home: '/research/strategy-lab',
+        requires: 'backtesting',
+        pages: [
+          {
+            label: 'Strategy Lab',
+            to: '/research/strategy-lab',
+            only: 'admin',
+            keywords: ['strategy lab', 'write a strategy', 'rules in words', 'new strategy', 'option buying backtest'],
+          },
         ],
       },
       {

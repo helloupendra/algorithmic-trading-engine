@@ -47,6 +47,9 @@ const NewBacktestPage = lazy(() => import('./pages/backtesting/NewBacktestPage')
 const BacktestRunsPage = lazy(() => import('./pages/backtesting/BacktestRunsPage').then((m) => ({ default: m.BacktestRunsPage })))
 const BacktestRunPage = lazy(() => import('./pages/backtesting/BacktestRunPage').then((m) => ({ default: m.BacktestRunPage })))
 const BacktestComparePage = lazy(() => import('./pages/backtesting/BacktestComparePage').then((m) => ({ default: m.BacktestComparePage })))
+const LabHomePage = lazy(() => import('./pages/lab/LabHomePage').then((m) => ({ default: m.LabHomePage })))
+const LabEditorPage = lazy(() => import('./pages/lab/LabEditorPage').then((m) => ({ default: m.LabEditorPage })))
+const LabRunPage = lazy(() => import('./pages/lab/LabRunPage').then((m) => ({ default: m.LabRunPage })))
 const AnalysisPage = lazy(() => import('./pages/analysis/AnalysisPage').then((m) => ({ default: m.AnalysisPage })))
 const DataOverviewPage = lazy(() => import('./pages/data/DataOverviewPage').then((m) => ({ default: m.DataOverviewPage })))
 const OptionChainPage = lazy(() => import('./pages/markets/chain/OptionChainPage').then((m) => ({ default: m.OptionChainPage })))
@@ -200,6 +203,11 @@ export default function App() {
                     <Route path="/research/backtests/runs" element={<BacktestRunsPage />} />
                     <Route path="/research/backtests/runs/:id" element={<BacktestRunPage />} />
                     <Route path="/research/backtests/compare" element={<BacktestComparePage />} />
+                    {/* A strategy written in words, checked and backtested (docs/modules/strategy_lab.md). */}
+                    <Route path="/research/strategy-lab" element={<LabHomePage />} />
+                    <Route path="/research/strategy-lab/new" element={<LabEditorPage />} />
+                    <Route path="/research/strategy-lab/:id" element={<LabEditorPage />} />
+                    <Route path="/research/strategy-lab/runs/:runId" element={<LabRunPage />} />
                     {/* Forecasts with proof; its sections are tabs on the one page (?section=). */}
                     <Route path="/research/forecasts" element={<AnalysisPage />} />
                     {/* The board list; a board itself is the full-window route above. */}

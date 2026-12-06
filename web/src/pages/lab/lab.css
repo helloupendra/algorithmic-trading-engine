@@ -1,0 +1,278 @@
+/* Strategy Lab: the editor (words, form, reference), the period and the run report.
+   Class names start sl- so they never meet the Filter lab's lab-grid. */
+
+/* --- the words box -------------------------------------------------------- */
+
+.sl-text {
+  width: 100%;
+  min-height: 150px;
+  resize: vertical;
+  line-height: 1.55;
+  font-size: 13.5px;
+}
+
+.sl-read-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+}
+
+.sl-reading {
+  display: grid;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.sl-words {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+
+.sl-assumptions {
+  margin: 0;
+  padding: 10px 12px 10px 30px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  border: 1px solid color-mix(in srgb, var(--warn) 40%, transparent);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--text);
+}
+.sl-assumptions li::marker { color: var(--warn); }
+
+.sl-subhead {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 650;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* --- the form and the reference beside it --------------------------------- */
+
+.sl-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(260px, 330px);
+  gap: 16px;
+  align-items: start;
+}
+.sl-layout > * + * { margin-top: 0; }
+.sl-form { display: grid; gap: 16px; min-width: 0; }
+
+@media (max-width: 1100px) {
+  .sl-layout { grid-template-columns: minmax(0, 1fr); }
+}
+
+.sl-section-hint {
+  margin: -4px 0 12px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  max-width: 80ch;
+}
+
+.sl-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 14px 16px;
+}
+.sl-wide { grid-column: 1 / -1; }
+
+.sl-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 14px 16px;
+}
+
+.sl-check {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: start;
+  gap: 2px 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+}
+.sl-check input { margin-top: 3px; }
+.sl-check .field__help { grid-column: 2; }
+
+.sl-expr { font-family: var(--mono); font-size: 12.5px; }
+
+.sl-issue {
+  margin: 0;
+  font-size: 12px;
+  color: var(--neg);
+}
+.field__input[aria-invalid='true'] { border-color: color-mix(in srgb, var(--neg) 70%, transparent); }
+
+/* A list of conditions: one box a row, a remove button, an add button under. */
+.sl-conds { display: grid; gap: 6px; }
+.sl-cond {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.sl-cond__n {
+  font-size: 11px;
+  color: var(--text-3);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.sl-cond__issue { grid-column: 2 / -1; }
+.sl-conds__add { justify-self: start; }
+
+/* The exit pickers: a kind, then its value or its two expressions. */
+.sl-exit {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg1);
+}
+.sl-exit__head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.sl-exit__title { font-size: 13px; font-weight: 600; }
+
+/* --- the reference -------------------------------------------------------- */
+
+.sl-ref {
+  position: sticky;
+  top: 12px;
+  max-height: calc(100vh - 24px);
+  max-height: calc(100dvh - 24px);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+@media (max-width: 1100px) {
+  .sl-ref { position: static; max-height: none; }
+}
+.sl-ref > .panel { display: flex; flex-direction: column; min-height: 0; }
+.sl-ref__body { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.sl-ref__note { margin: 0; font-size: 12px; color: var(--text-3); }
+.sl-ref__list {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  min-height: 0;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding-right: 2px;
+}
+@media (max-width: 1100px) {
+  .sl-ref__list { max-height: 360px; }
+}
+.sl-ref__group h3 {
+  margin: 0 0 4px;
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.sl-ref__group ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
+.sl-ref__item {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.sl-ref__item:hover, .sl-ref__item:focus-visible { background: var(--surface2); color: var(--text); }
+.sl-ref__item code { font-family: var(--mono); font-size: 12px; color: var(--brand-hi); word-break: break-word; }
+.sl-ref__flash { margin: 0; font-size: 12px; color: var(--pos); min-height: 1.4em; }
+
+/* --- check, save, run ----------------------------------------------------- */
+
+.sl-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--surface) 94%, transparent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  box-shadow: var(--shadow-1);
+}
+.sl-actions__state { font-size: 12.5px; color: var(--text-3); margin-right: auto; }
+.sl-actions__state b { color: var(--warn); font-weight: 600; }
+
+.sl-reasons { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--text-3); display: grid; gap: 2px; }
+
+.sl-period { display: flex; align-items: flex-end; gap: 12px; flex-wrap: wrap; }
+.sl-period .field { flex: 0 0 auto; }
+
+/* --- the report ----------------------------------------------------------- */
+
+.chart.sl-lines { height: 300px; }
+.chart.sl-trade-chart { height: 440px; }
+@media (max-width: 640px) {
+  .chart.sl-lines { height: 240px; }
+  .chart.sl-trade-chart { height: 360px; }
+}
+
+.sl-key {
+  display: inline-block;
+  flex: 0 0 auto;
+  width: 16px;
+  height: 0;
+  border-top: 2px solid var(--run-1);
+  vertical-align: middle;
+}
+.sl-key--2 { border-top-color: var(--run-2); }
+
+.sl-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
+.sl-two > * + * { margin-top: 0; }
+@media (max-width: 980px) {
+  .sl-two { grid-template-columns: minmax(0, 1fr); }
+}
+
+.sl-table { font-variant-numeric: tabular-nums; }
+.sl-trades td, .sl-trades th { padding-left: 9px; padding-right: 9px; white-space: nowrap; }
+.sl-trades tbody tr { cursor: pointer; }
+.sl-trades tbody tr:hover td { background: var(--brand-soft); }
+.sl-trade-n {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--brand-hi);
+  font: inherit;
+  font-family: var(--mono);
+  cursor: pointer;
+}
+.sl-trade-n:hover { text-decoration: underline; }
+
+.sl-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 10px; font-size: 12.5px; color: var(--text-3); }
+
+/* The trade on its day: one column, wider than the launch dialog. */
+.modal__card.sl-trade-modal { width: min(1080px, 100%); grid-template-columns: minmax(0, 1fr); }
+.sl-trade-modal .modal__body { gap: 12px; }
+.sl-trade-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 8px 14px;
+  margin: 0;
+}
+.sl-trade-facts dt { font-size: 10.5px; font-weight: 650; letter-spacing: 0.07em; text-transform: uppercase; color: var(--text-3); }
+.sl-trade-facts dd { margin: 2px 0 0; font-variant-numeric: tabular-nums; }
