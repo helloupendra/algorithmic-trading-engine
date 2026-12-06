@@ -17,13 +17,13 @@ Strategies catalogue holds Python classes, and the SignalBuilder judges one bar 
 | Spec | `backtest/lab/spec.py` | The strategy as JSON (section 2): validated, defaults filled, described back in plain words |
 | Expressions | `backtest/lab/expr.py` | The small language the conditions are written in (section 3), parsed with `ast` against a whitelist; nothing is `eval`ed |
 | Indicators | `backtest/lab/series.py` | Candle series and indicators, vectorised over the whole period so they warm up across days |
-| Data | `backtest/lab/data.py` | Index 1-minute bars (`candles`) and option 1-minute bars (`option_history_bars`, ATM ±10), cached per month on disk |
+| Data | `backtest/lab/data.py` | Index 1-minute bars (`candles`) and option 1-minute bars (`option_history_bars`, ATM ±10), cached per month on disk (`LAB_CACHE_DIR`, default `~/.cache/openfno/lab`; about 2.5 MB a month, fetched again when the month's row count or newest bar changes) |
 | Engine | `backtest/lab/engine.py` | Signals on candle closes, then every trade walked minute by minute |
 | Report | `backtest/lab/report.py` | The result JSON (section 5) |
 | Words → spec | `backtest/lab/parse.py` | The owner's text turned into a spec by the desk's LLM (`core/llm.py`), then validated; never trusted unchecked |
-| Tools | `tools/lab_runner.py`, `tools/lab_tool.py` | The run process the API spawns, and a stdin/stdout helper for parse / check / describe |
+| Tools | `tools/lab_runner.py`, `tools/lab_tool.py` | The run process the API spawns, and a stdin/stdout helper: `lab_tool.py check` `{spec}`, `parse` `{text}`, `chart` `{spec, trade}`; one JSON object in, one out, exit 0 (non-zero: the reason on stderr) |
 | API | `Controllers/LabController.cs` | Saved strategies, runs, progress, results, parse and check (section 4) |
-| Web | `web/src/pages/lab/` | `/research/lab`: strategies and runs; the editor; the run report |
+| Web | `web/src/pages/lab/` | `/research/strategy-lab`: strategies and runs; the editor; the run report (`/research/lab` stays the Filter lab) |
 
 ## 2. The spec (version 1)
 
@@ -73,7 +73,7 @@ Strategies catalogue holds Python classes, and the SignalBuilder judges one bar 
 | `trade.lots` | Lots per trade, × the index's lot size (NIFTY 65, BANKNIFTY 30, SENSEX 20) | 1 |
 | `exit.target` | One of `premium_points`, `premium_percent`, `index_points`; or null | null |
 | `exit.stop` | One of `premium_points`, `premium_percent`, `index_points`, `index_level` (`{long, short}` expressions fixed at the setup candle); or null for no stop | null |
-| `exit.trail` | `index_points`, `index_expr` (an expression fixed at the setup candle) or `premium_points`: a stop that follows the best price since entry and only tightens | null |
+| `exit.trail` | `index_points`, `index_expr` (a distance in index points, fixed at the setup candle: one expression, or `{long, short}`) or `premium_points`: a stop that follows the best price since entry and only tightens | null |
 | `exit.exit_when` | `{ "long": [conditions], "short": [conditions] }` judged at each candle close; exits at that candle's close | null |
 | `exit.max_minutes` | Exit after this many minutes in the trade | null |
 | `limits.one_at_a_time` | One trade open at a time; a setup while a trade is open is skipped | true |
@@ -88,6 +88,27 @@ reaches it. Premium stop: at exactly the stop, or at the minute's open when the 
 and trail: when the index's 1-minute low (long) or high (short) crosses the level, the option is sold at that
 minute's close. Target and stop in the same minute: the stop. `break` entries: at the option's close in the minute
 the index crosses the level.
+
+**Settled while building (6 Dec 2026).**
+
+- *One at a time*: a setup counts only if the desk was flat before the setup candle's last minute (a trade that
+  exits inside that minute blocks it). This is the Spark studies' rule.
+- *`break` entries*: both sides may be live from one setup candle; the first break is taken, and in a minute that
+  breaks both, the side the index closed further beyond. Each setup fires once, and the levels waiting when a trade
+  opens are dropped. `next_open` and `close` skip a candle where both sides hold.
+- *Prices* are compared in 0.01 (quotes come in 0.05 ticks). The research files hold float32, where 129.9 is
+  129.8999939 and would miss a 129.9 target; every source rounds on the way in.
+- *Charges*: `core/charges.py`, with STT on the sold premium by the trade's date (0.05% before 1 Apr 2023, 0.0625%
+  to 30 Sep 2024, 0.1% to 31 Mar 2026, 0.15% after). The Spark studies charged 0.1% throughout, so their charges
+  for April to November 2026 are lower than the Lab's.
+- *Skipped*, by reason: `strike not in data`, `no option price` (no open and no close in the 10 minutes before),
+  `no option data that day`, `no index price`. Setups not taken under the rules (both sides, a trade open, a day
+  limit) are counted in `notes`.
+- `days_to_expiry` counts calendar days. `time` is the setup candle's close.
+- **Checked against the Spark study of 6 Dec 2026**: the three-candle rule gives the same 4,120 trades (−₹1,08,752)
+  in the year and the same 19,693 (−₹10,85,884) in 2020–25, trade for trade; the no-stop rule likewise (688 and
+  3,312). The 10-point premium stop differs on 4 of 4,143 trades (5 of 17,606 in 2020–25), all exact touches the
+  float32 files missed. On the desk's own database, August 2026 gives 272 trades, 271 identical to the study's.
 
 ## 3. Conditions
 
