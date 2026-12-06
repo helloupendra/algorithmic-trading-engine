@@ -188,6 +188,17 @@ builder.Services.AddScoped<AlgoTrading.Api.Services.BacktestDataService>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.PositionGreeksBuilder>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.PositionViewBuilder>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.BacktestRunViewBuilder>();
+// The Strategy Lab (docs/modules/strategy_lab.md): its runner registry and queue (one
+// run at a time), the run control behind every status change, the lab_tool.py
+// wrapper, the coverage reader and the read views.
+builder.Services.AddSingleton<AlgoTrading.Api.Services.Lab.LabProcessRegistry>();
+builder.Services.AddSingleton<AlgoTrading.Api.Services.Lab.ILabRunnerLauncher, AlgoTrading.Api.Services.Lab.LabRunnerLauncher>();
+builder.Services.AddSingleton<AlgoTrading.Api.Services.Lab.IToolProcessRunner, AlgoTrading.Api.Services.Lab.ToolProcessRunner>();
+builder.Services.AddSingleton<AlgoTrading.Api.Services.Lab.LabTool>();
+builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabRunControl>();
+builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabCoverage>();
+builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabRunViews>();
+builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabStrategies>();
 // Every open leg across runs and manual books, for the Desk (GET /api/Positions/open).
 builder.Services.AddScoped<AlgoTrading.Api.Services.OpenPositionsBuilder>();
 // A day's orders and refusals across runs and manual books (GET /api/Orders).
@@ -351,6 +362,8 @@ builder.Services.AddScoped<AlgoTrading.Api.Services.ExpirySettler>();
 // every minute, so that would now cost a minute, not an evening.)
 builder.Services.AddHostedService<AlgoTrading.Api.Services.BacktestStartupReconciler>();
 builder.Services.AddHostedService<AlgoTrading.Api.Services.LiveRunStartupReconciler>();
+// Lab runs a previous API process left open: Failed when their runner is gone.
+builder.Services.AddHostedService<AlgoTrading.Api.Services.Lab.LabStartupReconciler>();
 // Feeds and the chain poller left running by the previous API: adopted now, so
 // their own log files are read into api.log from the start (28 Sep).
 builder.Services.AddHostedService<AlgoTrading.Api.Services.DaemonOutputAdoption>();
