@@ -8,7 +8,9 @@
 #   - dump carries the hypertables' rows, and restore loads and counts them;
 #   - dump --leave-archived (the daily backup, 2 Dec 2026) carries only the days
 #     the Drive archive does not hold, the whole table whenever the archive cannot
-#     answer, and restore loads the rest back from the archive, or says it did not.
+#     answer, and restore loads the rest back from the archive, or says it did not;
+#   - restore moves the id counters past the loaded rows last (6 Dec 2026), and
+#     sync-ids does that alone, without stopping or emptying anything.
 # This proves the script's decisions, not PostgreSQL's behaviour: its header says
 # what has and has not been run against a real TimescaleDB.
 # Run: bash scripts/tests/migrate-db.test.sh
@@ -54,6 +56,10 @@ case "$tool" in
 esac
 query="${*: -1}"
 case "$query" in
+  *setval*)
+    echo "setval" >>"$CALLS"
+    if [ -n "${FAKE_SYNC_FAILS:-}" ]; then echo "ERROR: permission denied for sequence" >&2; exit 3; fi
+    printf '%s' "${FAKE_MOVED:-}"; [ -z "${FAKE_MOVED:-}" ] || echo ;;
   *query_to_xml*)
     if [ -n "${FAKE_GUARD_FAILS:-}" ]; then echo "ERROR: boom" >&2; exit 3; fi
     printf '%s' "${FAKE_HOLDING:-}"; [ -z "${FAKE_HOLDING:-}" ] || echo ;;
@@ -213,6 +219,24 @@ check "with the command to run later" "$(says "$out" '^  python3 scripts/archive
 check "the rest stays loaded and the keys installed" "$(called copy-in && says "$out" 'keys installed'; echo $?)"
 fresh; out="$(script restore "$WORK/good.tar")"
 check "a plain dump's restore asks the archive nothing" "$(says "$out" '^rc=0' && ! called python3; echo $?)"
+
+echo "Id counters (option_chain_snapshots came back 225 ids behind on 3 Dec 2026)"
+fresh; out="$(FAKE_MOVED='option_chain_snapshots.Id: next id 70221227' script restore "$WORK/leave.tar")"
+order="$(grep -nE '^(pg_restore|copy-in|python3|setval)' "$CALLS" | cut -d: -f2 | cut -d' ' -f1 | uniq | tr '\n' ' ')"
+check "restore moves them last, after the dump's rows and the archive's" "$(test "$order" = 'pg_restore copy-in python3 setval '; echo $?)"
+check "and says which it moved" "$(says "$out" 'id counters moved past the loaded rows' && says "$out" 'option_chain_snapshots.Id: next id 70221227' && says "$out" 'say: done'; echo $?)"
+fresh; out="$(script restore "$WORK/good.tar")"
+check "none behind: nothing said about them" "$(called setval && ! says "$out" 'id counters moved' && says "$out" 'say: done'; echo $?)"
+fresh; out="$(FAKE_SYNC_FAILS=1 script restore "$WORK/good.tar")"
+check "counters it cannot move: exit 5, no 'done', and what to run" \
+  "$(says "$out" '^rc=5' && ! says "$out" 'say: done' && says "$out" 'RESTORE NOT FINISHED' && says "$out" 'migrate-db.sh sync-ids'; echo $?)"
+fresh; out="$(FAKE_MOVED='option_chain_snapshots.Id: next id 70221227' script sync-ids)"
+check "sync-ids alone moves them and says which" "$(says "$out" '^rc=0' && says "$out" '^option_chain_snapshots.Id: next id 70221227$'; echo $?)"
+check "without stopping, starting or emptying anything" "$(! called 'systemctl stop' && ! called api_stop && ! called api_start && ! called TRUNCATE && ! called pg_restore; echo $?)"
+fresh; out="$(script sync-ids)"
+check "and says so when none is behind" "$(says "$out" '^rc=0' && says "$out" 'already past'; echo $?)"
+fresh; out="$(FAKE_SYNC_FAILS=1 script sync-ids)"
+check "a failure is non-zero, with the database's words" "$(says "$out" '^rc=1' && says "$out" 'permission denied'; echo $?)"
 
 echo "Arguments"
 out="$(script restore /no/such/file.tar)"

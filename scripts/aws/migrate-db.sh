@@ -30,6 +30,12 @@
 #          done, the rest stays loaded, it exits 4, and it prints the command to
 #          run once Drive can be reached.
 #
+#   ./scripts/aws/migrate-db.sh sync-ids
+#       -> moves every id counter past its table's highest id, and says which it
+#          moved. restore does this itself after loading; this is for a database
+#          loaded some other way, or a restore that stopped before it. Safe on a
+#          live desk: a counter only ever moves forward.
+#
 # restore REPLACES the database. On one that holds any row it refuses, before it
 # stops anything, unless --wipe is given with the database's name. A fresh server
 # has no rows, so the first restore needs no flag. When a load fails it exits
@@ -176,6 +182,28 @@ tables_with_rows() {
   sql "select table_name || '  ' || n from (select table_name, (xpath('/row/n/text()', query_to_xml(format('select count(*) as n from (select 1 from %I limit 1001) s', table_name), false, true, '')))[1]::text::bigint as n from information_schema.tables where table_schema='public' and table_type='BASE TABLE' and table_name <> '__EFMigrationsHistory') t where n > 0 order by table_name"
 }
 
+# Moves every id counter in public past its table's highest id, never back, and
+# prints "table.column: next id N" for each one it moved. pg_dump reads the
+# counters when it starts, and the hypertables are copied after it, so rows the
+# desk wrote in between come back above their counter. On 3 Dec 2026 that left
+# option_chain_snapshots 225 ids behind, and every chain save failed on the
+# primary key until 6 Dec. Safe on a live database: a counter only moves forward.
+sync_ids() {
+  sql "select format('%s.%s: next id %s', tbl, col, setval(seq, top) + 1)
+       from (select t.relname as tbl, a.attname as col, s.oid::regclass as seq,
+                    pg_sequence_last_value(s.oid::regclass) as last,
+                    (xpath('/row/m/text()', query_to_xml(format('select max(%I) as m from public.%I', a.attname, t.relname), false, true, '')))[1]::text::bigint as top
+             from pg_class s
+             join pg_depend d on d.classid = 'pg_class'::regclass and d.objid = s.oid
+                             and d.refclassid = 'pg_class'::regclass and d.deptype in ('a', 'i')
+             join pg_class t on t.oid = d.refobjid
+             join pg_namespace n on n.oid = t.relnamespace and n.nspname = 'public'
+             join pg_attribute a on a.attrelid = t.oid and a.attnum = d.refobjsubid
+             where s.relkind = 'S') ids
+       where top is not null and top >= coalesce(last + 1, 1)
+       order by tbl"
+}
+
 restore_failed() {
   printf '\nRESTORE FAILED: %s\n' "$1" >&2
   printf 'The tables were emptied before the load, so this database is NOT a good copy. Do not start the desk on it.\n' >&2
@@ -284,6 +312,16 @@ restore() {
   else
     say "  WARNING: this dump has no hypertables folder: it was made before they were carried, so their rows are NOT in it"
   fi
+  local moved
+  moved="$(sync_ids)" || {
+    printf '\nRESTORE NOT FINISHED: the rows are loaded, but the id counters could not be moved past them (above).\n' >&2
+    printf 'Run %s sync-ids before starting the desk, or new rows will fail on their primary key.\n' "$0" >&2
+    exit 5
+  }
+  if [ -n "$moved" ]; then
+    say "  id counters moved past the loaded rows:"
+    printf '%s\n' "$moved" | sed 's/^/    /'
+  fi
   say "  rows: users $(sql 'select count(*) from app_user'), runs $(sql 'select count(*) from simulation_runs'), candles $(sql 'select count(*) from candles'), chain rows $(sql 'select count(*) from option_chain_snapshots')"
 
   if [ -d "$work/DataProtection-Keys" ]; then
@@ -295,7 +333,7 @@ restore() {
       printf '\nRESTORE NOT WHOLE: everything in the dump is loaded, but some days the dump left to the Drive archive are not (above).\n'
       printf 'The desk can run; those days of history are missing until this is run (from %s, with Drive reachable):\n' "$REPO_ROOT"
       printf '  %s\n' "${not_loaded[@]}"
-      printf 'It loads only the days still missing, so it can be run again.\n'
+      printf 'It loads only the days still missing, so it can be run again. Then run: %s sync-ids\n' "$0"
     } >&2
     exit 4
   fi
@@ -305,5 +343,8 @@ restore() {
 case "${1:-}" in
   dump) shift; dump "$@";;
   restore) shift; restore "$@";;
-  *) echo "usage: $0 dump [--leave-archived] | restore <file.tar> [--wipe $DB_NAME]" >&2; exit 2;;
+  sync-ids)
+    moved="$(sync_ids)" || exit 1
+    if [ -n "$moved" ]; then printf '%s\n' "$moved"; else echo "every id counter is already past its table's highest id"; fi ;;
+  *) echo "usage: $0 dump [--leave-archived] | restore <file.tar> [--wipe $DB_NAME] | sync-ids" >&2; exit 2;;
 esac
