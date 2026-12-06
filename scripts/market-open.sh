@@ -127,8 +127,8 @@ parse_plan_line() {  # line account default_lots default_target
       *) target="$field" ;;
     esac
   done
-  if [ -n "$only" ] && ! printf ',%s,' "$only" | tr '[:upper:]' '[:lower:]' \
-      | grep -qF ",$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]'),"; then
+  if [ -n "$only" ] && ! grep -qF ",$(printf '%s' "$2" | tr '[:upper:]' '[:lower:]')," \
+      < <(printf ',%s,' "$only" | tr '[:upper:]' '[:lower:]'); then
     return 0
   fi
   echo "$name ${symbols:-} ${lots:-$3} ${target:-$4} ${settings:--}"
@@ -162,8 +162,8 @@ plan_runs() {  # accounts default_lots default_target, the plan's lines on stdin
 # this run, or when there is no list.
 only_selected() {  # "account|strategy|underlying"
   [ -n "${MARKET_OPEN_ONLY:-}" ] || return 0
-  printf '%s\n' "$MARKET_OPEN_ONLY" | tr ',' '\n' | tr '[:upper:]' '[:lower:]' \
-    | grep -qxF "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  grep -qxF "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" \
+    < <(printf '%s\n' "$MARKET_OPEN_ONLY" | tr ',' '\n' | tr '[:upper:]' '[:lower:]')
 }
 # <<< plan-line
 
@@ -570,7 +570,7 @@ fi
 # --- 4. the broker token, which expires daily --------------------------------
 # >>> fyers-gate (these functions are also loaded by scripts/tests/market-open-fyers-gate.test.sh)
 connected() {
-  api_get /api/auth/session 2>/dev/null | grep -q '"isAuthenticated":true'
+  grep -q '"isAuthenticated":true' < <(api_get /api/auth/session 2>/dev/null)
 }
 
 fyers_try_refresh() {  # exit 0 when the token is (now) valid

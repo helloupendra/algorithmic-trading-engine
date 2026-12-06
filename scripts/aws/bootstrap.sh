@@ -68,7 +68,7 @@ sudo timedatectl set-timezone Asia/Kolkata
 ok "timezone $(date '+%Z %H:%M')"
 # 4 GB of RAM is enough for the platform but not for a build at the same time
 # as a live session; swap turns an out-of-memory kill into a slow minute.
-if ! swapon --show | grep -q swapfile; then
+if ! grep -q swapfile < <(swapon --show); then
   sudo fallocate -l 2G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile >/dev/null && sudo swapon /swapfile
   echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab >/dev/null
   echo 'vm.swappiness=10' | sudo tee /etc/sysctl.d/90-algotrading.conf >/dev/null && sudo sysctl -q -p /etc/sysctl.d/90-algotrading.conf
@@ -88,7 +88,7 @@ ok "docker $(docker --version | awk '{print $3}' | tr -d ,)"
 # ---------------------------------------------------------------------------
 step "3/9  .NET 10 SDK"
 # ---------------------------------------------------------------------------
-if ! command -v dotnet >/dev/null 2>&1 || ! dotnet --list-sdks | grep -q '^10\.'; then
+if ! command -v dotnet >/dev/null 2>&1 || ! grep -q '^10\.' < <(dotnet --list-sdks); then
   curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
   sudo bash /tmp/dotnet-install.sh --channel 10.0 --install-dir /usr/share/dotnet >/dev/null
   sudo ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet

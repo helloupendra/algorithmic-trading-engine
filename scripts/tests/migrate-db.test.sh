@@ -108,7 +108,7 @@ check "it finishes and writes a tar" "$(says "$out" '^rc=0' && test -f "$TAR"; e
 mkdir "$WORK/unpacked" && tar -xf "$TAR" -C "$WORK/unpacked"
 check "the tar holds the dump and the keys" "$(test -f "$WORK/unpacked/algotrading.dump" && test -f "$WORK/unpacked/DataProtection-Keys/key-1.xml"; echo $?)"
 check "each hypertable's rows, through a query that reads the chunks" \
-  "$(gzip -dc "$WORK/unpacked/hypertables/option_history_bars.copy.gz" | grep -q '2026-01-02' && called 'copy-out COPY (SELECT "BarStartUtc", "Close" FROM public."mf_nav") TO STDOUT'; echo $?)"
+  "$(rows="$(gzip -dc "$WORK/unpacked/hypertables/option_history_bars.copy.gz")" && grep -q '2026-01-02' <<<"$rows" && called 'copy-out COPY (SELECT "BarStartUtc", "Close" FROM public."mf_nav") TO STDOUT'; echo $?)"
 check "and how many left, for the restore to compare" "$(test "$(cat "$WORK/unpacked/hypertables/mf_nav.rows")" = 2; echo $?)"
 check "raw ticks and the hypertables' own empty tables are left out of pg_dump's data" \
   "$(grep -q 'pg_dump .*--exclude-table-data=live_ticks --exclude-table-data=market_ticks --exclude-table-data=option_history_bars --exclude-table-data=mf_nav' "$CALLS"; echo $?)"
@@ -143,7 +143,7 @@ rm -f "$WORK"/repo/algotrading-*.tar
 fresh; out="$(DUMP_LEAVE_ARCHIVED=mf_nav FAKE_ARCHIVE_FAILS=1 script dump --leave-archived)"
 TAR="$(ls "$WORK"/repo/algotrading-*.tar 2>/dev/null | head -1)"
 check "an archive that cannot answer: the whole table is dumped, and it says so" \
-  "$(says "$out" '^rc=0' && ! called WHERE && says "$out" 'whole table is dumped' && ! tar -tf "$TAR" | grep -q archived-before; echo $?)"
+  "$(says "$out" '^rc=0' && ! called WHERE && says "$out" 'whole table is dumped' && list="$(tar -tf "$TAR")" && ! grep -q archived-before <<<"$list"; echo $?)"
 rm -f "$WORK"/repo/algotrading-*.tar
 fresh; out="$(DUMP_LEAVE_ARCHIVED=mf_nav FAKE_FIRST_UNARCHIVED="CapturedUtc 2026-12-02'; DROP TABLE x; --" script dump --leave-archived)"
 check "an answer it cannot read: the whole table, nothing of it in the query" \

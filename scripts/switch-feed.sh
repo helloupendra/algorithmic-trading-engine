@@ -68,23 +68,23 @@ say "switch-feed: to $TO (running now: ${BEFORE:-none})"
 # when Dhan is up at 08:45). Its option chain recorder is switched on as well: it
 # is REST, not the feed, and may have been left off on a morning that began elsewhere.
 if [ "$TO" = dhan ]; then
-  if ! api_get /api/Dhan/status 2>/dev/null | grep -q '"ok":true'; then
+  if ! grep -q '"ok":true' < <(api_get /api/Dhan/status 2>/dev/null); then
     say "  Dhan is not signed in (Connectors > Dhan) — the feed is left as it is"
     exit 1
   fi
   say "  mapping today's instruments to Dhan ids: $(API_MAX_TIME=240 api_post /api/Dhan/instruments/import '{}' 2>&1 | head -c 200)"
   say "  Dhan chain recorder: $(api_post /api/Dhan/chain-poller/start '{}' 2>&1 | head -c 120)"
 fi
-if ! printf '%s\n' "$BEFORE" | tr ' ' '\n' | grep -qx "$TO"; then
+if ! grep -qx "$TO" < <(tr ' ' '\n' <<<"$BEFORE"); then
   say "  start $TO: $(api_post "/api/Feeds/$TO/start" '{}' 2>&1 | head -c 200)"
 fi
 
 delivers() {  # key -> exit 0 once that feed's own log shows it took symbols and is pricing them
   local logs
   logs="$(api_get "/api/Feeds/$1/logs?take=400" 2>/dev/null)" || return 1
-  printf '%s' "$logs" | grep -Eq 'SUBSCRIBED: [1-9][0-9]* symbol' || return 1
+  grep -Eq 'SUBSCRIBED: [1-9][0-9]* symbol' <<<"$logs" || return 1
   # Angel says so itself; FYERS's and Dhan's subscribe is their proof (with NIFTY fresh, below).
-  [ "$1" != angel ] || printf '%s' "$logs" | grep -q 'first prices arriving'
+  [ "$1" != angel ] || grep -q 'first prices arriving' <<<"$logs"
 }
 session_open() {  # NSE's hours on a weekday: only then must NIFTY's price be fresh
   local now; now="$((10#$(date +%H%M)))"

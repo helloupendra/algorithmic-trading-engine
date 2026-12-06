@@ -47,7 +47,7 @@ fail() {
 } >>"$LOG" 2>&1 || fail "Drive cannot be reached (token?)"
 
 today="algotrading-$(date +%Y%m%d)-"
-if rclone lsf "$REMOTE" --include "${today}*.tar" 2>>"$LOG" | grep -q .; then
+if grep -q . < <(rclone lsf "$REMOTE" --include "${today}*.tar" 2>>"$LOG"); then
   echo "today's dump is already on Drive; nothing to do" >>"$LOG"
   exit 0
 fi

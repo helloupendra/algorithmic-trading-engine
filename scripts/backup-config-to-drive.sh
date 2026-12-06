@@ -87,7 +87,7 @@ if [ -d "$PAGER_DIR" ]; then
 fi
 
 # The broker's database is small (a few MB) and not part of the main dump.
-if docker ps --format '{{.Names}}' | grep -qx "$BROKER_DB_CONTAINER"; then
+if grep -qx "$BROKER_DB_CONTAINER" < <(docker ps --format '{{.Names}}'); then
   db_user="$(docker exec "$BROKER_DB_CONTAINER" printenv POSTGRES_USER 2>/dev/null)"
   db_name="$(docker exec "$BROKER_DB_CONTAINER" printenv POSTGRES_DB 2>/dev/null)"
   if docker exec "$BROKER_DB_CONTAINER" pg_dump -U "$db_user" -d "$db_name" -Fc </dev/null >"$stage/broker-db.dump" 2>>"$LOG"; then

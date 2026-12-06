@@ -65,7 +65,7 @@ FILLED='{"state":"filled","added":375,"missing":0,"source":"dhan","message":"BSE
 SHORT='{"state":"short","added":0,"missing":375,"message":"NSE:NIFTY50-INDEX 2026-12-01: 0 of 375 minutes were in the live bar store; no candles to add them from; 375 still missing."}'
 
 out="$(run_live_bars 0 "$WHOLE" "$FILLED")"
-check "asks for NIFTY 50 and SENSEX, not crude" "$(grep -c '^post: /api/LiveData/bars/fill-day' <<<"$out" | grep -qx 2; echo $?)"
+check "asks for NIFTY 50 and SENSEX, not crude" "$(test "$(grep -c '^post: /api/LiveData/bars/fill-day' <<<"$out")" = 2; echo $?)"
 check "with the spot's symbol and no dry run" "$(grep -q '^post: /api/LiveData/bars/fill-day {"symbol":"NSE:NIFTY50-INDEX","dryRun":false}$' <<<"$out"; echo $?)"
 check "a whole day is one log line, no phone" "$(grep -q '^say:   live bar store: NSE:NIFTY50-INDEX 2026-12-01: all 375' <<<"$out" && ! grep -q '^notify: .*NIFTY50' <<<"$out"; echo $?)"
 check "a filled day goes to the phone" "$(grep -q '^notify: Live bar store: BSE:SENSEX-INDEX 2026-12-01: 0 of 375 minutes were in the live bar store; added 375 from the stored dhan candles.$' <<<"$out"; echo $?)"

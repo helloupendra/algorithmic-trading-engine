@@ -165,7 +165,7 @@ alive_as() {
   local pid
   pid="$(pid_of "$1")"
   [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null || return 1
-  ps -p "$pid" -o command= 2>/dev/null | grep -qF -- "$2" || return 1
+  grep -qF -- "$2" < <(ps -p "$pid" -o command= 2>/dev/null) || return 1
   echo "$pid"
 }
 

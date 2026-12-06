@@ -162,7 +162,7 @@ check "not settled while it runs (1)" "$(test "$(grep -c 'result: 1' "$WORK/out"
 touch "$WORK/release"
 wait_for "$MARKER" '^done=' || echo "  (the background job never finished)"
 desk_call
-check "once done, the next look settles it" "$(tail -1 "$WORK/out" | grep -q 'result: 0'; echo $?)"
+check "once done, the next look settles it" "$(grep -q 'result: 0' < <(tail -1 "$WORK/out"); echo $?)"
 
 echo "Two flock invocations at once (a marker removed by hand): the second is refused by the lock"
 reset
