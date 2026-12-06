@@ -888,6 +888,7 @@ rm -rf .venv data/instruments/*.csv
 | [docs/modules/strategy_packages.md](docs/modules/strategy_packages.md) | What a trader may run and the ceilings that come with it |
 | [docs/modules/strategies_module.md](docs/modules/strategies_module.md) | Live runner: lots × lot size, risk levels, multi-instance runs |
 | [docs/modules/backtesting_module.md](docs/modules/backtesting_module.md) | Replay engine and the coverage-first launcher |
+| [docs/modules/strategy_lab.md](docs/modules/strategy_lab.md) | Strategy Lab: an option-buying strategy written in words, read into a spec, checked and backtested on years of index and option minute bars (`/api/Lab`) |
 | [docs/modules/option_chain.md](docs/modules/option_chain.md) | The option chain and its open-interest history: where OI comes from, and why a session missed cannot be recovered |
 | [docs/modules/activity_log.md](docs/modules/activity_log.md) | Who did what, across every module — what is recorded, what deliberately is not |
 | [docs/modules/ira_data_gateway.md](docs/modules/ira_data_gateway.md) | The read-only data gateway an assistant queries the desk through: a scoped token, eight bounded endpoints, compact answers |
