@@ -185,6 +185,12 @@ public sealed class DhanOptionHistoryJob
 
     public bool IsFinished => FinishedUtc is not null;
 
+    /// <summary>Windows Dhan refused or that failed after every retry.</summary>
+    public int WindowsFailed => Volatile.Read(ref _windowsFailed);
+
+    /// <summary>Rows written to option_history_bars.</summary>
+    public long RowsInserted => Interlocked.Read(ref _rowsInserted);
+
     internal void Planning()
     {
         StartedUtc = DateTime.UtcNow;

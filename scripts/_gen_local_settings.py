@@ -192,10 +192,12 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
     # News headlines and market movers (REST, Rs 999 plan), each to its Ira
     # section; the F&O stocks' option chains (in what each index round leaves)
     # with their contracts' minute bars after the close; the daily indicator
-    # cross-check against Technical Data; the weekly Company Info.
+    # cross-check against Technical Data; the weekly Company Info; the evening's
+    # import of the day's index option minutes into option_history_bars.
     for key, section in (("DHAN_NEWS_ENABLED", "News"), ("DHAN_MOVERS_ENABLED", "Movers"),
                          ("DHAN_STOCK_CHAINS_ENABLED", "StockChains"),
-                         ("DHAN_TECHNICAL_ENABLED", "Technical"), ("DHAN_COMPANY_INFO_ENABLED", "CompanyInfo")):
+                         ("DHAN_TECHNICAL_ENABLED", "Technical"), ("DHAN_COMPANY_INFO_ENABLED", "CompanyInfo"),
+                         ("DHAN_OPTION_HISTORY_DAILY_ENABLED", "OptionHistoryDaily")):
         value = env.get(key, "").strip().lower()
         if value in ("true", "false"):
             dhan[section] = {"Enabled": value == "true"}

@@ -27,7 +27,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Live feed (binary websocket): price, 5-level depth, volume, OI | **Working**: verified on MCX, 2026-09-14; first NSE session 2026-09-15 |
 | Instrument import (canonical symbol → Dhan security id) | **Working**: 104,114 of 104,355 live instruments matched |
 | Token and data-plan status | **Working** |
-| Expired options history import (into `option_history_bars`) | **Built**: unit-tested, migration applied locally; a full local import not yet run |
+| Expired options history import (into `option_history_bars`) | **Working**: NIFTY, BANKNIFTY and SENSEX from August 2020 (BANKNIFTY 2021, SENSEX 2023) to 4 Dec 2026, ATM±10, 1-minute. One day per request since Dhan's change (re-checked 6 Dec 2026). From 7 Dec 2026 the evening import keeps it current, off until `DHAN_OPTION_HISTORY_DAILY_ENABLED=true`. See [The evening import](#the-evening-import). |
 | Daily sign-in with the API key (Connect, like FYERS) | **Working** |
 | Unattended daily sign-in (PIN + TOTP) | **Built** 2026-09-27: runs once `DHAN_PIN` and `DHAN_TOTP_SECRET` are set on the server |
 | News headlines with sentiment, and market movers (₹999 plan) | **Built** 2026-12-02, off until `DHAN_NEWS_ENABLED` / `DHAN_MOVERS_ENABLED`. Parsing tested against Dhan's own sample answers; no live call made yet. See [News and market movers](#news-and-market-movers). |
@@ -1902,6 +1902,33 @@ this in about 80 minutes; with Dhan answering in 0.2–4.5 s per request, expect
 longer import should be split over nights. At 1-minute bars it is about 7.8
 million rows; at 5-minute bars, about 1.6 million. Weekends and holidays cost
 nothing: a window with no trading day is skipped.
+
+### The evening import
+
+`DhanOptionHistoryDailyWorker` (`DhanOptionHistoryDaily.cs`, built 6 Dec 2026)
+keeps `option_history_bars` current. Before it, the table ended on whatever day
+someone last posted an import: on 6 Dec 2026 it ended on 16 Sep, so the
+Strategy Lab could not test anything later.
+
+- **When.** 30 minutes after the derivatives close on each trading day
+  (`AfterCloseMinutes`). It never runs from 45 minutes before an open: the same
+  rule as the stock-option bar pull.
+- **What.** One import per underlying (`Underlyings`, default NIFTY, BANKNIFTY,
+  SENSEX): ATM±10 (`StrikesEachSide`), calls and puts, WEEK code 1, 1-minute.
+  These are the series the Lab reads. They go through the same queue as an
+  import from the console, so they appear in `GET /api/Dhan/option-history/jobs`.
+- **How much.** Each evening asks for the last ten trading days (`CatchUpDays`).
+  Days already stored are skipped without a request, so a normal evening costs
+  about 42 requests an underlying plus one calendar read. An evening missed
+  (API down, Dhan signed out) is filled on the next one.
+- **Retries.** If an import fails or a window fails, it is tried again 30
+  minutes later. What it has finished is kept in memory: after a restart it
+  asks again, and every stored day is skipped.
+- **Today.** The day's session is in once Dhan's index calendar shows it. If
+  the calendar does not show the day yet, that day is filled the next evening.
+- **Switch.** `DHAN_OPTION_HISTORY_DAILY_ENABLED=true` in the server's `.env`,
+  written into `Dhan:OptionHistoryDaily` by the next deploy. Only the host that
+  records turns it on, because the data-API budget is the account's.
 
 ### Verified against the live API (2026-09-15)
 

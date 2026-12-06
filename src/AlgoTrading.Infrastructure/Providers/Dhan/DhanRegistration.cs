@@ -156,6 +156,11 @@ public static class DhanRegistration
         services.AddSingleton<DhanOptionHistoryJobs>();
         services.AddHostedService<DhanOptionHistoryWorker>();
 
+        // The evening's import of the day's index option minutes, through the same
+        // queue, so the Strategy Lab's history stays current; off unless
+        // Dhan:OptionHistoryDaily:Enabled.
+        services.AddHostedService<DhanOptionHistoryDailyWorker>();
+
         return services;
     }
 }

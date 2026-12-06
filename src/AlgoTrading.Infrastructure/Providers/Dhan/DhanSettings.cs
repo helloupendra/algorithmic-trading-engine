@@ -95,6 +95,9 @@ public class DhanSettings
     /// <summary>The weekly snapshot of Dhan's Company Info for the F&amp;O stocks.</summary>
     public DhanCompanyInfoSettings CompanyInfo { get; set; } = new();
 
+    /// <summary>The evening's import of the day's index option minutes into option_history_bars.</summary>
+    public DhanOptionHistoryDailySettings OptionHistoryDaily { get; set; } = new();
+
     /// <summary>
     /// Dhan's data-API quota per account per day (requests). Work that can wait,
     /// the evening's bar pull, stops at 90% of it as this process counts it.
@@ -181,6 +184,35 @@ public class DhanCompanyInfoSettings
     /// trades), IST. After the overnight jobs and the 06:00 backup.
     /// </summary>
     public TimeSpan RunAtIst { get; set; } = new(8, 0, 0);
+}
+
+/// <summary>"Dhan:OptionHistoryDaily" in configuration.</summary>
+public class DhanOptionHistoryDailySettings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_OPTION_HISTORY_DAILY_ENABLED=true in .env on the
+    /// server). Its calls count against the account's data-API budget, which every
+    /// host signed in to it shares: only the one host that records turns it on.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>Comma-separated index underlyings, as the Strategy Lab and the backfill of 6 Dec 2026 hold them.</summary>
+    public string Underlyings { get; set; } = "NIFTY,BANKNIFTY,SENSEX";
+
+    /// <summary>Strikes on each side of the money: 10, Dhan's most, is ATM−10 to ATM+10, 42 series an underlying.</summary>
+    public int StrikesEachSide { get; set; } = 10;
+
+    /// <summary>Minutes after the derivatives close before the import starts, so Dhan's last minutes are in.</summary>
+    public int AfterCloseMinutes { get; set; } = 30;
+
+    /// <summary>
+    /// Trading days each evening's import covers, newest first. Days already
+    /// stored cost no request, so a day missed (the API down, Dhan signed out)
+    /// is filled on a later evening.
+    /// </summary>
+    public int CatchUpDays { get; set; } = 10;
+
+    public IReadOnlyList<string> UnderlyingList => DhanSettingsLists.Split(Underlyings);
 }
 
 /// <summary>"Dhan:News" in configuration.</summary>
