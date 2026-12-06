@@ -171,6 +171,12 @@ public class TradingDbContext : DbContext
     /// <summary>The credentials Ira's server reads the data gateway (<c>api/data</c>) with: a hash of each, never the token. See <see cref="IraDataToken"/>.</summary>
     public DbSet<IraDataToken> IraDataTokens => Set<IraDataToken>();
 
+    /// <summary>The Strategy Lab's saved strategies: the owner's words and the spec read from them. See <see cref="LabStrategy"/>.</summary>
+    public DbSet<LabStrategy> LabStrategies => Set<LabStrategy>();
+
+    /// <summary>The Strategy Lab's backtests, their progress and their reports. See <see cref="LabRun"/>.</summary>
+    public DbSet<LabRun> LabRuns => Set<LabRun>();
+
     /// <summary>The Desk Assistant's exam: a frozen bank of questions about finished days, its sittings and their answers. See <see cref="AiExamQuestion"/>.</summary>
     public DbSet<AiExamQuestion> AiExamQuestions => Set<AiExamQuestion>();
 
