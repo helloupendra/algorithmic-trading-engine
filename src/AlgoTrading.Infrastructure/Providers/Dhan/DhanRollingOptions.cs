@@ -47,6 +47,10 @@ public sealed record DhanRollingSeries(
 /// <item>Intervals 1, 5, 15 and 60 answer; 25 is refused (DH-905) despite the
 /// documentation.</item>
 /// <item>Data begins in August 2020 (2020-08-03 answers, July 2020 is empty).</item>
+/// <item>One day per request. It answered 30 days in one request in September
+/// 2026, as documented then; on 2026-12-06 NIFTY ATM CE for 17 Sep alone answered
+/// 385 one-minute bars, while 18–19 Sep, 21–22 Sep and 17–23 Sep were each
+/// refused with DH-905.</item>
 /// <item>BSE underlyings (SENSEX 51, BANKEX 69) need <c>BSE_FNO</c>; asked under
 /// <c>NSE_FNO</c> or <c>IDX_I</c> they answer 200 with empty arrays.</item>
 /// <item>Bars coarser than a minute are built from minutes that can belong to
@@ -59,8 +63,8 @@ public static class DhanRollingOptions
 {
     public const string Path = "/charts/rollingoption";
 
-    /// <summary>Dhan's documented cap per request is 30 days.</summary>
-    public const int WindowDays = 30;
+    /// <summary>Days per request: one, since Dhan refuses a longer range with DH-905 (6 Dec 2026).</summary>
+    public const int WindowDays = 1;
 
     /// <summary>Index options answer up to ten strikes either side of the money.</summary>
     public const int MaxStrikeOffset = 10;

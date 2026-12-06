@@ -108,11 +108,12 @@ public class DhanOptionHistoryTests
     }
 
     [Fact]
-    public void Cuts_a_range_into_windows_of_at_most_thirty_days()
+    public void Cuts_a_range_into_one_day_windows()
     {
-        var windows = DhanRollingOptions.Windows(D(2025, 8, 1), D(2025, 9, 30));
+        // Dhan refuses a request longer than one day with DH-905 (6 Dec 2026).
+        var windows = DhanRollingOptions.Windows(D(2025, 8, 29), D(2025, 9, 1));
 
-        Assert.Equal(new[] { (D(2025, 8, 1), D(2025, 8, 30)), (D(2025, 8, 31), D(2025, 9, 29)), (D(2025, 9, 30), D(2025, 9, 30)) }, windows);
+        Assert.Equal(new[] { (D(2025, 8, 29), D(2025, 8, 29)), (D(2025, 8, 30), D(2025, 8, 30)), (D(2025, 8, 31), D(2025, 8, 31)), (D(2025, 9, 1), D(2025, 9, 1)) }, windows);
         Assert.All(windows, w => Assert.True(w.To.DayNumber - w.From.DayNumber + 1 <= DhanRollingOptions.WindowDays));
         for (int i = 1; i < windows.Count; i++) Assert.Equal(windows[i - 1].To.AddDays(1), windows[i].From);
     }
@@ -149,7 +150,7 @@ public class DhanOptionHistoryTests
     public void Builds_the_request_the_live_API_accepted()
     {
         var body = JsonSerializer.SerializeToElement(
-            DhanRollingOptions.Request(Nifty("PE", -3), D(2025, 9, 1), D(2025, 9, 30)));
+            DhanRollingOptions.Request(Nifty("PE", -3), D(2025, 9, 1), D(2025, 9, 1)));
 
         Assert.Equal("NSE_FNO", body.GetProperty("exchangeSegment").GetString());
         Assert.Equal("5", body.GetProperty("interval").GetString());
@@ -164,7 +165,7 @@ public class DhanOptionHistoryTests
             body.GetProperty("requiredData").EnumerateArray().Select(e => e.GetString()));
         Assert.Equal("2025-09-01", body.GetProperty("fromDate").GetString());
         // A day past the window: toDate answered inclusive but is documented exclusive.
-        Assert.Equal("2025-10-01", body.GetProperty("toDate").GetString());
+        Assert.Equal("2025-09-02", body.GetProperty("toDate").GetString());
     }
 
     [Fact]

@@ -1877,8 +1877,9 @@ POST /api/Dhan/option-history/import
    request per year. This gives the exchange's own calendar, including years
    the holiday table does not cover. If that read fails, every weekday counts
    as a trading day.
-2. **Windows.** The range is cut into windows of 30 days. Each window is asked
-   for once per series, where a series is one offset and one option type.
+2. **Windows.** The range is cut into windows of one day, the most Dhan
+   answers in one request since about December 2026. Each window is asked for
+   once per series, where a series is one offset and one option type.
 3. **Skipping.** A window is skipped if the series already has bars on every
    trading day in it, or if the window has no trading days at all. So posting
    the same import again resumes it. Jobs live in memory, so an API restart
@@ -1894,11 +1895,13 @@ POST /api/Dhan/option-history/import
 6. **Empty answers.** If Dhan returns no bars for a window that has trading
    days, the window is counted as done and reported under `windows.empty`.
 
-Estimate: 2 years × 3 underlyings × ATM±3 × CE+PE is 25 windows × 14 series ×
-3, or about 1,050 requests. The gate allows this in about 4 minutes. With Dhan answering in 0.2–4.5 s
-per request, expect 5–10 minutes. That is about 1% of the 100,000-request
-daily cap. At 1-minute bars it is about 7.8 million rows; at 5-minute bars,
-about 1.6 million.
+Estimate (one-day windows): 2 years × 3 underlyings × ATM±3 × CE+PE is about
+500 trading days × 14 series × 3, or about 21,000 requests. The gate allows
+this in about 80 minutes; with Dhan answering in 0.2–4.5 s per request, expect
+1.5–3 hours. That is about a fifth of the 100,000-request daily cap, so a
+longer import should be split over nights. At 1-minute bars it is about 7.8
+million rows; at 5-minute bars, about 1.6 million. Weekends and holidays cost
+nothing: a window with no trading day is skipped.
 
 ### Verified against the live API (2026-09-15)
 
@@ -1908,7 +1911,7 @@ Where Dhan's answers differ from its documentation, the answers win.
 | --- | --- |
 | Timestamps | Epoch seconds, **bar start**. The first bar is 09:15 IST. The 1-minute `spot` equals the NIFTY index's 1-minute **close** for the same stamp, and the 5-minute `spot` equals the index's 5-minute close. |
 | `toDate` | **Inclusive** in practice, though documented as exclusive: from 2025-09-01 to 2025-09-01 returned that day's 75 bars. The importer asks for one day past the window and trims, which is correct either way. |
-| Range per call | Documented as 30 days. A 44-day request answered, and 60 days was refused with `DH-905`. The importer keeps to 30. |
+| Range per call | **One day** (re-checked 6 Dec 2026). In September 2026 it was documented as 30 days, a 44-day request answered, and 60 days was refused with `DH-905`. On 6 Dec 2026, NIFTY ATM CE for 17 Sep alone answered 385 one-minute bars, while 18–19 Sep, 21–22 Sep and 17–23 Sep were each refused with `DH-905`. The importer now asks one day per request. |
 | History depth | Data starts in **August 2020**: 2020-08-03 answers, July 2020 is empty. Recent weeks are served too, including today's session after the close. |
 | `expiryCode` | **1 is the nearest**, 2 the next, 3 the far. `0` is refused ("expiryCode is required"), although the annexure lists 0 as current. On expiry day, code 1 is still the contract expiring that day: it closed at 0.05 at 15:27 on 2025-09-02. |
 | `WEEK` without weeklies | BANKNIFTY and BANKEX `WEEK` answer with the **monthly** series (identical bars to `MONTH`), with no error. |
@@ -1918,7 +1921,7 @@ Where Dhan's answers differ from its documentation, the answers win.
 | BSE | SENSEX (51) and BANKEX (69) need `exchangeSegment` **`BSE_FNO`**. Under `NSE_FNO` or `IDX_I` they answer 200 with no bars. |
 | Holidays | 200 with every array empty. The same shape is returned for out-of-range strikes, wrong segments and dates before 2020-08. |
 | Extra bars | Some days carry bars after 15:25 (15:30 and 15:35 in September 2026). They are stored as sent. |
-| Bar counts | 7,125 one-minute bars for a 30-day window (19 sessions). There is no per-response cap below that. |
+| Bar counts | 7,125 one-minute bars for a 30-day window (19 sessions) in September 2026; 385 for one session (09:15–15:39) in December. |
 
 **Traps for research:**
 - **Bars coarser than 1 minute mix strikes.** When ATM moves inside a 5-minute
