@@ -185,6 +185,11 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
     depth = env.get("DHAN_DEPTH200_ENABLED", "").strip().lower()
     if depth in ("true", "false"):
         dhan["Depth200"] = {"Enabled": depth == "true"}
+    # The NIFTY future's trades for the footprint (its own Dhan socket, from
+    # 15 min before the open to 2 min after the derivatives close).
+    trades = env.get("DHAN_TRADES_ENABLED", "").strip().lower()
+    if trades in ("true", "false"):
+        dhan["Trades"] = {"Enabled": trades == "true"}
     # The US stocks recorder (its own Dhan socket, at night: the US session).
     global_ = env.get("DHAN_GLOBAL_ENABLED", "").strip().lower()
     if global_ in ("true", "false"):

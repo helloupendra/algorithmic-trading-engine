@@ -142,9 +142,9 @@ check "a table not named stays whole, and the archive is not asked about it" \
   "$(called 'copy-out COPY (SELECT "BarStartUtc", "Close" FROM public."option_history_bars") TO STDOUT' && ! called 'first-unarchived option_history_bars' && ! test -f "$WORK/leave/hypertables/option_history_bars.archived-before"; echo $?)"
 check "said in the log" "$(says "$out" 'hypertable mf_nav: the days before 2026-12-02 are on Drive'; echo $?)"
 rm -f "$WORK"/repo/algotrading-*.tar
-fresh; out="$(FAKE_HYPERTABLES='option_chain_snapshots dhan_depth200_updates option_history_bars option_contract_bars dhan_global_bars' script dump --leave-archived)"
-check "by default the option chain, the 200-level depth, the stock-option bars and the US bars are the tables left to the archive" \
-  "$(called 'first-unarchived option_chain_snapshots' && called 'first-unarchived dhan_depth200_updates' && called 'first-unarchived option_contract_bars' && called 'first-unarchived dhan_global_bars' && ! called 'first-unarchived option_history_bars' && called 'FROM public."option_chain_snapshots" WHERE' && called 'FROM public."dhan_depth200_updates" WHERE' && called 'FROM public."option_contract_bars" WHERE' && called 'FROM public."dhan_global_bars" WHERE'; echo $?)"
+fresh; out="$(FAKE_HYPERTABLES='option_chain_snapshots dhan_depth200_updates option_history_bars option_contract_bars dhan_global_bars dhan_trade_packets' script dump --leave-archived)"
+check "by default the option chain, the 200-level depth, the stock-option bars, the US bars and the future's trades are the tables left to the archive" \
+  "$(called 'first-unarchived option_chain_snapshots' && called 'first-unarchived dhan_depth200_updates' && called 'first-unarchived option_contract_bars' && called 'first-unarchived dhan_global_bars' && called 'first-unarchived dhan_trade_packets' && ! called 'first-unarchived option_history_bars' && called 'FROM public."option_chain_snapshots" WHERE' && called 'FROM public."dhan_depth200_updates" WHERE' && called 'FROM public."option_contract_bars" WHERE' && called 'FROM public."dhan_global_bars" WHERE' && called 'FROM public."dhan_trade_packets" WHERE'; echo $?)"
 rm -f "$WORK"/repo/algotrading-*.tar
 fresh; out="$(DUMP_LEAVE_ARCHIVED=mf_nav FAKE_ARCHIVE_FAILS=1 script dump --leave-archived)"
 TAR="$(ls "$WORK"/repo/algotrading-*.tar 2>/dev/null | head -1)"

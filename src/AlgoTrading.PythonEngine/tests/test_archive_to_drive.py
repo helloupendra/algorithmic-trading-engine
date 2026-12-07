@@ -42,6 +42,7 @@ class ArchiveRuleTests(unittest.TestCase):
             {"table": "dhan_depth200_updates", "day": "2026-09-10", "verified": True},
             {"table": "option_contract_bars", "day": "2026-09-10", "verified": True},
             {"table": "dhan_global_bars", "day": "2026-09-10", "verified": True},
+            {"table": "dhan_trade_packets", "day": "2026-09-10", "verified": True},
             {"table": "live_ticks", "day": "2026-09-11", "verified": True},
             {"table": "option_chain_snapshots", "day": "2026-09-11", "verified": False},
             {"table": "live_bars", "day": "2026-09-11", "verified": True},
@@ -49,6 +50,7 @@ class ArchiveRuleTests(unittest.TestCase):
             {"table": "dhan_depth200_updates", "day": "2026-09-11", "verified": True},
             {"table": "option_contract_bars", "day": "2026-09-11", "verified": True},
             {"table": "dhan_global_bars", "day": "2026-09-11", "verified": True},
+            {"table": "dhan_trade_packets", "day": "2026-09-11", "verified": True},
         ]
         verified = ad.verified_days(entries)
         self.assertEqual([date(2026, 9, 10)],
@@ -132,6 +134,19 @@ class ArchiveRuleTests(unittest.TestCase):
                                      datetime(2026, 12, 5, 1, 0, tzinfo=timezone.utc))
         self.assertEqual([date(2026, 12, 3), date(2026, 12, 4)], days)
         self.assertIn("hypertable_name = 'dhan_global_bars'", psql.call_args[0][0])
+
+    def test_the_future_trades_are_archived_a_day_at_a_time_and_kept_on_the_server(self):
+        # The footprint's packets are recorded nowhere else (the live feed's ticks are
+        # conflated): every day goes to Drive, found by its one-day chunks, and nothing
+        # frees it unless ARCHIVE_DROP_TABLES names it.
+        self.assertEqual("ReceivedUtc", ad.TABLES["dhan_trade_packets"])
+        self.assertIn("dhan_trade_packets", ad.HYPERTABLES)
+        self.assertNotIn("dhan_trade_packets", ad.DROP_TABLES)
+        with mock.patch.object(ad, "psql", return_value="2026-12-08\n2026-12-09") as psql:
+            days = ad.days_with_rows("dhan_trade_packets", "ReceivedUtc", set(), None,
+                                     datetime(2026, 12, 10, 1, 0, tzinfo=timezone.utc))
+        self.assertEqual([date(2026, 12, 8), date(2026, 12, 9)], days)
+        self.assertIn("hypertable_name = 'dhan_trade_packets'", psql.call_args[0][0])
 
     def test_a_table_without_an_id_column_has_no_identity_to_reset(self):
         sql = []

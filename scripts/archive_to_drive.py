@@ -98,6 +98,9 @@ RETRY_WAIT_SECONDS = int(os.environ.get("ARCHIVE_RETRY_WAIT_SECONDS", "90"))
 #: dhan_global_bars is the US listings' minute bars from Dhan's global feed (from
 #: Dec 2026), recorded at night and nowhere else; a US session falls inside one
 #: UTC day.
+#: dhan_trade_packets is every trade-bearing packet of the NIFTY future for the
+#: footprint chart (from Dec 2026), recorded nowhere else: the live feed's ticks
+#: are conflated and cannot rebuild it.
 TABLES: Dict[str, str] = {
     "live_ticks": "ReceivedUtc",
     "option_chain_snapshots": "CapturedUtc",
@@ -106,16 +109,17 @@ TABLES: Dict[str, str] = {
     "dhan_depth200_updates": "ReceivedUtc",
     "option_contract_bars": "BarStartUtc",
     "dhan_global_bars": "BarStartUtc",
+    "dhan_trade_packets": "ReceivedUtc",
 }
 
 #: Tables that are TimescaleDB hypertables with one-day chunks, found by their
 #: chunks and freed with drop_chunks; the rest with a DELETE of the day.
 #: option_chain_snapshots became one on 31 Oct 2026 (scripts/compress_option_chain.py),
 #: dhan_depth200_updates was created as one (migration DhanDepth200Updates), and so
-#: were option_contract_bars (migration OptionContractBars) and dhan_global_bars
-#: (migration DhanGlobalStocks).
+#: were option_contract_bars (migration OptionContractBars), dhan_global_bars
+#: (migration DhanGlobalStocks) and dhan_trade_packets (migration DhanTradePackets).
 HYPERTABLES = {"live_ticks", "market_ticks", "option_chain_snapshots", "dhan_depth200_updates", "option_contract_bars",
-               "dhan_global_bars"}
+               "dhan_global_bars", "dhan_trade_packets"}
 
 #: What --drop-older-than frees, once a day is verified on Drive: the raw ticks
 #: only, by default. The chain, the bars and the runs' P&L minutes stay on the
@@ -512,7 +516,8 @@ def reset_identity(table: str) -> None:
     """
     After rows came in with their own ids, the next id the table gives is past them.
     A table without an "Id" column (dhan_depth200_updates is keyed by instrument,
-    time, side and sequence) has no sequence to move.
+    time, side and sequence, dhan_trade_packets by instrument, time and sequence)
+    has no sequence to move.
     """
     sequence = psql(f"select pg_get_serial_sequence('{table}', 'Id') from information_schema.columns "
                     f"where table_schema = 'public' and table_name = '{table}' and column_name = 'Id'")

@@ -34,6 +34,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Technical Data (₹999 plan) and Company Info | **Built** 2026-12-03. `GET /api/Dhan/technical` works whenever Dhan is signed in; the daily indicator cross-check is off until `DHAN_TECHNICAL_ENABLED`, the weekly Company Info snapshot until `DHAN_COMPANY_INFO_ENABLED`. Both answers were read live on 3 Dec 2026 and the parsers are pinned to them. See [Technical data and company info](#technical-data-and-company-info). |
 | Closing auction recorder (CAS Live Feed, ₹999 plan) | **Built** 2026-12-02, off until `DHAN_CAS_ENABLED=true`. Parser tested against Dhan's documented layout only: the auction starts on 7 Dec 2026, so nothing could be recorded before it. See [Closing auction](#closing-auction-cas-live-feed). |
 | 200-level depth recorder (Full Market Depth, ₹999 plan): the NIFTY near-month future all session | **Built** 2026-12-03, off until `DHAN_DEPTH200_ENABLED=true`. Subscribe and packet layout checked on the socket on 3 Dec 2026 (market closed); the session's update rate not seen yet. See [200-level depth](#200-level-depth-full-market-depth). |
+| Trades recorder for the footprint (live market feed, Full mode): every trade-bearing packet of the NIFTY near-month future, unconflated, all session | **Built** 2026-12-07, off until `DHAN_TRADES_ENABLED=true`. Packets read with the live feed's own decoders; tested against built packets only, no session recorded yet, so the trade rate and how often Dhan merges several trades into one packet are not known. See [NIFTY future trades for the footprint](#nifty-future-trades-for-the-footprint). |
 | F&O stock option chains (near month, ATM±10), and their contracts' 1-minute bars with OI after the close | **Built** 2026-12-03, off until `DHAN_STOCK_CHAINS_ENABLED=true`. The request and answer shapes were checked against the live API on 3 Dec 2026 (market closed); no session recorded yet. See [F&O stock option chains](#fo-stock-option-chains). |
 | US stocks at night (Global Stocks Live Feed): about twenty US listings as minute bars, and the morning's overnight line | **Built** 2026-12-04, off until `DHAN_GLOBAL_ENABLED=true`. Subscribe, packet layout and trade-time encoding read on the socket on 4 Dec 2026 during the US session. Dhan lists none of the five Indian ADRs. See [US stocks at night](#us-stocks-at-night-global-stocks-live-feed). |
 | Orders | Not built |
@@ -54,6 +55,7 @@ backup. The Dhan connector page shows each of these as on or off, live.
 | Company fundamentals: market cap, sector, PE, PB, ROE, ROCE, debt, dividend, promoter/FII/DII/public holding with the quarter's change | Weekly snapshot of the F&O stocks, Saturday 08:00 IST | `dhan_company_info`, one row per stock per week, with Dhan's answer as JSON |
 | NSE's closing auction: IEP, quantities at it, 5-level depth, imbalance, reference price; each index's indicative close | Closing-auction recorder, 15:28–15:42 IST on trading days from 7 Dec 2026, its own socket | `dhan_cas_packets`, every packet with its bytes |
 | The NIFTY near-month future's order book, 200 levels a side | Depth recorder, two minutes before the open to two after the derivatives close on trading days, its own socket | `dhan_depth200_updates`: a snapshot a side a minute, and the levels that moved in every packet between |
+| The NIFTY near-month future's trades, unconflated: LTP, LTQ, trade time, cumulative volume and its rise, the best bid and ask before and after, for the footprint chart | Trades recorder, fifteen minutes before the open to two after the derivatives close on trading days, its own socket | `dhan_trade_packets`: a row per packet that carried a new trade |
 | F&O stock option chains: the near month's ATM±10 strikes, with the same fields as the index chains | The chain recorder, in the chain calls each minute's index chains leave: about one stock a minute | `option_chain_snapshots` under the stock's name (`RELIANCE`), source `dhan` |
 | 1-minute bars with OI of every stock-option contract recorded that day | After the derivatives close, one intraday call per contract | `option_contract_bars` |
 | US listings (the India 50 fund, SPY, QQQ, large US names; the Indian ADRs if Dhan lists them): trades and Dhan's OHLC, previous close, price band, 52-week range | US stocks recorder, each US session (the Indian night), its own socket | `dhan_global_bars` (a minute bar per listing), `dhan_global_sessions` (a row per listing per session); the overnight line of the 08:45 morning job and Ira's 09:10 briefing |
@@ -1163,12 +1165,14 @@ the **oldest** with code 805. The oldest is usually the live feed. Counted on
 | 1 | The Python live feed (`run_feed.py --vendor dhan`), one process, held to one by its Redis lock `feed:dhan:lock` | 08:45 to the MCX close |
 | 2 | The closing-auction recorder | 15:28–15:42 on trading days, when enabled |
 | 3 | The 200-level depth recorder (3 Dec 2026), one process, held to one by its file lock | 09:13 to two minutes after the derivatives close on trading days, when enabled |
+| 4 | The trades recorder for the footprint (7 Dec 2026), one process, held to one by its file lock | 09:00 to two minutes after the derivatives close on trading days, when enabled |
 
-Three of five at most, between 15:28 and 15:42. Nothing else in this repository
+Four of five at most, between 15:28 and 15:42. Nothing else in this repository
 opens a Dhan socket (the chain recorder, history and the ₹999 analytics calls are
 REST). The plan for the 2xlarge server adds stock sockets 2–3 and the global stocks
-socket at night: with the depth recorder that is five between 15:28 and 15:42, the
-limit, with none to spare for anything else in that window.
+socket at night: with the depth recorder alone that is five between 15:28 and 15:42,
+the limit; with the trades recorder too it is **six**, and the sixth would knock the
+live feed off. That plan and both session recorders cannot all be on.
 
 ### What is stored
 
@@ -1287,8 +1291,10 @@ recorder's minute line reports the real rate from the first day.
 
 Five sockets per client id, shared by every feed, and a sixth disconnects the
 **oldest** with 805, usually the live feed. The plan: socket 1 the live feed, the
-closing-auction recorder for 14 minutes from 15:28, **this recorder all session**, and
-a US-stocks feed at night. So between 15:28 and 15:42 three are open.
+closing-auction recorder for 14 minutes from 15:28, **this recorder all session**, the
+trades recorder all session (from 7 Dec 2026, see
+[NIFTY future trades for the footprint](#nifty-future-trades-for-the-footprint)), and a
+US-stocks feed at night. So between 15:28 and 15:42 four are open.
 
 This recorder can never be more than one of them:
 
@@ -1380,7 +1386,9 @@ is one chunk.
 Depth is resting liquidity, not trades. The traded volume at each price and who
 crossed the spread come from the trade stream, which the live feed records only once
 a second per contract (`live_ticks`). A footprint chart needs both; this records the
-depth half.
+depth half, and the trades recorder the other
+([NIFTY future trades for the footprint](#nifty-future-trades-for-the-footprint)), for
+the same contract on the same legs.
 
 ### Endpoints
 
@@ -1434,6 +1442,294 @@ failing) is said once to the System channel, "Depth not recorded".
    `lastOutcome` starts with `recorded`.
 5. Two days later, `disk` shows that day's chunk compressed, with its size before and
    after: put those numbers in place of the estimate above.
+
+## NIFTY future trades for the footprint
+
+A footprint chart places each bar's traded volume at the price it traded and splits
+it into buyer- and seller-initiated. The 200-level depth recorder keeps the book; this
+recorder keeps the other half, the trades, for the same contract: every packet of the
+**NIFTY near-month future** that carries a new trade, with **no conflation**, from 15
+minutes before the open to two after the derivatives close.
+
+The live feed cannot serve this. It conflates each contract to one update a second
+(`DHAN_MIN_TICK_INTERVAL_MS`, see [Live feed](#live-feed)), so in `live_ticks` the
+trades of a second at different prices collapse into one row. That conflation is
+right for the runners and stays as it is: this is another socket, in another process,
+and nothing in the live feed, its conflation or the runners changed for it.
+
+### What Dhan sends
+
+The ordinary [live market feed](https://docs.dhanhq.co/api/v2/live-market-feed), the
+endpoint the live feed and the closing-auction recorder use, one instrument,
+subscribed in **Full mode** (request code 21): only Full carries the best bid and ask
+the quote rule below needs. Dhan then sends a 162-byte packet (response code 8)
+whenever anything about the contract changes, a trade or its five-level book. Each
+carries:
+
+- the last traded price (LTP), the last traded quantity (LTQ, 16 bits) and the last
+  trade time (epoch seconds);
+- the day's **cumulative volume**, the average traded price, and the total resting buy
+  and sell quantity;
+- OI, the day's OHLC, and five levels of book a side.
+
+The layouts and their decoders are the live feed's (`market_data/live/vendors/dhan.py`),
+imported, not written twice. A Quote packet (code 4: the same trade fields, no book) is
+read the same way should Dhan send one; previous-close, OI and market-status packets
+carry no trade and are only counted.
+
+**Dhan's live feed is not the exchange's tick-by-tick trade feed.** It sends the
+contract's state as it changes, not one message per trade. When several trades
+happen between two packets, the second packet shows only their sum as a rise in the
+cumulative volume, at the LTP and LTQ of the last of them. The trades before the last
+one, their prices and their sizes, are not in the feed. How often that happens is not
+known until a session has been recorded; the recorder measures it (below).
+
+### How it runs
+
+- **A process of its own,** `python -m market_data.live.dhan_trades`, started by the API
+  (`DhanTradesScheduler`) for each leg of the day's plan, stopping itself at the
+  leg's end.
+- **The plan is the depth recorder's, started earlier** (`DhanTradesSchedule.PlanOn`):
+  the same contract (the nearest NSE future of `Dhan:Trades:Underlying`, NIFTY, with a
+  Dhan id from the morning's import), the same holidays, special sessions and
+  expiry-day roll, from the session service (FO), never written as clock times. Only
+  the first leg starts 15 minutes before the open instead of two, so 09:00–15:32, and
+  09:00–15:47 from 7 Dec 2026. On the near month's expiry day from 7 Dec: the
+  expiring future 09:00–15:31, then the next month 15:31–15:47. The depth recorder's
+  own plan is unchanged.
+- **Why 09:00.** NSE runs a pre-open call auction for futures before the 09:15 open.
+  If Dhan's feed carries the auction's trade, it is recorded as the day's first rows;
+  if not, the first packet at the open says so. Which of the two is true has not been
+  seen yet.
+- **The token** comes the way the other recorders take it: the API's Dhan session, then
+  `.env`. It is never printed; the socket's address is never logged.
+- **Exit codes** are the depth recorder's (0 recorded, 3 nothing streamed, 4 refused,
+  5 busy, 1 anything else), read by the same rules: a leg that keeps failing is
+  started at most 6 times, 1, 2, 4, 8 and 16 minutes apart, and a refusal ends the day.
+
+### Dhan's socket limit
+
+Five sockets per client id, shared by every feed, and a sixth disconnects the
+**oldest** with 805. The oldest in the day is the live feed. With every recorder on:
+
+| Socket | Who | When |
+| --- | --- | --- |
+| 1 | The live feed | 08:45 to the MCX close |
+| 2 | **This recorder** | 09:00 to two minutes after the derivatives close, trading days |
+| 3 | The 200-level depth recorder | 09:13 to two minutes after the derivatives close, trading days |
+| 4 | The closing-auction recorder | 15:28–15:42, trading days from 7 Dec 2026 |
+| (none) | The US stocks recorder | 19:55–02:40 IST only: never while these are open |
+
+**Four of five at most**, between 15:28 and 15:42; three for the rest of the session.
+This recorder can never be more than one of them, under the depth recorder's rules:
+one process (a file lock, `$DESK_STATE_DIR/dhan-trades.lock`; a second exits 5), one
+socket in the process (a socket is opened only after the last one's thread has
+ended), at most 10 connects a process, 5 s, 10 s, 20 s … up to 2 minutes apart, never
+again after 805 or 806, and after 807–810 only with a different token.
+
+**What this leaves.** One socket spare in the closing auction's 14 minutes, none if
+anything else takes it. The plan for the bigger server (stock sockets 2–3, see
+[Closing auction](#dhans-socket-limit)) does not fit beside this recorder: live feed,
+two stock sockets, depth, trades and the auction would be **six**, and Dhan would
+drop the live feed. Before stock sockets are added, this recorder or the depth
+recorder has to be off, or the stock feed has to stay under the count. Nothing in the
+API counts sockets across processes today.
+
+### What is stored
+
+One row per packet that **changed the LTP, the LTQ, the last trade time or the
+cumulative volume**. A packet that moved only the book is counted, not stored (the
+depth recorder keeps the book), but its best bid and ask become the quote the next
+trade met.
+
+- **`snapshot`**: the first such packet of every connection, the state Dhan sends on
+  subscribe. Its `VolumeDelta` is empty: the volume before it is not this socket's, so
+  it cannot be placed at a price.
+- **`trade`**: every later packet on the connection that changed one of the four.
+  `VolumeDelta` is its cumulative volume less the packet before it on the connection,
+  stored or not. It is empty when the volume fell (Dhan restarted its count), which
+  the recorder says once in its log.
+- **`disconnect`** and **`unknown`**: a disconnect's reason, or bytes the parser could
+  not place, kept with their bytes (as are the first packet of every connection; at
+  most 50 a process).
+
+A reconnect always starts again from a snapshot, so the volume traded while the socket
+was down is never placed at the price of the first packet after it. It shows as the
+jump between one connection's last row and the next one's snapshot.
+
+`dhan_trade_packets`, a TimescaleDB hypertable: one-day chunks, compressed once two
+days old (segmented by instrument, ordered by time and `Seq`), no retention, archived
+to Drive a day at a time (`scripts/archive_to_drive.py`) and left out of the daily
+database dump once archived (`migrate-db.sh dump --leave-archived`). The key
+`(SecurityId, ReceivedUtc, Seq)` is its only index: "one instrument, one minute" is
+a range scan on it.
+
+| Column | |
+| --- | --- |
+| `ReceivedUtc`, `SessionDate` | When the frame reached the recorder (UTC, microseconds); the IST trading day |
+| `SecurityId`, `ExchangeSegment`, `Symbol` | The instrument (`58875`, `NSE_FNO`, `NSE:NIFTY26DECFUT`) |
+| `Kind`, `Seq`, `Connection` | `snapshot`, `trade`, `disconnect` or `unknown`; the process's stored rows in order from 1 (a hole is a row that went to a file, never a packet the socket missed); which connect it came on |
+| `ResponseCode` | Dhan's packet code: 8 Full, 4 Quote, 50 disconnect |
+| `LastPricePaise`, `LastQuantity` | The LTP in paise (NIFTY's future ticks in 10 paise, so nothing is rounded away) and the LTQ |
+| `TradeTimeRaw`, `TradeTimeUtc` | Dhan's last trade time as sent, and read as UTC (below) |
+| `Volume`, `VolumeDelta` | The day's cumulative volume; its rise since the packet before on the connection, empty on a snapshot or after a restart |
+| `AvgPricePaise`, `TotalBuyQuantity`, `TotalSellQuantity` | Dhan's average traded price, and the total resting buy and sell quantity (orders waiting, not trades) |
+| `BidPricePaise`, `BidQuantity`, `AskPricePaise`, `AskQuantity` | The best bid and ask in this packet, after its trades (Full packets only) |
+| `PriorBidPaise`, `PriorAskPaise` | The best bid and ask of the packet before it on the connection: **the quote this packet's trades met** |
+| `Raw`, `ReasonCode`, `Note` | The packet's bytes where kept; a disconnect's reason; why a row is odd |
+
+**Trade times.** Dhan wrote IST wall-clock time as an epoch until at least 13 Nov 2026
+and true UTC by 2 Dec 2026 (`ltt_to_utc` in the live feed's `dhan.py`). A fresh stamp proves its reading: within two minutes of its arrival as
+UTC, or about 5h30m ahead of it as IST. A stale stamp is read the way the last fresh
+one was, and left empty before any was. `TradeTimeRaw` keeps what Dhan sent, so
+nothing depends on the reading. A footprint bins by `ReceivedUtc` either way: the
+trade time has whole seconds only.
+
+**Classification is not stored.** Which side started a trade is a reading of these
+facts, made when the footprint is drawn, so a better rule can replace it without
+recording the days again.
+
+### How a footprint reads it
+
+For a bar of one instrument, read its rows in `ReceivedUtc`, `Seq` order
+(`GET /api/Dhan/trades/range`, or the key range in SQL), and for each `trade` row:
+
+1. **Volume and price.** Place `VolumeDelta` at `LastPricePaise`. Rows with an empty
+   `VolumeDelta` (snapshots, restarts) place nothing: their volume is the day's total
+   at that moment, not this bar's.
+2. **The quote rule** (Lee and Ready): compare the price with the quote the trades met,
+   `PriorBidPaise` and `PriorAskPaise`.
+   - At or above the prior ask: **buyer-initiated** (a buy order took the offer).
+   - At or below the prior bid: **seller-initiated** (a sell order hit the bid).
+   - Between them: above the midpoint a buy, below it a sell; at the midpoint, the
+     tick rule decides.
+   The prior quote, not the packet's own bid and ask: those are the book after the
+   trade consumed it. The 200-level book from `dhan_depth200_updates` as of just
+   before the row's `ReceivedUtc` is the alternative, at the cost of matching two
+   sockets' arrival times, which can be out of order by milliseconds; the prior quote
+   from this socket is already in order.
+3. **The tick rule**, when there is no prior quote (a Quote packet with no Full packet
+   before it on the connection), or a trade at the midpoint: above the last different
+   traded price a buy, below it a sell.
+
+**The limit, plainly: this footprint is an approximation.** Where a packet carried
+several trades (`VolumeDelta` more than `LastQuantity`), the whole delta is placed at
+the last trade's price and given one side, the last trade's. Trades inside it at other
+prices, or of the other side, cannot be told apart, because Dhan does not send them.
+A large order that swept several price levels between two packets shows as one delta
+at the last level. The rule itself is a well-known estimate even on the exchange's own
+tick data. So the chart's price ladder and buy/sell split are best read in aggregate
+(a bar, a price band), not trade by trade.
+
+**How much of it is approximate is measured, not guessed.** A packet whose
+`VolumeDelta` is more than its `LastQuantity` carried more than one trade; one whose
+delta equals it carried one. The recorder's minute line says what share of the
+minute's volume came in such packets, and `GET /api/Dhan/trades` says it for the day
+(`mergedShare`, `mergedPackets`), with `placedShare`, the share of the day's volume
+that has a price at all. The first session's numbers say how good the footprint can
+be: a small merged share means close to trade by trade; a large one means coarse
+price ladders on busy bars.
+
+### Sizes and what it costs
+
+Not measured on a session yet: the market was closed while this was built. The live
+feed's Full packets come about ten a second per contract (MCX, 14 Sep 2026), counting
+book-only changes; how many of those carry a new trade on the NIFTY future is the
+unknown. The working estimate is four a second. A row costs about 240 bytes before
+compression (the tuple, its fixed columns and its key entry; `ROW_BYTES` in
+`dhan_trades.py`), and TimescaleDB packs columns like these to a tenth to a quarter
+of that. For a 390-minute session (23,400 s):
+
+| Trade packets a second | Rows a day | Stored before compression | Compressed (estimate) | A month (22 sessions), compressed |
+| --- | --- | --- | --- | --- |
+| 2 | 47 thousand | 11 MB | 1–3 MB | 25–60 MB |
+| **4** | **94 thousand** | **23 MB** | **2–6 MB** | **50–130 MB** |
+| 8 | 187 thousand | 45 MB | 5–11 MB | 0.1–0.25 GB |
+
+Even if every one of ten packets a second carried a trade, it would be 234 thousand
+rows and 56 MB before compression, a quarter of the depth recorder's working estimate.
+Dhan sends about 38 MB a day on this socket (ten 162-byte packets a second).
+`GET /api/Dhan/trades` shows each day's chunk before and after compression from the
+first day, and the minute line projects the session from each minute.
+
+**What it costs the machine.** Parsing a packet, the change filter and the trade time
+took 14 µs on one core (Apple M1, Python 3.12): at ten packets a second, under 0.02%
+of a core. The process holds about 33 MB. A row is about 390 bytes of JSON, so a post
+every two seconds is about eight rows and 3 KB at the working estimate. While the API
+cannot take rows the recorder holds at most 20,000 (`MAX_PENDING_ROWS`: over half an
+hour at ten a second, about 20 MB); past that the oldest go to
+`logs/dhan-trades/`, and their `Seq` numbers are a hole in the table. A batch the API
+refuses goes to the same folder. Nothing here shares a process, a socket or a lock
+with the live feed or the runners.
+
+**The read a footprint makes.** One minute of one instrument at the working estimate
+is about 240 rows, a range scan on the key; a compressed day reads only that
+instrument's batches. A whole session is one chunk.
+
+### Endpoints
+
+- `GET /api/Dhan/trades` (admin): whether it is on, today's legs (contract, from and
+  until, starts, running, done), why the day stopped if it did, the last process's
+  outcome, today's rows per contract by kind with the first and last arrival, the day's
+  volume (`dayVolume`), how much of it has a price (`volumePlaced`, `placedShare`), how
+  much came merged (`mergedPackets`, `mergedVolume`, `mergedShare`), trades with no
+  delta (`unplacedTrades`), and the table's last 31 days on disk.
+- `GET /api/Dhan/trades/range?securityId=&from=&to=&maxRows=` (admin): every row after
+  `from` up to `to`, in arrival order, prices in rupees. Defaults: the last instrument
+  recorded, the last minute, 5,000 rows (at most 50,000). When `truncated`, read on from
+  `nextFromUtc`: a page never ends inside one frame's packets, so nothing is skipped.
+  At most a day per read.
+- `POST /api/Dhan/trades/rows` (service account): the recorder's rows. A batch that does
+  not validate is refused whole (400); a batch posted twice stores nothing the second
+  time.
+
+### What the API log says
+
+Once a minute, from the recorder:
+
+```
+[dhan-trades] [dhan-trades] NSE:NIFTY26DECFUT, last minute: 598 packet(s) (10.0 a second; 598 full, 0 quote,
+361 book only), 0.10 MB received; 237 row(s) (0 snapshot, 237 trade, 4.0 a second); volume 26,250
+placed, 41% of it in 52 packet(s) carrying more than their last trade (several trades in one delta);
+~0.06 MB stored (a 390-minute session at this rate ~92,430 rows, ~22 MB before compression);
+other 0, unknown 0; parse 0.014 ms a packet; 18,420 stored, 8 waiting; connects 1, reconnects 0
+```
+
+(numbers illustrative). Healthy: trade rows every minute from 09:15, `unknown 0`,
+`waiting` small, `reconnects 0`. A leg's end says `done: … packet(s) of the instrument
+(… row(s) …), … volume placed, … stored, 0 unstored`. A day that loses trades (refused,
+nothing sent, or a leg that kept failing) is said once to the System channel, "Trades
+not recorded".
+
+### Turning it on (server)
+
+1. In the server's `.env`: `DHAN_TRADES_ENABLED=true`. The next deploy regenerates
+   `appsettings.Local.json` with `"Dhan": { "Trades": { "Enabled": true } }`; the
+   setting is read every 15 s, so no restart is needed once it is there. Turning it off
+   stops a running recorder within 15 s. `Dhan:Trades:Underlying` (NIFTY) names the
+   future.
+2. The morning's Dhan instrument import must have run (it maps the futures' NSE_FNO
+   ids). The socket is the live market feed, on the data plan the live feed already
+   uses; nothing from the ₹999 plan is needed.
+3. Read the socket table above first: with the depth and closing-auction recorders
+   also on, four of the five sockets are in use from 15:28 to 15:42.
+
+### Verifying on the first live day
+
+1. At 09:01, `GET /api/Dhan/trades`: the leg `running: true` on the NIFTY near month,
+   `starts: 1`. In the API log, `first packet at 09:0x IST`.
+2. Between 09:00 and 09:15: did any `trade` rows come (the pre-open auction's trade)?
+   Note it here, in place of "has not been seen yet".
+3. Trade times: `TradeTimeUtc` within a second or two of `ReceivedUtc` on the rows of
+   a busy minute (`GET /api/Dhan/trades/range`). If they are empty, the trade time is
+   neither reading and `ltt_to_utc` needs a look.
+4. One minute's rows against the live feed's 1-minute bar of the future: the sum of
+   `volumeDelta` close to the bar's volume (the two bin by different clocks), and
+   every `price` inside the bar's high and low. A high or low the rows never reach is
+   a trade hidden inside a merged packet: worth noting how often.
+5. After 15:47, `mergedShare` and `placedShare` in `GET /api/Dhan/trades`: write them
+   here, with the packets a second from the minute lines, in place of the estimates.
+6. Two days later, `disk` shows the chunk compressed: put its sizes in the table above.
 
 ## US stocks at night (Global Stocks Live Feed)
 
@@ -1572,6 +1868,7 @@ recorder takes a socket at night only:
 | The live feed | 08:45 to the MCX close (23:30 or 23:55); `market-close.sh` stops it at 23:58 |
 | The closing-auction recorder | 15:28–15:42 |
 | The 200-level depth recorder | 09:13 to two minutes after the derivatives close |
+| The trades recorder for the footprint | 09:00 to two minutes after the derivatives close |
 | **This recorder** | 19:55–02:40 IST (18:55–01:40 in New York's summer) |
 
 So at most two are open at night (the live feed until the MCX close, and this one).
@@ -1968,7 +2265,7 @@ Where Dhan's answers differ from its documentation, the answers win.
 | Data APIs (history) | 5 requests/s, 100,000/day | paced to one call per 220 ms |
 | Market quote | 1 request/s, 1,000 instruments per call | paced to one per 1.1 s |
 | Option chain | documented: one request per 3 s per underlying and expiry, ten unique scrips in any 8 s; measured: about ten chain calls a minute per account ([F&O stock option chains](#how-it-shares-dhans-chain-limit)) | paced to one per 3.1 s; at most `ChainCallsPerRound` (10) a round, front-loaded; stock chains only in what the index chains leave, and only while the last `ChainWindowSeconds` (60) leave room |
-| Live feed | 5 connections, 5,000 instruments each, 100 per subscribe message; a sixth socket disconnects the oldest with 805 | enforced in the Python adapter; the closing-auction recorder adds one socket for 14 minutes and never reconnects after 805 |
+| Live feed | 5 connections, 5,000 instruments each, 100 per subscribe message; a sixth socket disconnects the oldest with 805 | enforced in the Python adapter; the closing-auction recorder adds one socket for 14 minutes, the trades recorder one all session (at most 10 connects a process); neither reconnects after 805 |
 | 200-level depth | 1 instrument per connection, inside the same 5 | the depth recorder holds one socket all session, at most 10 connects a process and 60 a day, none after 805 |
 | Orders (not built) | 10/s, static IP required | — |
 
@@ -2037,7 +2334,11 @@ is.
 | `Providers/Dhan/DhanDepth200.cs` | 200-level depth recorder, API side: the day's plan and the expiry-day roll (`DhanDepth200Schedule`), the day's state, the contracts, the store and the range read, the book rebuild (`DhanDepth200Book`) |
 | `Api/Services/DhanDepth200Scheduler.cs` | Starts `python -m market_data.live.dhan_depth` for each leg; the switch; the System message for a day that lost depth |
 | `market_data/live/dhan_depth.py`, `tests/test_dhan_depth.py` (Python engine) | The depth recorder: packet parser, the books and their changes, the socket rules, the minute line, exit codes |
-| `market_data/live/dhan_recording.py` (Python engine) | What the closing-auction and depth recorders share: the batch writer, the token, the one-process lock |
+| `Providers/Dhan/DhanTrades.cs` | Trades recorder, API side: the plan (the depth plan from 15 minutes before the open, `DhanTradesSchedule`), its own day's state, the command line, the store with its validation, the day's counts (volume placed, merged packets) and the range read |
+| `Api/Services/DhanTradesScheduler.cs` | Starts `python -m market_data.live.dhan_trades` for each leg; the switch; the System message for a day that lost trades |
+| `market_data/live/dhan_trades.py`, `tests/test_dhan_trades.py` (Python engine) | The trades recorder: frames into packets with the live feed's decoders, the change filter and volume delta (`Tape`), the trade time's reading (`TradeClock`), the socket rules, the minute line, exit codes |
+| `tests/AlgoTrading.UnitTests/DhanTradesTests.cs`, `tests/AlgoTrading.IntegrationTests/DhanTradesStoreTests.cs` | The plan from 09:00, the roll, holidays, retries, the command line, the switch and wiring, the recorder's JSON read as posted, the store's validation, counts and paging; on TimescaleDB, the hypertable and a compressed day |
+| `market_data/live/dhan_recording.py` (Python engine) | What the closing-auction, depth and trades recorders share: the batch writer, the token, the one-process lock |
 | `tests/AlgoTrading.UnitTests/DhanDepth200Tests.cs`, `tests/AlgoTrading.IntegrationTests/DhanDepth200StoreTests.cs` | The plan, the roll, holidays, retries, the command line, the contracts, the store, the rebuild; on TimescaleDB, the hypertable and a compressed day |
 | `Api/Controllers/DhanController.cs` | The endpoints above, and `GET`/`POST /api/Dhan/auto-sign-in` |
 | `tests/AlgoTrading.UnitTests/DhanConnectorTests.cs` | Rules pinned against real answers and master rows |

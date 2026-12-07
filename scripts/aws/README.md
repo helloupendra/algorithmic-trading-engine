@@ -103,7 +103,7 @@ Google Drive, outside AWS, refreshed every morning by `archive-to-drive.sh`:
 
 | What | On Drive | Kept |
 |---|---|---|
-| The database: every table but the raw ticks, with the data-protection keys (`backup-db-to-drive.sh`). Since 2 Dec 2026 the option chain in it starts at the first day the archive below does not hold (`migrate-db.sh dump --leave-archived`), so the dump is about 2.3 GB smaller; the 200-level depth (`dhan_depth200_updates`) and the US listings' minute bars (`dhan_global_bars`) are left to the archive the same way | `openfno-new:OpenFNO/database/algotrading-<stamp>.tar` | newest 30 |
+| The database: every table but the raw ticks, with the data-protection keys (`backup-db-to-drive.sh`). Since 2 Dec 2026 the option chain in it starts at the first day the archive below does not hold (`migrate-db.sh dump --leave-archived`), so the dump is about 2.3 GB smaller; the 200-level depth (`dhan_depth200_updates`), the US listings' minute bars (`dhan_global_bars`) and the NIFTY future's trades for the footprint (`dhan_trade_packets`) are left to the archive the same way | `openfno-new:OpenFNO/database/algotrading-<stamp>.tar` | newest 30 |
 | Raw ticks, chain snapshots, live bars, the runs' P&L minutes, the 200-level depth and the US minute bars, one folder per day (`archive_to_drive.py`) | `ARCHIVE_REMOTE/YYYY/MM/DD/` | all |
 | `.env`, `appsettings.Local.json`, `rclone.conf`, the tunnel token, the systemd units, the crontab, the pager, the broker's `.env` and database — encrypted (`backup-config-to-drive.sh`) | `openfno-new:OpenFNO/config/config-<stamp>.tar.enc` | newest 30 |
 | Code | GitHub: `algorithmic-trading-engine`, `openfno-broker` | — |

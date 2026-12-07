@@ -51,6 +51,15 @@ check "the depth recorder's switch is a boolean" \
 check "anything but true or false leaves it out" \
   '{}' \
   "$(dhan DHAN_DEPTH200_ENABLED=on)"
+check "the footprint trades recorder's switch is a boolean" \
+  '{"Trades": {"Enabled": true}}' \
+  "$(dhan DHAN_TRADES_ENABLED=True)"
+check "and false is kept, so appsettings can turn it off" \
+  '{"Trades": {"Enabled": false}}' \
+  "$(dhan DHAN_TRADES_ENABLED=false)"
+check "and anything but true or false leaves it out" \
+  '{}' \
+  "$(dhan DHAN_TRADES_ENABLED=1)"
 check "the US stocks recorder's switch is a boolean" \
   '{"Global": {"Enabled": true}}' \
   "$(dhan DHAN_GLOBAL_ENABLED=true)"
