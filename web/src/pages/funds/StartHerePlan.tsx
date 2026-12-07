@@ -469,6 +469,9 @@ function TypeSection({ t, typeId, byId, asOf }: { t: StartText; typeId: StartTyp
             </p>
           </>
         )}
+        <p className="sh-text sh-noprint">
+          <Link to={`/funds/types#${typeId}`}>{t.seeTypeDid}</Link>
+        </p>
       </div>
     </section>
   )

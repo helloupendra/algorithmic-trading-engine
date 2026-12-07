@@ -191,6 +191,7 @@ const en = {
   fallBackDays: (days: number) => (days === 1 ? 'It was back the next day.' : `It was back ${days} days later.`),
   fallNotBack: (day: string) => `It was not back at ₹1,00,000 by ${day}.`,
   didTitle: 'How this type did',
+  seeTypeDid: 'Why this type? See how it did',
   pastNote: 'Past, not promised.',
   middleFund: 'The middle fund: half the funds of this type did better than this, half did worse.',
   grewLine: (g5: string, g10: string) =>
@@ -477,6 +478,7 @@ const hi: StartText = {
   fallBackDays: (days: number) => (days === 1 ? 'Agle hi din woh wapas aa gaya.' : `${days} din baad woh wapas aa gaya.`),
   fallNotBack: (day: string) => `${day} tak woh ₹1,00,000 par wapas nahi aaya.`,
   didTitle: 'Is type ne pehle kaisa kiya',
+  seeTypeDid: 'Yeh type kyun? Dekhiye yeh kaisa raha',
   pastNote: 'Pichhla record hai, aage ka vaada nahi.',
   middleFund: 'Beech wala fund: is type ke aadhe funds ne isse behtar kiya, aadhon ne isse kam.',
   grewLine: (g5: string, g10: string) =>

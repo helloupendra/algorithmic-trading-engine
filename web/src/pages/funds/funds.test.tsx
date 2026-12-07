@@ -19,6 +19,7 @@ import { START_TEXT } from '../../lib/startHereText'
 import { FundsCalculatorsPage } from './FundsCalculatorsPage'
 import { FundsExplorerPage } from './FundsExplorerPage'
 import { FundsToolsPage } from './FundsToolsPage'
+import { FundTypesPage } from './FundTypesPage'
 import { StartHerePage } from './StartHerePage'
 import { PlanView } from './StartHerePlan'
 import { MF_NOT_ADVICE_LINE, MF_RISK_LINE } from './FundsDisclaimer'
@@ -47,6 +48,17 @@ const explore: MutualFundExplore = {
   sort: 'name',
   dir: 'asc',
   categories: [{ key: 'equity|large cap fund', label: 'Large Cap Fund (open-ended)', schemes: 2 }],
+  types: [
+    {
+      id: 'liquid',
+      name: 'Liquid Fund',
+      family: 'debt',
+      forBeginners: true,
+      schemes: 3,
+      amfiNames: ['Debt Scheme - Liquid Fund (open-ended)', 'Income/Debt Oriented Schemes - Liquid Fund (open-ended)'],
+    },
+    { id: 'large-cap', name: 'Large Cap Fund', family: 'equity', forBeginners: true, schemes: 2, amfiNames: ['Equity Scheme - Large Cap Fund (open-ended)'] },
+  ],
   notes: ['A rank is the place by past return. Sorting is a choice of column, not a recommendation.'],
   rows: [
     {
@@ -55,6 +67,7 @@ const explore: MutualFundExplore = {
       amc: 'Steady Mutual Fund',
       category: 'Large Cap Fund (open-ended)',
       categoryKey: 'equity|large cap fund',
+      typeId: 'large-cap',
       plan: 'direct',
       option: 'growth',
       lastNav: 101.2345,
@@ -84,6 +97,7 @@ const explore: MutualFundExplore = {
       amc: 'Steady Mutual Fund',
       category: 'Large Cap Fund (open-ended)',
       categoryKey: 'equity|large cap fund',
+      typeId: 'large-cap',
       plan: 'direct',
       option: 'idcw',
       lastNav: 21.5,
@@ -230,6 +244,10 @@ function typeStats(over: Partial<MutualFundTypeStats>): MutualFundTypeStats {
     quartile1_10yPct: 12.8,
     quartile3_10yPct: 13.5,
     typicalFall: null,
+    worstYearPct: null,
+    worstYearFunds: 0,
+    worstYearStart: null,
+    worstYearEnd: null,
     ...over,
   }
 }
@@ -411,5 +429,84 @@ describe("Start here's plan", () => {
     expect(html).toContain('Aapka plan')
     expect(html).toContain('Kab chahiye: 5+ saal')
     expect(html).toContain('Jan 2020 se Mar 2020 ke beech is type ka ek aam fund ₹1,00,000 se girkar ₹62,052 par aa gaya. Nov 2020 tak woh wapas aa gaya.')
+  })
+
+  it('links each type to its card on Fund types', () => {
+    const html = renderPlan(WORKED)
+    expect(html).toContain('href="/funds/types#index-nifty-50" data-discover="true">Why this type? See how it did</a>')
+    expect(html).toContain('href="/funds/types#liquid"')
+  })
+})
+
+// ---------- Fund types, and the explorer filtered by one ----------
+
+const typesWithYears: MutualFundTypes = {
+  ...fundTypes,
+  notes: ['Each figure is the median fund’s.'],
+  types: [
+    ...fundTypes.types.map((t) =>
+      t.id === 'index-nifty-50'
+        ? { ...t, family: 'other' as const, stats: { ...t.stats!, worstYearPct: -25.94, worstYearFunds: 9, worstYearStart: '2019-03-25', worstYearEnd: '2020-03-23' } }
+        : { ...t, stats: { ...t.stats!, worstYearPct: 3.21, worstYearFunds: 30, worstYearStart: '2021-03-01', worstYearEnd: '2022-03-01' } },
+    ),
+    { id: 'close-ended', name: 'Close-ended scheme (fixed term)', family: 'other', forBeginners: false, stats: null },
+  ],
+}
+
+describe('Fund types', () => {
+  const html = render('/funds/types', '/funds/types', <FundTypesPage />, (c) => c.setQueryData(['mutualFunds', 'types'], typesWithYears))
+
+  it('compares the types in a sortable table, 5-year growth highest first, with sentences written from the figures', () => {
+    expect(html).toContain('How each fund type did')
+    for (const head of ['Fund type', 'Avg yearly growth 5y', '10y', 'Worst year', 'Risk']) expect(html).toContain(`${head}<span class="ft-sort__arrow"`)
+    expect(html).toContain('aria-sort="descending"')
+    // Nifty 50 (9.55%) above Liquid (6.47%).
+    expect(html.indexOf('href="#index-nifty-50"')).toBeLessThan(html.indexOf('href="#liquid"'))
+    expect(html).toContain('−25.9%')
+    expect(html).toContain('Mar 2019 to Mar 2020')
+    expect(html).toContain('Very high')
+    expect(html).toContain(
+      'Over the last 5 years the middle Nifty 50 index fund grew fastest of these types, 9.6% a year, and the middle Liquid fund slowest, 6.5%.',
+    )
+    expect(html).toContain('The middle Liquid fund never lost money over any 12 months in a row since 2016: its worst 12 months still gained 3.2%.')
+  })
+
+  it('shows a card a type in four families, with its words, figures and funds', () => {
+    expect(html).toContain('Safe-ish, for money needed soon')
+    expect(html).toContain('Copies of an index, and other wrappers')
+    expect(html).toContain('id="liquid"')
+    expect(html).toContain('SEBI: Liquid fund')
+    expect(html).toContain('Lends for up to 91 days at a time')
+    expect(html).toContain('A few days to a year')
+    expect(html).toContain('href="/funds/explore?type=index-nifty-50&amp;plan=direct&amp;option=growth"')
+    expect(html).toContain('See its 26 direct growth funds')
+    expect(html).toContain('Biggest fall since 2016')
+    // Not for a beginner: on its card, but out of the comparison.
+    expect(html).toContain('id="close-ended"')
+    expect(html).not.toContain('href="#close-ended"')
+    expect(html).toContain('Not for someone new to funds')
+  })
+
+  it('says where its words come from, with both legal lines', () => {
+    expect(html).toContain('SEBI/HO/IMD/DF3/CIR/P/2017/114')
+    expect(html).toContain('Mutual Funds Sahi Hai')
+    expect(html).toContain('General education about kinds of funds, not advice for any one person.')
+    expect(html).toContain(MF_RISK_LINE)
+    expect(html).toContain(MF_NOT_ADVICE_LINE)
+  })
+
+  it('filters the explorer by a type, in families, with its AMFI names and its card above the list', () => {
+    const state = readExploreState(new URLSearchParams('type=liquid'))
+    const page = render('/funds/explore?type=liquid', '/funds/explore', <FundsExplorerPage />, (c) => {
+      c.setQueryData(['mutualFunds', 'explore', exploreQuery(state)], explore)
+      c.setQueryData(['mutualFunds', 'types'], typesWithYears)
+    })
+    expect(exploreQuery(state)).toContain('type=liquid')
+    expect(page).toContain('<optgroup label="Safe-ish, for money needed soon">')
+    expect(page).toContain('<option value="liquid" title="AMFI: Debt Scheme - Liquid Fund (open-ended); Income/Debt Oriented Schemes - Liquid Fund (open-ended)" selected="">Liquid fund (3)</option>')
+    expect(page).toContain('AMFI files these under: Debt Scheme - Liquid Fund (open-ended); Income/Debt Oriented Schemes - Liquid Fund (open-ended).')
+    expect(page).toContain('Lends for up to 91 days at a time')
+    // The table names the plain type, AMFI's category under it.
+    expect(page).toContain('Large cap fund<span class="cell-sub muted">Large Cap Fund (open-ended)</span>')
   })
 })

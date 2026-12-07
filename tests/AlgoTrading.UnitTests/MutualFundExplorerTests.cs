@@ -104,7 +104,8 @@ public class MutualFundExplorerTests
         string category = LargeCap, MutualFundSchemeStats? stats = null, string amc = "Alpha AMC")
     {
         var parsed = MutualFundCategories.Parse(category);
-        return new MutualFundExplorer.Entry(code, name, amc, $"INF{code:D9}", null, parsed.PeerName, parsed.PeerKey!, plan, option, 10m, AsOf, stats);
+        return new MutualFundExplorer.Entry(code, name, amc, $"INF{code:D9}", null, parsed.PeerName, parsed.PeerKey!, plan, option, 10m, AsOf, stats,
+            FundTypes.Of(category, name)?.Id);
     }
 
     private static MutualFundExplorer.Universe Universe(bool hasNewFigures = true) => new(
@@ -119,7 +120,8 @@ public class MutualFundExplorerTests
         AsOf, new DateTime(2026, 10, 30, 18, 8, 0, DateTimeKind.Utc), hasNewFigures);
 
     private static MutualFundExplorer.Query Ask(string sort = "name", bool descending = false, string? search = null, string? category = null,
-        string? plan = null, string? option = null, int skip = 0, int take = 50) => new(search, category, plan, option, sort, descending, skip, take);
+        string? plan = null, string? option = null, int skip = 0, int take = 50, string? type = null) =>
+        new(search, category, plan, option, sort, descending, skip, take, type);
 
     [Fact]
     public void A_return_sort_puts_schemes_without_the_figure_last_whichever_way_it_runs()
@@ -150,6 +152,41 @@ public class MutualFundExplorerTests
         Assert.Equal([3], MutualFundExplorer.Page(Universe(), Ask(search: "3")).Rows.Select(r => r.SchemeCode));
         Assert.Equal([5], MutualFundExplorer.Page(Universe(), Ask(search: "inf000000005")).Rows.Select(r => r.SchemeCode));
         Assert.Equal(5, MutualFundExplorer.Page(Universe(), Ask(search: "large cap")).Total);
+    }
+
+    [Fact]
+    public void The_type_filter_reads_both_amfi_spellings_as_one_type_and_lists_the_types_in_family_order()
+    {
+        const string renamedLiquid = "Open Ended Schemes(Income/Debt Oriented Schemes - Liquid Fund)";
+        var universe = Universe();
+        universe = universe with
+        {
+            Entries = [.. universe.Entries, Entry(7, "Delta Liquid - Direct - Growth", category: renamedLiquid, stats: Stats(7, r1: 0.068))],
+        };
+
+        var liquid = MutualFundExplorer.Page(universe, Ask(type: "liquid"));
+        Assert.Equal([6, 7], liquid.Rows.Select(r => r.SchemeCode));
+        Assert.All(liquid.Rows, r => Assert.Equal("liquid", r.TypeId));
+        Assert.Equal(5, MutualFundExplorer.Page(universe, Ask(type: "large-cap")).Total);
+        Assert.Empty(MutualFundExplorer.Page(universe, Ask(type: "small-cap")).Rows);
+
+        // Every type with schemes, debt before equity, with the AMFI names its schemes are filed under.
+        var types = liquid.Types;
+        Assert.Equal(["liquid", "large-cap"], types.Select(t => t.Id));
+        Assert.Equal((2, "debt"), (types[0].Schemes, types[0].Family));
+        Assert.Equal(2, types[0].AmfiNames.Count);
+        Assert.Contains(types[0].AmfiNames, n => n.Contains("Income/Debt Oriented Schemes - Liquid Fund", StringComparison.Ordinal));
+        Assert.Equal(5, types[1].Schemes);
+    }
+
+    [Fact]
+    public async Task An_unknown_type_is_refused()
+    {
+        await using var db = MutualFundReportJobsTests.Db();
+        using var cache = new MemoryCache(new MemoryCacheOptions());
+        var controller = MutualFundControllerFor(new MutualFundExplorer(db, cache));
+        var answer = await controller.Explore(null, null, null, null, null, null, 0, 50, "best-funds", default);
+        Assert.IsType<Microsoft.AspNetCore.Mvc.BadRequestObjectResult>(answer.Result);
     }
 
     [Fact]

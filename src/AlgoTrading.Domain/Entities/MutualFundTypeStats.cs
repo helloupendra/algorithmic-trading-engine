@@ -61,5 +61,16 @@ public class MutualFundTypeStats
     public DateOnly? TypicalFallTrough { get; set; }
     public DateOnly? TypicalFallRecovered { get; set; }
 
+    /// <summary>
+    /// The median of each fund's worst 12 months in a row since <see cref="WorstFallFrom"/> (the lowest change from a NAV
+    /// to the NAV a year later), among the <see cref="WorstYearFunds"/> funds with NAVs from before
+    /// <see cref="WorstFallAliveBefore"/>; a fraction, negative when the worst 12 months lost money. With the 12 months
+    /// of the fund nearest the median (the lower scheme code on a tie), so it can be told with its dates.
+    /// </summary>
+    public double? WorstYear { get; set; }
+    public int WorstYearFunds { get; set; }
+    public DateOnly? WorstYearStart { get; set; }
+    public DateOnly? WorstYearEnd { get; set; }
+
     public DateTime ComputedUtc { get; set; }
 }

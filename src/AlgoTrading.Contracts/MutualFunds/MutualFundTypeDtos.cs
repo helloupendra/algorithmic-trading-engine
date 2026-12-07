@@ -74,6 +74,17 @@ public class MutualFundTypeStatsDto
 
     /// <summary>The typical fund's own largest fall, with its dates; null when no fund of the type has one.</summary>
     public MutualFundTypicalFallDto? TypicalFall { get; set; }
+
+    /// <summary>
+    /// The median of each fund's worst 12 months in a row since <see cref="WorstFallFrom"/> (from a day's NAV to the NAV
+    /// a year later), among the <see cref="WorstYearFunds"/> funds with NAVs from before
+    /// <see cref="WorstFallAliveBefore"/>; negative when those 12 months lost money. With the start and end of the 12
+    /// months of the fund nearest the median.
+    /// </summary>
+    public double? WorstYearPct { get; set; }
+    public int WorstYearFunds { get; set; }
+    public DateOnly? WorstYearStart { get; set; }
+    public DateOnly? WorstYearEnd { get; set; }
 }
 
 /// <summary>

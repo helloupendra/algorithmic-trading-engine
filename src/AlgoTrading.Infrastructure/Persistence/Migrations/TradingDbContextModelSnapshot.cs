@@ -4836,6 +4836,18 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.Property<int>("WorstFallFunds")
                         .HasColumnType("integer");
 
+                    b.Property<double?>("WorstYear")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateOnly?>("WorstYearEnd")
+                        .HasColumnType("date");
+
+                    b.Property<int>("WorstYearFunds")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("WorstYearStart")
+                        .HasColumnType("date");
+
                     b.HasKey("TypeId");
 
                     b.ToTable("mf_type_stats", (string)null);

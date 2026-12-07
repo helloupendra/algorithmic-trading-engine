@@ -81,6 +81,7 @@ public sealed class MutualFundTypesService
                 "Each figure is the median fund's: the type's direct-plan, growth-option funds with a NAV on the day, half above it and half below.",
                 "Average yearly growth is the compound yearly rate (CAGR) over the period, from AMFI's NAVs; costs are already out of the NAV.",
                 $"The worst fall is each fund's largest drop from a high since {FundAnalytics.Day(FundTypeFigures.WorstFallFrom)}, the median of the funds that existed before {FundAnalytics.Day(FundTypeFigures.WorstFallAliveBefore)}, so each one went through the crash of March 2020.",
+                $"The worst year is each fund's worst 12 months in a row since {FundAnalytics.Day(FundTypeFigures.WorstFallFrom)} (from a day's NAV to the NAV a year later), the median of the same funds.",
                 "Past figures say what happened, not what will.",
             ],
         };
@@ -92,6 +93,10 @@ public sealed class MutualFundTypesService
     {
         Quartile1_10yPct = Pct(s.Quartile1_10y),
         Quartile3_10yPct = Pct(s.Quartile3_10y),
+        WorstYearPct = Pct(s.WorstYear),
+        WorstYearFunds = s.WorstYearFunds,
+        WorstYearStart = s.WorstYear is null ? null : s.WorstYearStart,
+        WorstYearEnd = s.WorstYear is null ? null : s.WorstYearEnd,
         TypicalFall = s is { TypicalFallScheme: { } code, TypicalFall: { } fall, TypicalFallPeak: { } peak, TypicalFallTrough: { } trough }
             ? new MutualFundTypicalFallDto
             {

@@ -839,6 +839,8 @@ export interface MutualFundExploreRow {
   /** The peer group's name ("Equity Scheme - Large Cap Fund"). */
   category: string
   categoryKey: string
+  /** The fund type ("liquid", "index-nifty-50"; fundTypes.ts); null for a category no type covers. */
+  typeId: string | null
   plan: string
   option: string
   lastNav: number | null
@@ -872,6 +874,16 @@ export interface MutualFundExploreCategory {
   schemes: number
 }
 
+/** A fund type the explorer's filter offers, with the AMFI category names its schemes are filed under. */
+export interface MutualFundExploreType {
+  id: string
+  name: string
+  family: 'debt' | 'hybrid' | 'equity' | 'other'
+  forBeginners: boolean
+  schemes: number
+  amfiNames: string[]
+}
+
 export interface MutualFundExplore {
   /** The NAV day the ranking's figures end on; null before the first ranking. */
   asOf: string | null
@@ -883,6 +895,7 @@ export interface MutualFundExplore {
   dir: string
   rows: MutualFundExploreRow[]
   categories: MutualFundExploreCategory[]
+  types: MutualFundExploreType[]
   notes: string[]
 }
 
@@ -903,6 +916,9 @@ export const EXPLORE_PAGE = 50
 /** The explorer's state, read from and written to the address so a view can be shared. */
 export interface ExploreState {
   search: string
+  /** A fund type's id (fundTypes.ts): the filter the explorer offers. */
+  type: string
+  /** An AMFI category key: the filter before fund types, kept so old addresses still work. */
   category: string
   plan: string
   option: string
@@ -921,6 +937,7 @@ export function readExploreState(params: URLSearchParams): ExploreState {
   const pick = (value: string | null, allowed: readonly string[]) => (value && allowed.includes(value) ? value : '')
   return {
     search: params.get('q') ?? '',
+    type: params.get('type') ?? '',
     category: params.get('category') ?? '',
     plan: pick(params.get('plan'), ['direct', 'regular']),
     option: pick(params.get('option'), ['growth', 'idcw']),
@@ -934,6 +951,7 @@ export function readExploreState(params: URLSearchParams): ExploreState {
 export function exploreParams(s: ExploreState): URLSearchParams {
   const p = new URLSearchParams()
   if (s.search.trim()) p.set('q', s.search.trim())
+  if (s.type) p.set('type', s.type)
   if (s.category) p.set('category', s.category)
   if (s.plan) p.set('plan', s.plan)
   if (s.option) p.set('option', s.option)
@@ -953,6 +971,7 @@ export function exploreDirection(s: Pick<ExploreState, 'sort' | 'dir'>): 'asc' |
 export function exploreQuery(s: ExploreState): string {
   const p = new URLSearchParams()
   if (s.search.trim()) p.set('search', s.search.trim())
+  if (s.type) p.set('type', s.type)
   if (s.category) p.set('category', s.category)
   if (s.plan) p.set('plan', s.plan)
   if (s.option) p.set('option', s.option)
@@ -1028,6 +1047,14 @@ export interface MutualFundTypeStats {
   quartile3_10yPct: number | null
   /** The typical fund's own largest fall with its dates; null when no fund of the type has one. */
   typicalFall: MutualFundTypicalFall | null
+  /**
+   * The median of each fund's worst 12 months in a row since 2016 (a NAV to the NAV a year later), negative when they
+   * lost money, with the 12 months of the fund nearest the median; null when not known.
+   */
+  worstYearPct: number | null
+  worstYearFunds: number
+  worstYearStart: string | null
+  worstYearEnd: string | null
 }
 
 /** Of the funds behind a type's worst fall, the one nearest the median, with the high, the low and the recovery. */
@@ -1289,11 +1316,13 @@ export function jobRequested(a: MutualFundAnalyticsCoverage, job: MutualFundJob)
  * do. The pages' own text is scanned for them (mutualFunds.test.ts), and a
  * written summary that carries one is not shown: the server checks it first,
  * and this is the second lock. "Highest", "lowest", "above" and "below" are
- * the words of fact the report uses instead.
+ * the words of fact the report uses instead. "Worst year" and "worst 12
+ * months" name a measured figure (a fund type's lowest change over 12 months
+ * in a row), not a verdict, so they pass where "the worst fund" does not.
  */
 // report-words:start
 const REPORT_WORD_PATTERN =
-  /\b(best|worst|top|top[\s-]picks?|stars?|ratings?|recommend(s|ed|ing|ation|ations)?|buy(s|ing)?|sell(s|ing)?|hold|avoid(s|ed|ing)?|should|consider(s|ed|ing)?|outperform(s|ed|ing|ance)?|underperform(s|ed|ing|ance)?)\b/gi
+  /\b(best|worst(?!\s+(?:year|12\s+months))|top|top[\s-]picks?|stars?|ratings?|recommend(s|ed|ing|ation|ations)?|buy(s|ing)?|sell(s|ing)?|hold|avoid(s|ed|ing)?|should|consider(s|ed|ing)?|outperform(s|ed|ing|ance)?|underperform(s|ed|ing|ance)?)\b/gi
 // report-words:end
 
 /** The ranking or advice words in a text, lower-cased, each once. */

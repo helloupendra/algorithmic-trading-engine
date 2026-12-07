@@ -22,9 +22,42 @@ public static class FundTypeFigures
     /// One fund's figures, fractions: its trailing CAGRs, volatility and worst fall with its dates (null when not known).
     /// </summary>
     public sealed record Fund(int SchemeCode, double? Return1y, double? Return3y, double? Return5y, double? Return10y, double? Volatility,
-        DrawdownResult? Fall)
+        DrawdownResult? Fall, WorstYear? Year = null)
     {
         public double? WorstFall => Fall?.MaxDrawdown;
+    }
+
+    /// <summary>A fund's worst 12 months in a row: the change (a fraction) from the NAV on <paramref name="Start"/> to the NAV on <paramref name="End"/>.</summary>
+    public sealed record WorstYear(double Return, DateOnly Start, DateOnly End);
+
+    /// <summary>
+    /// The fund's worst 12 months in a row since <see cref="WorstFallFrom"/>: for every NAV day at least a year after
+    /// the first NAV from then, the change from the last NAV on or before the same day a year earlier (within
+    /// <see cref="NavSeries.ToleranceDays"/>, so a gap in the history is not read as a year), and the lowest of those.
+    /// Null when the NAVs start on or after <see cref="WorstFallAliveBefore"/>, like the worst fall, or no year fits.
+    /// </summary>
+    /// <remarks>
+    /// "Worst year" in the fund-type table: what someone who put money in on the worst day and took it out a year later
+    /// got. A calendar year would hide a fall inside it (the Nifty 50 rose in 2020 after falling 38% in March).
+    /// </remarks>
+    public static WorstYear? WorstYearOf(NavSeries series)
+    {
+        if (series.IsEmpty || series.First >= WorstFallAliveBefore) return null;
+        int from = series.IndexOnOrAfter(WorstFallFrom);
+        if (from < 0) return null;
+        WorstYear? worst = null;
+        int start = from;
+        for (int end = from; end < series.Count; end++)
+        {
+            var yearAgo = series[end].Date.AddYears(-1);
+            if (yearAgo < series[from].Date) continue;
+            while (start + 1 < series.Count && series[start + 1].Date <= yearAgo) start++;
+            if (yearAgo.DayNumber - series[start].Date.DayNumber > NavSeries.ToleranceDays) continue;
+            double change = series[end].Value / series[start].Value - 1;
+            if (worst is null || change < worst.Return) worst = new WorstYear(change, series[start].Date, series[end].Date);
+        }
+
+        return worst;
     }
 
     /// <summary>
@@ -71,6 +104,11 @@ public static class FundTypeFigures
         var typical = medianFall is { } m
             ? funds.Where(f => f.Fall is not null).OrderBy(f => Math.Abs(f.Fall!.MaxDrawdown - m)).ThenBy(f => f.SchemeCode).First()
             : null;
+        var years = funds.Where(f => f.Year is not null).ToList();
+        double? medianYear = Median(years.Select(f => f.Year!.Return));
+        var typicalYear = medianYear is { } y
+            ? years.OrderBy(f => Math.Abs(f.Year!.Return - y)).ThenBy(f => f.SchemeCode).First().Year
+            : null;
         return new MutualFundTypeStats
         {
             TypeId = typeId,
@@ -98,6 +136,10 @@ public static class FundTypeFigures
             TypicalFallPeak = typical?.Fall?.Peak,
             TypicalFallTrough = typical?.Fall?.Trough,
             TypicalFallRecovered = typical?.Fall?.Recovery,
+            WorstYear = medianYear,
+            WorstYearFunds = years.Count,
+            WorstYearStart = typicalYear?.Start,
+            WorstYearEnd = typicalYear?.End,
             ComputedUtc = nowUtc,
         };
     }

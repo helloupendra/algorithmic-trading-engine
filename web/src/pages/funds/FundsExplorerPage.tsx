@@ -12,7 +12,8 @@
 
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useMutualFundExplore } from '../../lib/queries'
+import { useMutualFundExplore, useMutualFundTypes } from '../../lib/queries'
+import { FAMILIES, plainTypeName } from '../../lib/fundTypes'
 import { formatDateTime, formatNumber } from '../../lib/format'
 import { useDebounced } from '../../lib/useDebounced'
 import {
@@ -38,9 +39,11 @@ import {
   type ExploreState,
   type MutualFundExplore,
   type MutualFundExploreRow,
+  type MutualFundExploreType,
 } from '../../lib/mutualFunds'
 import { Panel, QueryBoundary } from '../../components/ui'
 import { IconX } from '../../components/icons'
+import { FundTypeCard } from './FundTypeCard'
 import { FundsDisclaimer } from './FundsDisclaimer'
 import '../data/data.css'
 import './funds.css'
@@ -112,8 +115,8 @@ function ExploreTable({
               <th scope="col" className="c">
                 Pick
               </th>
-              <th scope="col" className="col--wide">
-                Category
+              <th scope="col" className="col--wide" title="The fund type in plain words; AMFI's category name under it">
+                Type
               </th>
               {PERIODS.map((p) => (
                 <th
@@ -148,7 +151,7 @@ function ExploreTable({
                     <span className="cell-sub">
                       {row.amc || '—'} · {planLabel(row.plan)} · {optionLabel(row.option)}
                     </span>
-                    <span className="cell-sub col--phone">{row.category}</span>
+                    <span className="cell-sub col--phone">{plainTypeName(row.typeId, row.category)}</span>
                     {row.missing && <span className="cell-sub muted">No figures: see below the table</span>}
                     {row.navNote && <span className="cell-sub muted">A NAV jump: see below the table</span>}
                   </td>
@@ -162,7 +165,10 @@ function ExploreTable({
                       title={full ? `${MF_COMPARE_MAX} schemes picked already` : 'Pick to compare'}
                     />
                   </td>
-                  <td className="col--wide muted mf-wrap">{row.category}</td>
+                  <td className="col--wide mf-wrap">
+                    {plainTypeName(row.typeId, row.category)}
+                    {row.typeId && knownType(row.typeId) && <span className="cell-sub muted">{row.category}</span>}
+                  </td>
                   {PERIODS.map((p) => {
                     const f = periodFigures(row, p.years)
                     return (
@@ -206,6 +212,47 @@ function ExploreTable({
   )
 }
 
+/** True for a type the plain names know: its AMFI name then goes under the plain one. */
+function knownType(id: string): boolean {
+  return plainTypeName(id) !== ''
+}
+
+/**
+ * Under the filters: the chosen type's AMFI names in grey and its card (what it is, its risk, how it did), or the AMFI
+ * category an older address filtered by, with a way back to every type.
+ */
+function TypeFilterNote({
+  state,
+  types,
+  categoryLabel,
+  go,
+}: {
+  state: ExploreState
+  types: MutualFundExploreType[]
+  categoryLabel: string | undefined
+  go: (next: Partial<ExploreState>) => void
+}) {
+  const all = useMutualFundTypes()
+  const chosen = types.find((t) => t.id === state.type)
+  const full = all.data?.types.find((t) => t.id === state.type)
+  if (state.category && !state.type)
+    return (
+      <p className="mf-amfi">
+        Showing AMFI’s category {categoryLabel ?? state.category}.{' '}
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => go({ category: '' })}>
+          Show every fund type
+        </button>
+      </p>
+    )
+  if (!state.type) return null
+  return (
+    <>
+      {chosen && <p className="mf-amfi">AMFI files these under: {chosen.amfiNames.join('; ')}.</p>}
+      {full && <FundTypeCard type={full} compact />}
+    </>
+  )
+}
+
 export function FundsExplorerPage() {
   const [params, setParams] = useSearchParams()
   const state = readExploreState(params)
@@ -240,7 +287,7 @@ export function FundsExplorerPage() {
   const data = explore.data
   const pages = data ? Math.max(1, Math.ceil(data.total / EXPLORE_PAGE)) : 1
   const order = directionLabels(state.sort)
-  const filtered = Boolean(state.search.trim() || state.category || state.plan || state.option)
+  const filtered = Boolean(state.search.trim() || state.type || state.category || state.plan || state.option)
 
   return (
     <div className="page data-page funds-page">
@@ -299,14 +346,21 @@ export function FundsExplorerPage() {
             />
           </label>
           <label className="field">
-            <span className="field__label">Category</span>
-            <select className="field__input" value={state.category} onChange={(e) => go({ category: e.target.value })}>
-              <option value="">All categories</option>
-              {(data?.categories ?? []).map((c) => (
-                <option key={c.key} value={c.key}>
-                  {c.label} ({formatNumber(c.schemes)})
-                </option>
-              ))}
+            <span className="field__label">Fund type</span>
+            <select className="field__input" value={state.type} onChange={(e) => go({ type: e.target.value, category: '' })}>
+              <option value="">All fund types</option>
+              {FAMILIES.map((f) => {
+                const types = (data?.types ?? []).filter((t) => t.family === f.key)
+                return types.length === 0 ? null : (
+                  <optgroup key={f.key} label={f.title}>
+                    {types.map((t) => (
+                      <option key={t.id} value={t.id} title={`AMFI: ${t.amfiNames.join('; ')}`}>
+                        {plainTypeName(t.id, t.name)} ({formatNumber(t.schemes)})
+                      </option>
+                    ))}
+                  </optgroup>
+                )
+              })}
             </select>
           </label>
           <label className="field">
@@ -331,6 +385,8 @@ export function FundsExplorerPage() {
             </select>
           </label>
         </div>
+
+        <TypeFilterNote state={state} types={data?.types ?? []} categoryLabel={data?.categories.find((c) => c.key === state.category)?.label} go={go} />
 
         <QueryBoundary query={explore}>
           {(d) =>

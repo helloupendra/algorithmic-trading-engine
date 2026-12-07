@@ -397,6 +397,22 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         ],
       },
       {
+        // Every kind of fund SEBI allows, in plain words, with how each kind did (8 Dec).
+        key: 'types',
+        label: 'Fund types',
+        home: '/funds/types',
+        pages: [
+          {
+            label: 'Fund types',
+            to: '/funds/types',
+            keywords: [
+              'fund types', 'categories', 'sebi categories', 'liquid fund', 'debt fund', 'hybrid fund', 'equity fund', 'index fund',
+              'etf', 'large cap', 'small cap', 'elss', 'riskometer', 'worst year',
+            ],
+          },
+        ],
+      },
+      {
         key: 'tools',
         label: 'More tools',
         home: '/funds/tools',

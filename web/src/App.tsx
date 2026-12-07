@@ -66,6 +66,7 @@ const FundsExplorerPage = lazy(() => import('./pages/funds/FundsExplorerPage').t
 const FundsCalculatorsPage = lazy(() => import('./pages/funds/FundsCalculatorsPage').then((m) => ({ default: m.FundsCalculatorsPage })))
 const StartHerePage = lazy(() => import('./pages/funds/StartHerePage').then((m) => ({ default: m.StartHerePage })))
 const FundsToolsPage = lazy(() => import('./pages/funds/FundsToolsPage').then((m) => ({ default: m.FundsToolsPage })))
+const FundTypesPage = lazy(() => import('./pages/funds/FundTypesPage').then((m) => ({ default: m.FundTypesPage })))
 const ReplayPage = lazy(() => import('./pages/data/ReplayPage').then((m) => ({ default: m.ReplayPage })))
 const NotebookPage = lazy(() => import('./pages/notebook/NotebookPage').then((m) => ({ default: m.NotebookPage })))
 const WhiteboardPage = lazy(() => import('./pages/notebook/WhiteboardPage').then((m) => ({ default: m.WhiteboardPage })))
@@ -196,6 +197,7 @@ export default function App() {
                       calculators; facts and education only (docs/modules/mutual_funds_module.md). The named pages
                       come before :code so none is read as a scheme code. */}
                   <Route path="/funds" element={<StartHerePage />} />
+                  <Route path="/funds/types" element={<FundTypesPage />} />
                   <Route path="/funds/tools" element={<FundsToolsPage />} />
                   <Route path="/funds/explore" element={<FundsExplorerPage />} />
                   <Route path="/funds/compare" element={<MutualFundComparePage />} />

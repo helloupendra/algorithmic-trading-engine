@@ -30,6 +30,12 @@ public class MutualFundExploreResponse
     /// <summary>Every category among the active schemes, with how many there are, for the category filter.</summary>
     public List<MutualFundExploreCategoryDto> Categories { get; set; } = new();
 
+    /// <summary>
+    /// The fund types among the active schemes (one SEBI category however AMFI spells it; index funds by the index they
+    /// track), in four families, for the type filter.
+    /// </summary>
+    public List<MutualFundExploreTypeDto> Types { get; set; } = new();
+
     /// <summary>What the figures are and what is not shown, in plain words.</summary>
     public List<string> Notes { get; set; } = new();
 }
@@ -46,6 +52,9 @@ public class MutualFundExploreRowDto
 
     /// <summary>The category filter's key.</summary>
     public string CategoryKey { get; set; } = string.Empty;
+
+    /// <summary>The fund type ("liquid", "index-nifty-50"); null for a category no type covers yet.</summary>
+    public string? TypeId { get; set; }
 
     /// <summary>"direct", "regular" or "unknown".</summary>
     public string Plan { get; set; } = string.Empty;
@@ -98,4 +107,25 @@ public class MutualFundExploreCategoryDto
 
     /// <summary>Active growth and IDCW schemes in it.</summary>
     public int Schemes { get; set; }
+}
+
+/// <summary>A fund type the filter offers.</summary>
+public class MutualFundExploreTypeDto
+{
+    /// <summary>"liquid", "index-nifty-50".</summary>
+    public string Id { get; set; } = string.Empty;
+
+    /// <summary>SEBI's name: "Liquid Fund".</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>"debt", "hybrid", "equity" or "other".</summary>
+    public string Family { get; set; } = string.Empty;
+
+    public bool ForBeginners { get; set; }
+
+    /// <summary>Active growth and IDCW schemes of the type.</summary>
+    public int Schemes { get; set; }
+
+    /// <summary>The category names AMFI files the type's schemes under: "Debt Scheme - Liquid Fund (open-ended)" and its 2026 spelling.</summary>
+    public List<string> AmfiNames { get; set; } = new();
 }

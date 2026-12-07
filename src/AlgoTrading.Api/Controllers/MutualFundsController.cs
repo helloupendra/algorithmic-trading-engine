@@ -7,6 +7,7 @@ using AlgoTrading.Domain.Constants;
 using AlgoTrading.Infrastructure.Services;
 using AlgoTrading.Infrastructure.Services.MarketIntelligence;
 using AlgoTrading.Infrastructure.Services.MutualFunds;
+using AlgoTrading.Infrastructure.Services.MutualFunds.Analytics;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -93,7 +94,8 @@ public class MutualFundsController : ControllerBase
     /// <summary>
     /// The fund explorer: active growth and IDCW schemes whose name or AMC contains <paramref name="search"/> (or whose
     /// code or ISIN it is), in one <paramref name="category"/> (a key from the answer's categories), one
-    /// <paramref name="plan"/> (direct, regular) and one <paramref name="option"/> (growth, idcw), sorted by
+    /// <paramref name="plan"/> (direct, regular), one <paramref name="option"/> (growth, idcw) and one fund
+    /// <paramref name="type"/> (an id from the answer's types: one SEBI category however AMFI spells it), sorted by
     /// <paramref name="sort"/> (name, return1y, return3y, return5y, return10y, ter, volatility) in <paramref name="dir"/>
     /// (asc, desc; a return runs highest first and the rest lowest first unless told otherwise). Schemes without the
     /// figure come last. Past figures, from the nightly ranking; facts only.
@@ -101,7 +103,8 @@ public class MutualFundsController : ControllerBase
     [HttpGet("explore")]
     public async Task<ActionResult<MutualFundExploreResponse>> Explore([FromQuery] string? search, [FromQuery] string? category,
         [FromQuery] string? plan, [FromQuery] string? option, [FromQuery] string? sort, [FromQuery] string? dir,
-        [FromQuery] int skip = 0, [FromQuery] int take = MutualFundExplorer.DefaultTake, CancellationToken cancellationToken = default)
+        [FromQuery] int skip = 0, [FromQuery] int take = MutualFundExplorer.DefaultTake, [FromQuery] string? type = null,
+        CancellationToken cancellationToken = default)
     {
         string by = string.IsNullOrWhiteSpace(sort) ? "name" : sort.Trim().ToLowerInvariant();
         if (!MutualFundExplorer.Sorts.Contains(by))
@@ -121,8 +124,12 @@ public class MutualFundsController : ControllerBase
 
         // A return reads highest first, a cost or a swing lowest first, unless the reader turns it round.
         bool descending = way is null ? by.StartsWith("return", StringComparison.Ordinal) : way == "desc";
+        string? typeKey = Key(type);
+        if (typeKey is not null && FundTypes.Find(typeKey) is null)
+            return BadRequest(new { message = "type is a fund type's id from the answer's types, such as liquid or index-nifty-50." });
+
         var query = new MutualFundExplorer.Query(search, string.IsNullOrWhiteSpace(category) ? null : category.Trim(), planKey, optionKey,
-            by, descending, skip, take);
+            by, descending, skip, take, typeKey);
         return Ok(await _explorer.ExploreAsync(query, cancellationToken));
     }
 

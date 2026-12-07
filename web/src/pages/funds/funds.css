@@ -310,3 +310,63 @@
 .funds-tool:hover { border-color: var(--line-hover); background: var(--surface2); }
 .funds-tool b { font-size: 16px; font-weight: 650; }
 .funds-tool span { font-size: 14px; line-height: 1.5; color: var(--text-2); }
+
+/* Fund types (/funds/types): the comparison table, then a card a type in four families. */
+.ft-sentences { display: grid; gap: 6px; max-width: 820px; margin: 0 0 14px; padding-left: 20px; font-size: 15px; line-height: 1.55; color: var(--text); }
+.ft-table td .cell-sub { white-space: nowrap; }
+.ft-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+.ft-sort:hover,
+.ft-sort.is-active { color: var(--text-2); }
+.ft-sort__arrow { font-size: 10px; opacity: 0; }
+.ft-sort:hover .ft-sort__arrow,
+.ft-sort:focus-visible .ft-sort__arrow { opacity: 0.6; }
+.ft-sort.is-active .ft-sort__arrow { opacity: 1; }
+.ft-family { max-width: 820px; margin: 0 0 14px; font-size: 15px; line-height: 1.55; color: var(--text-2); }
+.ft-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.ft-card {
+  display: grid;
+  align-content: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  scroll-margin-top: calc(var(--topbar-h) + 16px);
+}
+.ft-card:target { border-color: var(--line-hover); box-shadow: 0 0 0 1px var(--line-hover); }
+.ft-card p { margin: 0; font-size: 14px; line-height: 1.55; }
+.ft-card__head { display: grid; gap: 2px; }
+.ft-card__head h3 { margin: 0; font-size: 16px; font-weight: 650; }
+.ft-card__sebi { font-size: 12px; color: var(--text-2); }
+.ft-card__who { color: var(--text-2); }
+.ft-card__facts,
+.ft-card__figures { display: grid; gap: 4px; margin: 0; font-size: 13px; }
+.ft-card__facts { grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); }
+.ft-card__facts div,
+.ft-card__figures div { display: grid; gap: 1px; min-width: 0; }
+.ft-card__facts dt,
+.ft-card__figures dt { color: var(--text-2); }
+.ft-card__facts dd,
+.ft-card__figures dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.ft-card__figures { padding-top: 8px; border-top: 1px solid var(--line); }
+.ft-card__foot { font-size: 13px; }
+.ft-card--compact { margin-bottom: 12px; }
+.mf-amfi { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-2); }
+@media (max-width: 640px) {
+  .ft-grid { grid-template-columns: 1fr; }
+  .ft-table th:first-child,
+  .ft-table td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
+}

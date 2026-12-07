@@ -62,13 +62,16 @@ public sealed class MutualFundExplorer
         string Option,
         decimal? LastNav,
         DateOnly? LastNavDate,
-        MutualFundSchemeStats? Stats);
+        MutualFundSchemeStats? Stats,
+        string? TypeId = null);
 
     /// <summary>Everything the explorer serves from: the schemes and when the ranking ran.</summary>
     public sealed record Universe(IReadOnlyList<Entry> Entries, DateOnly? AsOf, DateTime? ComputedUtc, bool HasNewFigures);
 
     /// <summary>The explorer's question, as the controller read it.</summary>
-    public sealed record Query(string? Search, string? Category, string? Plan, string? Option, string Sort, bool Descending, int Skip, int Take);
+    /// <remarks><paramref name="Type"/> is a fund type's id (<see cref="FundTypes"/>): one SEBI category however AMFI spells it.</remarks>
+    public sealed record Query(string? Search, string? Category, string? Plan, string? Option, string Sort, bool Descending, int Skip, int Take,
+        string? Type = null);
 
     /// <summary>The page asked for.</summary>
     public async Task<MutualFundExploreResponse> ExploreAsync(Query query, CancellationToken ct)
@@ -95,6 +98,7 @@ public sealed class MutualFundExplorer
         }
 
         if (!string.IsNullOrWhiteSpace(query.Category)) matching = matching.Where(e => e.CategoryKey == query.Category);
+        if (!string.IsNullOrWhiteSpace(query.Type)) matching = matching.Where(e => e.TypeId == query.Type);
         if (!string.IsNullOrWhiteSpace(query.Plan)) matching = matching.Where(e => e.Plan == query.Plan);
         if (!string.IsNullOrWhiteSpace(query.Option)) matching = matching.Where(e => e.Option == query.Option);
 
@@ -116,6 +120,7 @@ public sealed class MutualFundExplorer
                 .Select(g => new MutualFundExploreCategoryDto { Key = g.Key, Label = g.First().Category, Schemes = g.Count() })
                 .OrderBy(c => c.Label, StringComparer.OrdinalIgnoreCase)
                 .ToList(),
+            Types = Types(universe.Entries),
         };
 
         response.Notes.Add(universe.AsOf is { } day
@@ -129,6 +134,27 @@ public sealed class MutualFundExplorer
         response.Notes.Add("Assets under management (AUM) are not collected yet, so they are neither shown nor sortable.");
         response.Notes.Add("A rank is the scheme's place by that period's past return among schemes of the same category and plan. Sorting is a choice of column, not a recommendation.");
         return response;
+    }
+
+    /// <summary>
+    /// The fund types among the schemes, in <see cref="FundTypes.All"/>'s order (four families), each with its scheme count
+    /// and the category names AMFI files its schemes under.
+    /// </summary>
+    public static List<MutualFundExploreTypeDto> Types(IEnumerable<Entry> entries)
+    {
+        var byType = entries.Where(e => e.TypeId is not null).GroupBy(e => e.TypeId!, StringComparer.Ordinal).ToDictionary(g => g.Key, StringComparer.Ordinal);
+        return FundTypes.All
+            .Where(t => byType.ContainsKey(t.Id))
+            .Select(t => new MutualFundExploreTypeDto
+            {
+                Id = t.Id,
+                Name = t.Name,
+                Family = t.Family,
+                ForBeginners = t.ForBeginners,
+                Schemes = byType[t.Id].Count(),
+                AmfiNames = byType[t.Id].Select(e => e.Category).Distinct(StringComparer.Ordinal).Order(StringComparer.OrdinalIgnoreCase).ToList(),
+            })
+            .ToList();
     }
 
     private static IEnumerable<Entry> Sort(List<Entry> list, string sort, bool descending)
@@ -171,6 +197,7 @@ public sealed class MutualFundExplorer
             Amc = e.Amc,
             Category = e.Category,
             CategoryKey = e.CategoryKey,
+            TypeId = e.TypeId,
             Plan = e.Plan,
             Option = e.Option,
             LastNav = e.LastNav,
@@ -214,7 +241,7 @@ public sealed class MutualFundExplorer
             var category = MutualFundCategories.Parse(s.Category);
             string key = category.PeerKey ?? $"{category.Type}|{category.Name}".ToLowerInvariant();
             return new Entry(s.SchemeCode, s.SchemeName, s.Amc, s.IsinGrowth, s.IsinReinvest, category.PeerName, key, s.Plan, s.Option,
-                s.LastNav, s.LastNavDate, stats.GetValueOrDefault(s.SchemeCode));
+                s.LastNav, s.LastNavDate, stats.GetValueOrDefault(s.SchemeCode), FundTypes.Of(s.Category, s.SchemeName)?.Id);
         }).ToList();
 
         var first = stats.Values.FirstOrDefault();

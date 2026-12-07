@@ -223,6 +223,20 @@ public sealed class MutualFundTypesTests
     }
 
     [Fact]
+    public void The_console_describes_every_type_in_plain_words()
+    {
+        // web/src/lib/fundTypes.ts keys its words by type id; a type added here without words would show SEBI's name only.
+        string words = File.ReadAllText(Path.Combine(PortfolioTestKit.RepoRoot(), "web", "src", "lib", "fundTypes.ts"));
+        var missing = FundTypes.All.Select(t => t.Id)
+            .Where(id => !words.Contains($"\n  {Key(id)}: {{", StringComparison.Ordinal))
+            .ToList();
+        Assert.Empty(missing);
+
+        // A plain identifier is written bare, one with a dash in quotes: liquid, 'index-nifty-50'.
+        static string Key(string id) => id.Contains('-', StringComparison.Ordinal) ? $"'{id}'" : id;
+    }
+
+    [Fact]
     public void Every_type_id_is_unique_and_every_family_is_one_of_four()
     {
         Assert.Equal(FundTypes.All.Count, FundTypes.All.Select(t => t.Id).Distinct().Count());
@@ -372,6 +386,62 @@ public sealed class MutualFundTypesTests
 
         var young = Line(new DateOnly(2020, 6, 1), AsOf, _ => 120);
         Assert.Null(FundTypeFigures.WorstFall(young));
+    }
+
+    [Fact]
+    public void The_worst_year_is_the_lowest_change_over_12_months_in_a_row()
+    {
+        // Flat at 100, 75 from 24 Mar 2020 to 23 Mar 2021, then 130: the worst 12 months end on the low and start a year
+        // before it, at the old level: −25%.
+        static double Nav(DateOnly d) => d < new DateOnly(2020, 3, 24) ? 100 : d < new DateOnly(2021, 3, 24) ? 75 : 130;
+        var year = FundTypeFigures.WorstYearOf(Line(new DateOnly(2016, 1, 1), AsOf, Nav))!;
+        Assert.Equal(-0.25, year.Return, 10);
+        Assert.Equal((new DateOnly(2019, 3, 24), new DateOnly(2020, 3, 24)), (year.Start, year.End));
+
+        // A steady rise has a worst year too: its smallest gain, the last year's (the same rupees on a bigger base).
+        var from = new DateOnly(2016, 1, 1);
+        var rising = FundTypeFigures.WorstYearOf(Line(from, AsOf, d => 100 + 0.01 * (d.DayNumber - from.DayNumber)))!;
+        Assert.True(rising.Return > 0);
+        Assert.Equal(AsOf, rising.End);
+
+        // Like the worst fall, only funds that lived through March 2020; and less than a year of NAVs has none.
+        Assert.Null(FundTypeFigures.WorstYearOf(Line(new DateOnly(2020, 6, 1), AsOf, _ => 100)));
+        Assert.Null(FundTypeFigures.WorstYearOf(Line(new DateOnly(2019, 6, 1), new DateOnly(2020, 3, 1), _ => 100)));
+    }
+
+    [Fact]
+    public void A_gap_longer_than_a_week_is_not_read_as_a_year()
+    {
+        // 100 to 30 Jun 2018, no NAVs for 18 months, then 80 from 1 Jan 2020: the 20% between lies across the gap, and
+        // no NAV is within a week of a year before any day of 2020, so only the flat years either side count.
+        var points = new List<NavPoint>();
+        for (var d = new DateOnly(2016, 1, 1); d <= new DateOnly(2022, 12, 31); d = d.AddDays(1))
+        {
+            if (d > new DateOnly(2018, 6, 30) && d < new DateOnly(2020, 1, 1)) continue;
+            points.Add(new NavPoint(d, d < new DateOnly(2020, 1, 1) ? 100 : 80));
+        }
+
+        Assert.Equal(0, FundTypeFigures.WorstYearOf(new NavSeries(points))!.Return, 10);
+    }
+
+    [Fact]
+    public void A_types_worst_year_is_the_median_with_the_dates_of_the_fund_nearest_it()
+    {
+        var y = (double r, int day) => new FundTypeFigures.WorstYear(r, new DateOnly(2019, 3, day), new DateOnly(2020, 3, day));
+        var funds = new[]
+        {
+            new FundTypeFigures.Fund(1, null, null, null, null, null, null, y(-0.30, 20)),
+            new FundTypeFigures.Fund(2, null, null, null, null, null, null, y(-0.26, 23)),
+            new FundTypeFigures.Fund(3, null, null, null, null, null, null, y(-0.20, 24)),
+            new FundTypeFigures.Fund(4, null, null, null, null, null, null),
+        };
+
+        var row = FundTypeFigures.Compute("index-nifty-50", funds, AsOf, DateTime.UtcNow);
+
+        Assert.Equal(-0.26, row.WorstYear!.Value, 10);
+        Assert.Equal(3, row.WorstYearFunds);
+        Assert.Equal((new DateOnly(2019, 3, 23), new DateOnly(2020, 3, 23)), (row.WorstYearStart, row.WorstYearEnd));
+        Assert.Null(FundTypeFigures.Compute("liquid", [funds[3]], AsOf, DateTime.UtcNow).WorstYear);
     }
 
     [Fact]

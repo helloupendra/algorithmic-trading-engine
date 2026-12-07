@@ -175,7 +175,15 @@ lower scheme code on a tie), as `TypicalFallScheme`, `TypicalFall`,
 `TypicalFallPeak` (the first day at the high), `TypicalFallTrough` and
 `TypicalFallRecovered` (null when not back at the high yet), so Start here can
 say "from Jan 2020 to Mar 2020 a typical fund of this type fell from ₹1,00,000
-to ₹62,052, and was back by Nov 2020". Fractions. Written by the stats job in
+to ₹62,052, and was back by Nov 2020". Since 8 Dec 2026 also `WorstYear`: the
+median of each fund's worst 12 months in a row since 1 Jan 2016 (for every NAV
+day, the change from the last NAV on or before the same day a year earlier,
+within 7 days so a gap is not read as a year; the lowest of those), among the
+`WorstYearFunds` funds open before 1 Jul 2019, with `WorstYearStart` and
+`WorstYearEnd` of the fund nearest the median. It is the Fund types table's
+"Worst year": what money put in on the unluckiest day and taken out a year
+later did. A calendar year would hide a fall inside it (the Nifty 50 ended 2020
+up after falling 38% in March). Fractions. Written by the stats job in
 the same run and transaction as `mf_scheme_stats`, from the same checked NAVs
 (NAV jumps taken out); replaced each run. A percentile is Excel's
 PERCENTILE.INC (linear between the two nearest funds).
@@ -195,7 +203,7 @@ are admin-only.
 | --- | --- |
 | `GET api/MutualFunds/coverage` | Schemes and active schemes by plan, option, category and AMC; NAV rows (TimescaleDB's estimate above 2 million), first and last date, the newest full NAV day, the day due and how many business days behind; the last sync; the backfill. The desk checkup reads it. |
 | `GET api/MutualFunds/schemes?search=&plan=&option=&active=&take=` | Name or AMC containing the text (any case), or the exact code or ISIN; active first. `take` up to 200. |
-| `GET api/MutualFunds/explore?search=&category=&plan=&option=&sort=&dir=&skip=&take=` | The fund explorer: active growth and IDCW schemes, searched (name, AMC, code or ISIN), filtered by category key, plan (`direct`, `regular`) and option (`growth`, `idcw`), sorted by `name`, `return1y`, `return3y`, `return5y`, `return10y`, `ter` or `volatility` (`dir` `asc` or `desc`; a return runs highest first, the rest lowest first), schemes without the figure last; `take` up to 100. With every category and its count, and notes on what the figures are. See [The fund explorer](#the-fund-explorer). |
+| `GET api/MutualFunds/explore?search=&type=&category=&plan=&option=&sort=&dir=&skip=&take=` | The fund explorer: active growth and IDCW schemes, searched (name, AMC, code or ISIN), filtered by fund type (an id from `types`, both AMFI spellings as one; 400 for an unknown id), category key (kept for old addresses), plan (`direct`, `regular`) and option (`growth`, `idcw`), sorted by `name`, `return1y`, `return3y`, `return5y`, `return10y`, `ter` or `volatility` (`dir` `asc` or `desc`; a return runs highest first, the rest lowest first), schemes without the figure last; `take` up to 100. Each row carries its `typeId`. With every category and every fund type (in four families, with its count and the AMFI names its schemes are filed under), and notes on what the figures are. See [The fund explorer](#the-fund-explorer). |
 | `GET api/MutualFunds/{code}/nav?from=&to=` | One scheme's NAVs as AMFI publishes them, oldest first; dates `yyyy-MM-dd`, either may be left out. With `jumps`: the one-day changes in them that are not market moves, by the rule every return uses (see [NAV jumps](#nav-jumps-that-are-not-market-moves)). |
 | `POST api/MutualFunds/sync` | Runs the daily sync now and answers with its result. Admin-only. |
 | `POST api/MutualFunds/backfill?from=&maxWindows=&restart=` | Starts or resumes the history backfill. Admin-only. |
@@ -566,6 +574,16 @@ The type's figures are the median of its direct growth funds; a fund counts for
 a period when it has the whole period, so the 10-year median rests on fewer
 funds than the 1-year one and says how many.
 
+The console's words for each type (a plain name, what it is, who it is for, its
+usual risk and how long money usually stays in it) are in
+`web/src/lib/fundTypes.ts`, one entry per id; `MutualFundTypesTests` fails if
+a type has none. They follow SEBI's circular SEBI/HO/IMD/DF3/CIR/P/2017/114 of
+6 Oct 2017 and its later changes (multi cap 25% each from 2021, flexi cap) and
+AMFI's investor education. The usual risk is the riskometer's six steps in
+four (Low: Low and Low to Moderate; Medium: Moderate and Moderately High; High;
+Very high), labelled as the type's usual level: a fund's own riskometer is on
+its factsheet.
+
 ## The Mutual funds workspace (console)
 
 Since 7 Dec 2026 the console has a **Mutual funds** workspace for every
@@ -577,8 +595,9 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 | Page | URL | What it shows |
 | --- | --- | --- |
 | Start here | `/funds` | The first screen, for someone new to money: short questions, one a screen, with big buttons and a Back button (income, spending, a costly loan, emergency money and how much of it, when the money is needed, what the reader would do if ₹1,00,000 showed ₹70,000), "Your plan so far" filling in beside them, then a printable plan whose answers stay editable. English or Hinglish (the words in `web/src/lib/startHereText.ts`; the choice kept in the browser). The rule and the table are in `web/src/lib/startHere.ts` (below). |
+| Fund types | `/funds/types` | Every type in plain words. "How each fund type did": a table of the types for a beginner (close-ended, interval, life cycle and pre-2017 types left out), sortable by any column, 5-year growth highest first: avg yearly growth over 5 and 10 years, worst year (with its months) and usual risk; above it three or four sentences written from the figures (`typeSentences`: the fastest and slowest 5-year growth, the deepest and the mildest worst year, share funds against debt funds; a type with fewer than 3 funds over the period is left out of them). Then a card a type in four families (debt "Safe-ish, for money needed soon", hybrid, equity, other "Copies of an index, and other wrappers"): what it is, who it is for, usual risk, how long money usually stays, and its figures (median 1/3/5/10-year growth, the middle half over 5 years, the biggest fall since 2016, the worst year, volatility), with a link to its direct growth funds in the explorer. `/funds/types#liquid` lands on a card; Start here links each type in a plan there ("Why this type? See how it did"). Sources listed at the foot. |
 | More tools | `/funds/tools` | One link each to the explorer, compare, the calculators, the goal and the budget. |
-| Explore | `/funds/explore` | The explorer: search, category, plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Each row: past 1, 3, 5 and 10-year returns with the place among peers, volatility, TER and the latest NAV. Opens sorted by name. Ticks pick 2 to 4 schemes to compare. |
+| Explore | `/funds/explore` | The explorer: search, fund type (in `<optgroup>` families, the plain name with the count; the AMFI names it covers in a tooltip and in grey under the filters, and the type's card above the list), plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Each row: past 1, 3, 5 and 10-year returns with the place among peers, volatility, TER and the latest NAV. Opens sorted by name. Ticks pick 2 to 4 schemes to compare. |
 | A scheme's report | `/funds/{code}` | The fund report (above); a growth option links to the calculators with the scheme picked. Lit as More tools in the tab strip, like Explore, Compare and the calculators. |
 | Compare | `/funds/compare?codes=` | 2 to 4 reports side by side, in the order of the address. |
 | Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. A goal calculator: the monthly SIP a target needs in so many years at a yearly rate the reader assumes, with the same at 2 points either side. A budget helper: take-home pay less the month's expenses. |
