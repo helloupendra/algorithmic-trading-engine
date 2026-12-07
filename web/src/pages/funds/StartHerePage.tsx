@@ -11,15 +11,20 @@
  * says so, and mutualFunds.test.ts scans this page's words.
  */
 
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation } from 'react-router-dom'
 import { useMutualFundTypeFunds, useMutualFundTypes } from '../../lib/queries'
 import { formatInrWhole } from '../../lib/format'
 import { readAmount } from '../../lib/fundCalc'
-import { reportHref, type MutualFundType } from '../../lib/mutualFunds'
+import { reportHref, tidyName, type MutualFundType } from '../../lib/mutualFunds'
 import {
   HORIZON_YEARS,
+  asksReaction,
+  emergencyFor,
+  questionCount,
+  digitsBefore,
   explorerAddress,
+  groupDigits,
   growthRate,
   lowestOfLakh,
   planFor,
@@ -45,7 +50,6 @@ const PREVIOUS: Partial<Record<Step, Step>> = {
   emergency: 'spending',
   horizon: 'emergency',
   reaction: 'horizon',
-  plan: 'reaction',
   stop: 'spending',
 }
 
@@ -77,29 +81,43 @@ function Choice({ label, example, picked, onPick }: { label: string; example?: s
   )
 }
 
+/** "Why we ask: …", the small line under every question. */
+function WhyWeAsk({ t, why }: { t: StartText; why: string }) {
+  return (
+    <p className="sh-why">
+      <b>{t.whyAsk}</b> {why}
+    </p>
+  )
+}
+
 function Screen({
   t,
   step,
+  total,
   question,
-  help,
+  why,
+  context,
   onBack,
   children,
 }: {
   t: StartText
   step: Step
+  total: number
   question: string
-  help?: string
+  why?: string
+  context?: string
   onBack?: () => void
   children: ReactNode
 }) {
   const n = QUESTIONS.indexOf(step) + 1
   return (
     <section className="sh-card" aria-labelledby="sh-question">
-      {n > 0 && <p className="sh-step">{t.questionOf(n, QUESTIONS.length)}</p>}
+      {context && <p className="sh-context">{context}</p>}
+      {n > 0 && <p className="sh-step">{t.questionOf(n, total)}</p>}
       <h2 id="sh-question" className="sh-q">
         {question}
       </h2>
-      {help && <p className="sh-help">{help}</p>}
+      {why && <WhyWeAsk t={t} why={why} />}
       {children}
       {onBack && (
         <div className="sh-nav">
@@ -115,8 +133,11 @@ function Screen({
 function AmountQuestion({
   t,
   step,
+  total,
   question,
+  why,
   help,
+  example,
   text,
   onText,
   onBack,
@@ -125,8 +146,11 @@ function AmountQuestion({
 }: {
   t: StartText
   step: Step
+  total: number
   question: string
+  why: string
   help: string
+  example: string
   text: string
   onText: (v: string) => void
   onBack?: () => void
@@ -135,16 +159,30 @@ function AmountQuestion({
 }) {
   const amount = readAmount(text)
   const ok = amount != null && (step === 'spending' ? amount >= 0 : amount > 0)
+
+  // The box groups the digits as they are typed (35000 → 35,000); the caret
+  // stays after the same digit it was after, not at the end.
+  const input = useRef<HTMLInputElement>(null)
+  const caret = useRef<number | null>(null)
+  useLayoutEffect(() => {
+    const el = input.current
+    if (caret.current == null || !el) return
+    let pos = 0
+    for (let seen = 0; pos < el.value.length && seen < caret.current; pos++) if (/\d/.test(el.value[pos])) seen++
+    caret.current = null
+    el.setSelectionRange(pos, pos)
+  }, [text])
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (ok) onNext()
   }
   return (
     <section className="sh-card" aria-labelledby="sh-question">
-      <p className="sh-step">{t.questionOf(QUESTIONS.indexOf(step) + 1, QUESTIONS.length)}</p>
+      <p className="sh-step">{t.questionOf(QUESTIONS.indexOf(step) + 1, total)}</p>
       <h2 id="sh-question" className="sh-q">
         {question}
       </h2>
+      <WhyWeAsk t={t} why={why} />
       <p className="sh-help">{help}</p>
       <form className="sh-form" onSubmit={submit}>
         <label className="sh-amount-field">
@@ -155,9 +193,13 @@ function AmountQuestion({
             className="field__input sh-amount"
             inputMode="numeric"
             autoFocus
+            ref={input}
             value={text}
-            onChange={(e) => onText(e.target.value)}
-            placeholder="50,000"
+            onChange={(e) => {
+              caret.current = digitsBefore(e.target.value, e.target.selectionStart)
+              onText(groupDigits(e.target.value))
+            }}
+            placeholder={example}
             aria-label={`${question} (${t.rupeesPerMonth})`}
             aria-invalid={text.trim() !== '' && !ok}
           />
@@ -170,10 +212,15 @@ function AmountQuestion({
               {t.back}
             </button>
           )}
-          <button type="submit" className="btn btn--primary sh-btn" disabled={!ok}>
+          <button type="submit" className="btn btn--primary sh-btn" disabled={!ok} aria-describedby={ok ? undefined : 'sh-to-go-on'}>
             {t.next}
           </button>
         </div>
+        {!ok && text.trim() === '' && (
+          <p id="sh-to-go-on" className="sh-muted">
+            {t.typeToGoOn}
+          </p>
+        )}
       </form>
     </section>
   )
@@ -229,13 +276,21 @@ function TypeFunds({ t, typeId }: { t: StartText; typeId: StartTypeId }) {
                   <tbody>
                     {d.rows.map((r, i) => (
                       <tr key={r.schemeCode}>
-                        <td className="mf-wrap">
-                          <Link to={reportHref(r.schemeCode)}>{r.schemeName}</Link>
+                        <td className="mf-wrap sh-fund">
+                          <Link to={reportHref(r.schemeCode)} title={r.schemeName}>
+                            {tidyName(r.schemeName)}
+                          </Link>
                           {i === 0 && r.terPct != null && <span className="sh-tag">{t.lowestCost}</span>}
                         </td>
-                        <td className="r num">{r.terPct == null ? t.notKnown : `${r.terPct.toFixed(2)}%`}</td>
-                        <td className="r num">{r.return5yPct == null ? t.notKnown : pct(r.return5yPct)}</td>
-                        <td className="r num">{t.years(r.ageYears)}</td>
+                        <td className="r num" data-label={t.colCost}>
+                          {r.terPct == null ? t.notKnown : `${r.terPct.toFixed(2)}%`}
+                        </td>
+                        <td className="r num" data-label={t.colGrowth}>
+                          {r.return5yPct == null ? t.notKnown : pct(r.return5yPct)}
+                        </td>
+                        <td className="r num" data-label={t.colAge}>
+                          {t.years(r.ageYears)}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -445,7 +500,9 @@ export function StartHerePage() {
 
   const income = readAmount(incomeText) ?? 0
   const spending = readAmount(spendingText) ?? 0
-  const back = () => setStep((s) => PREVIOUS[s] ?? 'income')
+  // Question 5 is skipped for money needed within 3 years: the plan's Back goes to question 4 then.
+  const total = questionCount(horizon)
+  const back = () => setStep((s) => (s === 'plan' ? (horizon && !asksReaction(horizon) ? 'horizon' : 'reaction') : (PREVIOUS[s] ?? 'income')))
   const again = () => {
     setIncomeText('')
     setSpendingText('')
@@ -455,8 +512,8 @@ export function StartHerePage() {
     setStep('income')
   }
   const plan =
-    emergency && horizon && reaction
-      ? planFor({ income, spending, emergency, horizon, reaction })
+    emergency && horizon && (reaction || !asksReaction(horizon))
+      ? planFor({ income, spending, emergency, horizon, reaction: reaction ?? 'wait' })
       : planFor({
           income,
           spending,
@@ -473,8 +530,11 @@ export function StartHerePage() {
         <AmountQuestion
           t={t}
           step="income"
+          total={total}
           question={t.q1}
+          why={t.q1Why}
           help={t.q1Help}
+          example={t.q1Example}
           text={incomeText}
           onText={setIncomeText}
           onNext={() => setStep('spending')}
@@ -486,8 +546,11 @@ export function StartHerePage() {
         <AmountQuestion
           t={t}
           step="spending"
+          total={total}
           question={t.q2}
+          why={t.q2Why}
           help={t.q2Help}
+          example={t.q2Example}
           text={spendingText}
           onText={setSpendingText}
           onBack={back}
@@ -505,6 +568,7 @@ export function StartHerePage() {
         <Screen
           t={t}
           step="stop"
+          total={total}
           question={plan.kind === 'stop' && plan.reason === 'too-little' ? t.tinyTitle(formatInrWhole(Math.max(0, surplus))) : t.stopTitle}
           onBack={back}
         >
@@ -520,7 +584,7 @@ export function StartHerePage() {
       break
     case 'emergency':
       body = (
-        <Screen t={t} step="emergency" question={t.q3} onBack={back}>
+        <Screen t={t} step="emergency" total={total} question={t.q3} why={t.q3Why} onBack={back}>
           <div className="sh-choices">
             {(
               [
@@ -545,7 +609,15 @@ export function StartHerePage() {
       break
     case 'horizon':
       body = (
-        <Screen t={t} step="horizon" question={t.q4} onBack={back}>
+        <Screen
+          t={t}
+          step="horizon"
+          total={total}
+          question={t.q4}
+          why={t.q4Why}
+          context={emergency && emergencyFor(spending, emergency).met ? t.q4Ready : t.q4NotReady}
+          onBack={back}
+        >
           <div className="sh-choices">
             {(
               [
@@ -562,7 +634,7 @@ export function StartHerePage() {
                 picked={horizon === key}
                 onPick={() => {
                   setHorizon(key)
-                  setStep('reaction')
+                  setStep(asksReaction(key) ? 'reaction' : 'plan')
                 }}
               />
             ))}
@@ -572,7 +644,7 @@ export function StartHerePage() {
       break
     case 'reaction':
       body = (
-        <Screen t={t} step="reaction" question={t.q5} onBack={back}>
+        <Screen t={t} step="reaction" total={total} question={t.q5} why={t.q5Why} onBack={back}>
           <div className="sh-choices">
             {(
               [

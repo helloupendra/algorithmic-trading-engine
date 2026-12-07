@@ -783,6 +783,39 @@ export function compareHref(codes: readonly number[]): string {
   return `/funds/compare?codes=${codes.join(',')}`
 }
 
+/** Words AMFI writes in capitals that are names in their own right, kept as they are by tidyName. */
+const NAME_ACRONYMS = new Set(
+  (
+    'AAA ABSL AMC ASEAN BFSI BNP BOI BSE CPSE CRISIL DSP ELSS EQQQ ESG ETF FANG FMCG FMP FOF FTSE HDFC HFC HSBC IBX ICICI ' +
+    'IDBI IDCW IDFC IPO ITI LIC MNC MSCI NASDAQ NBFC NSE NYSE PGIM PSE PSU REIT SBI SDL TRI USA UTI'
+  ).split(' '),
+)
+/** Joining words, written small inside a name ("Fund of Fund"). */
+const NAME_SMALL_WORDS = new Set(['and', 'at', 'by', 'for', 'in', 'of', 'on', 'the', 'to'])
+
+/**
+ * A scheme name for display: a word AMFI writes all in capitals is written
+ * with a capital first letter ("BANDHAN LIQUID Fund" → "Bandhan Liquid
+ * Fund"), and a joining word small ("FUND OF FUND" → "Fund of Fund"). Kept
+ * as they are: the acronyms above (and their plurals, "REITS" → "REITs"),
+ * Roman numerals ("Series II"), and other two-letter words ("IT", "MF").
+ * Words already in mixed case are left alone. The name as AMFI writes it
+ * stays the link's title.
+ */
+export function tidyName(name: string): string {
+  let first = true
+  return name.replace(/[A-Za-z]+/g, (word) => {
+    const isFirst = first
+    first = false
+    if (word !== word.toUpperCase()) return word
+    const lower = word.toLowerCase()
+    if (!isFirst && NAME_SMALL_WORDS.has(lower)) return lower
+    if (word.length <= 2 || NAME_ACRONYMS.has(word) || /^[IVXL]+$/.test(word)) return word
+    if (word.endsWith('S') && NAME_ACRONYMS.has(word.slice(0, -1))) return `${word.slice(0, -1)}s`
+    return word[0] + lower.slice(1)
+  })
+}
+
 export function reportHref(code: number): string {
   return `/funds/${code}`
 }

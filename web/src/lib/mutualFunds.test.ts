@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  tidyName,
   backfillSummary,
   calculatorHref,
   categoryPosition,
@@ -78,6 +79,31 @@ const backfill = (over: Partial<MutualFundBackfill> = {}): MutualFundBackfill =>
   startedUtc: null,
   updatedUtc: null,
   ...over,
+})
+
+describe('tidyName', () => {
+  it.each([
+    ['BANDHAN LIQUID Fund', 'Bandhan Liquid Fund'],
+    ['BARODA BNP PARIBAS LIQUID FUND', 'Baroda BNP Paribas Liquid Fund'],
+    ['SBI NIFTY INDEX FUND', 'SBI Nifty Index Fund'],
+    ['ICICI Prudential Nifty 50 Index Fund', 'ICICI Prudential Nifty 50 Index Fund'],
+    ['HDFC Balanced Advantage Fund', 'HDFC Balanced Advantage Fund'],
+    ['UTI NIFTY 50 ETF', 'UTI Nifty 50 ETF'],
+    ['DSP NIFTY SDL PLUS G-SEC JUN 2028 30:70 INDEX FUND', 'DSP Nifty SDL Plus G-Sec Jun 2028 30:70 Index Fund'],
+    ['Aditya Birla Sun Life CRISIL IBX AAA Jun 2026 Index Fund', 'Aditya Birla Sun Life CRISIL IBX AAA Jun 2026 Index Fund'],
+    ['Mirae Asset NYSE FANG+ ETF', 'Mirae Asset NYSE FANG+ ETF'],
+    ['LIC MF Fixed Maturity Plan Series II', 'LIC MF Fixed Maturity Plan Series II'],
+    ['ICICI PRUDENTIAL ASSET ALLOCATOR FUND OF FUND (FOF)', 'ICICI Prudential Asset Allocator Fund of Fund (FOF)'],
+    ['BHARAT BOND ETF - APRIL 2030', 'Bharat Bond ETF - April 2030'],
+    ['EMBASSY OFFICE PARKS REITS FOF', 'Embassy Office Parks REITs FOF'],
+    ['SBI NIFTY IT INDEX FUND', 'SBI Nifty IT Index Fund'],
+    ['UTI FIXED TERM INCOME FUND SERIES XXXVI-IV', 'UTI Fixed Term Income Fund Series XXXVI-IV'],
+    ['Navi Nifty 50 Index Fund', 'Navi Nifty 50 Index Fund'],
+    ['360 ONE ELSS Tax Saver Nifty 50 Index Fund', '360 One ELSS Tax Saver Nifty 50 Index Fund'],
+    ['JM Liquid Fund', 'JM Liquid Fund'],
+  ])('%s → %s', (amfi, shown) => {
+    expect(tidyName(amfi)).toBe(shown)
+  })
 })
 
 describe('formatDay', () => {

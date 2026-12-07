@@ -2,7 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import {
   EMERGENCIES,
+  asksReaction,
+  digitsBefore,
+  emergencyFor,
   explorerAddress,
+  groupDigits,
   HORIZONS,
   REACTIONS,
   fundTypeFor,
@@ -10,6 +14,7 @@ import {
   lowestOfLakh,
   planFor,
   planGrowth,
+  questionCount,
   roundTo100,
   sipGrowth,
   type Emergency,
@@ -274,5 +279,68 @@ describe('an old explorer address under /funds', () => {
   it("leaves Start here's own address alone", () => {
     expect(explorerAddress('')).toBeNull()
     expect(explorerAddress('?utm_source=x')).toBeNull()
+  })
+})
+
+describe('an amount box groups its digits as they are typed', () => {
+  it.each([
+    ['', ''],
+    ['3', '3'],
+    ['35000', '35,000'],
+    ['150000', '1,50,000'],
+    ['1,50,0000', '15,00,000'],
+    ['₹ 50,000', '50,000'],
+    ['0', '0'],
+    ['007', '7'],
+    ['12.5', '125'],
+    ['abc', ''],
+    ['1234567890123456', '1,23,45,67,89,012'],
+  ])('%j → %j', (typed, shown) => {
+    expect(groupDigits(typed)).toBe(shown)
+  })
+
+  it('keeps the caret after the same digit', () => {
+    // "35,0|00" with a digit typed: 4 digits before the caret.
+    expect(digitsBefore('35,09|00'.replace('|', ''), 5)).toBe(4)
+    expect(digitsBefore('1,50,000', null)).toBe(6)
+    expect(digitsBefore('', 0)).toBe(0)
+  })
+})
+
+describe('question 5 is asked only when it changes the type', () => {
+  it.each([
+    ['within-1y', false, 4],
+    ['1-3y', false, 4],
+    ['3-5y', true, 5],
+    ['5y-plus', true, 5],
+  ] as const)('%s: asked %s, %s questions', (horizon, asked, count) => {
+    expect(asksReaction(horizon)).toBe(asked)
+    expect(questionCount(horizon)).toBe(count)
+    // Where it is not asked, every answer gives the same type.
+    if (!asked) expect(new Set(REACTIONS.map((r) => fundTypeFor(horizon, r))).size).toBe(1)
+    else expect(new Set(REACTIONS.map((r) => fundTypeFor(horizon, r))).size).toBe(2)
+  })
+
+  it('counts 5 before question 4 is answered', () => {
+    expect(questionCount(null)).toBe(5)
+  })
+})
+
+describe('the line that opens question 4 follows the emergency money', () => {
+  it('is "not ready" for none and some, "ready" for 6 months or more', () => {
+    expect(emergencyFor(35_000, 'none')).toEqual({ target: 210_000, held: 0, met: false })
+    expect(emergencyFor(35_000, 'some')).toEqual({ target: 210_000, held: 105_000, met: false })
+    expect(emergencyFor(35_000, 'enough')).toEqual({ target: 210_000, held: 210_000, met: true })
+  })
+
+  it('is "ready" when nothing is spent, so nothing needs keeping aside', () => {
+    expect(emergencyFor(0, 'none').met).toBe(true)
+  })
+
+  it('agrees with the plan', () => {
+    for (const e of EMERGENCIES) {
+      const p = plan({ income: 50_000, spending: 35_000, emergency: e, horizon: '5y-plus', reaction: 'wait' })
+      expect(p.emergencyMet).toBe(emergencyFor(35_000, e).met)
+    }
   })
 })

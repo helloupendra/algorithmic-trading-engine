@@ -38,9 +38,15 @@ const en = {
   typeAmount: 'Type an amount in rupees, like 50,000.',
 
   q1: 'How much money comes into your bank each month?',
+  whyAsk: 'Why we ask:',
   q1Help: 'Your take-home pay or income, after tax. A rough number is fine.',
+  q1Why: 'So we know how much is left each month.',
+  q1Example: 'e.g. 50,000',
   q2: 'How much do you spend each month? Rent, food, EMIs, bills, everything.',
   q2Help: 'Add up everything that goes out in a normal month.',
+  q2Why: 'So we know how much is left each month.',
+  q2Example: 'e.g. 30,000',
+  typeToGoOn: 'Type an amount to go on.',
   savesAbout: (x: string) => `So you save about ${x} a month.`,
 
   stopTitle: 'Right now nothing is left over to invest.',
@@ -55,11 +61,16 @@ const en = {
   stopAgain: 'When money is left over each month, come back and start again.',
 
   q3: 'Do you have money kept aside for emergencies, like a job loss or a hospital bill?',
+  q3Why: 'Emergency money comes first. Without it, a job loss or a hospital bill forces you to take money out of your funds at a bad time.',
   q3None: 'None',
   q3Some: 'Some, less than 6 months of spending',
   q3Enough: '6 months of spending or more',
 
   q4: 'What is this money for, and when will you need it?',
+  q4Why: 'The time decides the fund type: money needed soon must not be in shares.',
+  q4NotReady:
+    "Since you don't have 6 months of spending kept aside, half of what you can invest first builds your emergency money in a liquid fund. The next questions are for the other half.",
+  q4Ready: 'Your emergency money is ready, so everything you can invest goes to your goal.',
   q4Within1: 'Within 1 year',
   q4Within1Example: 'A phone, a trip',
   q4OneToThree: '1 to 3 years',
@@ -70,6 +81,7 @@ const en = {
   q4FivePlusExample: "Retirement, a child's education",
 
   q5: 'Say you put in ₹1,00,000 and for a few months it shows ₹70,000. What would you do?',
+  q5Why: 'This shows how much up-and-down you can live with; it decides the type for long-term money.',
   q5Out: 'Take my money out',
   q5Wait: 'Wait for it to come back',
   q5More: 'Put in more',
@@ -227,9 +239,15 @@ const hi: StartText = {
   typeAmount: 'Rupaye mein amount likhiye, jaise 50,000.',
 
   q1: 'Har mahine aapke bank mein kitna paisa aata hai?',
+  whyAsk: 'Kyun pooch rahe hain:',
   q1Help: 'Tax ke baad haath mein aane wali salary ya kamaai. Andaaza bhi chalega.',
+  q1Why: 'Taaki pata chale ki har mahine kitna bachta hai.',
+  q1Example: 'jaise 50,000',
   q2: 'Har mahine aap kitna kharch karte hain? Kiraya, khaana, EMI, bills, sab kuch.',
   q2Help: 'Ek normal mahine mein jo bhi paisa jaata hai, sab jodiye.',
+  q2Why: 'Taaki pata chale ki har mahine kitna bachta hai.',
+  q2Example: 'jaise 30,000',
+  typeToGoOn: 'Aage badhne ke liye amount likhiye.',
   savesAbout: (x: string) => `Matlab aap har mahine lagbhag ${x} bachaate hain.`,
 
   stopTitle: 'Abhi invest karne ke liye kuch nahi bachta.',
@@ -244,11 +262,16 @@ const hi: StartText = {
   stopAgain: 'Jab har mahine kuch paisa bachne lage, tab wapas aakar phir se shuru kijiye.',
 
   q3: 'Kya aapke paas emergency ke liye paisa alag rakha hai, jaise naukri chhootne ya hospital ke bill ke liye?',
+  q3Why: 'Emergency ka paisa sabse pehle. Iske bina naukri jaane ya hospital ke bill par aapko galat samay par funds se paisa nikaalna padta hai.',
   q3None: 'Bilkul nahi',
   q3Some: 'Thoda, 6 mahine ke kharch se kam',
   q3Enough: '6 mahine ke kharch jitna ya usse zyada',
 
   q4: 'Yeh paisa kis kaam ke liye hai, aur kab chahiye?',
+  q4Why: 'Samay se fund ka type tay hota hai: jaldi chahiye wala paisa shares mein nahi hona chahiye.',
+  q4NotReady:
+    'Aapke paas 6 mahine ka kharcha alag nahi hai, isliye lagane layak paise ka aadha hissa pehle Liquid fund mein emergency paisa banayega. Agle sawaal baaki aadhe ke liye hain.',
+  q4Ready: 'Aapka emergency paisa ready hai, isliye poora paisa aapke goal mein jayega.',
   q4Within1: '1 saal ke andar',
   q4Within1Example: 'Phone, trip',
   q4OneToThree: '1 se 3 saal',
@@ -259,6 +282,7 @@ const hi: StartText = {
   q4FivePlusExample: 'Retirement, bachche ki padhaai',
 
   q5: 'Maan lijiye aapne ₹1,00,000 daale aur kuch mahine tak woh ₹70,000 dikhata hai. Aap kya karenge?',
+  q5Why: 'Isse pata chalta hai ki aap kitna upar-neeche seh sakte hain; lambe samay ke paise ka type isi se tay hota hai.',
   q5Out: 'Paisa nikaal lena',
   q5Wait: 'Wapas aane ka intezaar karna',
   q5More: 'Aur paisa daalna',

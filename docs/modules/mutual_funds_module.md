@@ -603,6 +603,14 @@ How Start here works it out, the same for every reader:
   `startHere.test.ts` runs all 36 answers and the 12 type combinations, and
   `startHereText.test.ts` checks the two languages have the same keys.
 
+Each question says why it is asked. Question 4 opens with what the emergency
+money answer means for the rest (half goes to emergency money first, or all of
+it to the goal). Question 5 is asked only for money kept 3 years or more, the
+only answers where it changes the type; otherwise the plan follows question 4
+and the count reads "4 of 4". Amount boxes group the digits as they are typed
+(35,000; 1,50,000). Fund names AMFI writes in capitals are shown with capital
+first letters, acronyms (SBI, HDFC, ETF, ...) kept (`tidyName`).
+
 An old explorer address (`/funds?search=…`, `category`, `plan`, `option`,
 `sort`, `dir`, `page`) opens `/funds/explore` with the same words.
 

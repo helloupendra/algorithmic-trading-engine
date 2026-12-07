@@ -68,6 +68,40 @@ export function explorerAddress(search: string): string | null {
   return EXPLORER_PARAMS.some((k) => params.has(k)) ? `/funds/explore${search.startsWith('?') ? search : `?${search}`}` : null
 }
 
+const GROUPING = new Intl.NumberFormat('en-IN', { maximumFractionDigits: 0 })
+
+/**
+ * An amount box's text with the digits grouped the Indian way as they are
+ * typed: "35000" → "35,000", "150000" → "1,50,000". Anything but digits is
+ * dropped (rupees here are whole), leading zeros too, and at most 12 digits
+ * are kept. "" stays "".
+ */
+export function groupDigits(text: string): string {
+  const digits = text
+    .replace(/\D/g, '')
+    .replace(/^0+(?=\d)/, '')
+    .slice(0, 12)
+  return digits === '' ? '' : GROUPING.format(Number(digits))
+}
+
+/** How many digits come before the caret, so it can be put back after the same digit once the text is regrouped. */
+export function digitsBefore(text: string, caret: number | null): number {
+  return (text.slice(0, caret ?? text.length).match(/\d/g) ?? []).length
+}
+
+/**
+ * Question 5 (what the reader would do after a fall) changes the fund type
+ * only for money kept 3 years or more (fundTypeFor), so it is asked only then.
+ */
+export function asksReaction(horizon: Horizon): boolean {
+  return horizon === '3-5y' || horizon === '5y-plus'
+}
+
+/** How many questions the reader answers: 4 once question 4's answer makes question 5 moot, else 5. */
+export function questionCount(horizon: Horizon | null): 4 | 5 {
+  return horizon != null && !asksReaction(horizon) ? 4 : 5
+}
+
 /** Rupees to the nearest ₹100. */
 export function roundTo100(rupees: number): number {
   return Math.round(rupees / 100) * 100
@@ -81,6 +115,18 @@ export const EMERGENCY_MONTHS = 6
 export const SOME_EMERGENCY_MONTHS = 3
 /** While the emergency money is being built, this share of what is invested goes to it. */
 export const EMERGENCY_SHARE = 0.5
+
+/**
+ * Emergency money: the target (6 months of spending), what counts as kept
+ * aside already ("some" is 3 months), and whether that is enough. Question 4
+ * opens with a line that depends on it.
+ */
+export function emergencyFor(spending: number, emergency: Emergency): { target: number; held: number; met: boolean } {
+  const monthly = Math.max(0, spending)
+  const target = roundTo100(EMERGENCY_MONTHS * monthly)
+  const held = emergency === 'enough' ? target : emergency === 'some' ? roundTo100(SOME_EMERGENCY_MONTHS * monthly) : 0
+  return { target, held, met: target - held <= 0 }
+}
 
 export interface PlanInput {
   income: number
@@ -155,10 +201,7 @@ export function planFor(input: PlanInput): PlanResult {
   const investable = roundTo100(surplus * (1 - BANK_SHARE))
   if (investable < 100) return { kind: 'stop', reason: 'too-little', surplus }
 
-  const spending = Math.max(0, input.spending)
-  const emergencyTarget = roundTo100(EMERGENCY_MONTHS * spending)
-  const emergencyHeld = input.emergency === 'enough' ? emergencyTarget : input.emergency === 'some' ? roundTo100(SOME_EMERGENCY_MONTHS * spending) : 0
-  const emergencyMet = emergencyTarget - emergencyHeld <= 0
+  const { target: emergencyTarget, held: emergencyHeld, met: emergencyMet } = emergencyFor(input.spending, input.emergency)
   const goalType = fundTypeFor(input.horizon, input.reaction)
   const base = {
     kind: 'plan' as const,
