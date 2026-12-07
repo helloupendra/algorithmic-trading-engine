@@ -1597,6 +1597,46 @@ public class DhanController : ControllerBase
     }
 
     /// <summary>
+    /// The five-year backfill of the F&amp;O stocks' 1-minute candles and expired
+    /// options: what it is doing, the window it has reached, rows stored, the
+    /// requests it has used today against its share, the measured bytes per
+    /// stored row, and the days left at that share.
+    /// </summary>
+    [HttpGet("stock-backfill")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public IActionResult StockBackfill(
+        [FromServices] DhanStockBackfillState state,
+        [FromServices] DhanRateGate gate,
+        [FromServices] IOptionsMonitor<DhanSettings> settings)
+    {
+        var s = settings.CurrentValue;
+        return Ok(new
+        {
+            enabled = s.StockBackfill.Enabled,
+            quietIst = new { from = s.StockBackfill.QuietFromIst, until = s.StockBackfill.QuietUntilIst },
+            progress = state.View(s.StockBackfill.RequestsPerDay, gate.Today(), s.DataRequestsPerDay),
+        });
+    }
+
+    /// <summary>Pauses the backfill after the requests in flight, until resumed; kept across restarts.</summary>
+    [HttpPost("stock-backfill/pause")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> PauseStockBackfill([FromServices] DhanStockBackfillStore store, CancellationToken cancellationToken)
+    {
+        await store.SetPausedAsync(true, $"paused by {User.Identity?.Name ?? "an admin"}", cancellationToken);
+        return Ok(new { paused = true, message = "Stops after the units in flight; POST /api/Dhan/stock-backfill/resume to go on." });
+    }
+
+    /// <summary>Lets a paused backfill go on at its next check (within a minute), off-hours.</summary>
+    [HttpPost("stock-backfill/resume")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> ResumeStockBackfill([FromServices] DhanStockBackfillStore store, CancellationToken cancellationToken)
+    {
+        await store.SetPausedAsync(false, $"resumed by {User.Identity?.Name ?? "an admin"}", cancellationToken);
+        return Ok(new { paused = false });
+    }
+
+    /// <summary>
     /// What option_history_bars holds for an underlying: per series, the days
     /// stored as runs of consecutive weekdays, so any missing trading day (or
     /// holiday) shows as a break.

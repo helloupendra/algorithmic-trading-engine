@@ -47,10 +47,12 @@ public sealed record DhanRollingSeries(
 /// <item>Intervals 1, 5, 15 and 60 answer; 25 is refused (DH-905) despite the
 /// documentation.</item>
 /// <item>Data begins in August 2020 (2020-08-03 answers, July 2020 is empty).</item>
-/// <item>One day per request. It answered 30 days in one request in September
-/// 2026, as documented then; on 2026-12-06 NIFTY ATM CE for 17 Sep alone answered
-/// 385 one-minute bars, while 18–19 Sep, 21–22 Sep and 17–23 Sep were each
-/// refused with DH-905.</item>
+/// <item>At most two calendar days per request, toDate included. It answered 30
+/// days in one request in September 2026, as documented then; on 2026-12-06 NIFTY
+/// ATM CE for 17 Sep alone answered 385 one-minute bars, while longer ranges were
+/// refused with DH-905. On 2026-12-07, 17 to 18 Sep (toDate inclusive) answered
+/// 770 bars, both days, and 3 to 5 Nov 2025 was refused. The importer asks one
+/// day with toDate the next day, inside that limit.</item>
 /// <item>BSE underlyings (SENSEX 51, BANKEX 69) need <c>BSE_FNO</c>; asked under
 /// <c>NSE_FNO</c> or <c>IDX_I</c> they answer 200 with empty arrays.</item>
 /// <item>Bars coarser than a minute are built from minutes that can belong to
@@ -63,7 +65,7 @@ public static class DhanRollingOptions
 {
     public const string Path = "/charts/rollingoption";
 
-    /// <summary>Days per request: one, since Dhan refuses a longer range with DH-905 (6 Dec 2026).</summary>
+    /// <summary>Days per request: one, sent as that day to the next, since Dhan refuses more than two calendar days with DH-905 (Dec 2026).</summary>
     public const int WindowDays = 1;
 
     /// <summary>Index options answer up to ten strikes either side of the money.</summary>

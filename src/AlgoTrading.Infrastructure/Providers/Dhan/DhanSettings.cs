@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace AlgoTrading.Infrastructure.Providers.Dhan;
 
 /// <summary>
@@ -100,6 +102,9 @@ public class DhanSettings
 
     /// <summary>The evening's import of the day's index option minutes into option_history_bars.</summary>
     public DhanOptionHistoryDailySettings OptionHistoryDaily { get; set; } = new();
+
+    /// <summary>The five-year backfill of F&amp;O stock minutes and their expired options.</summary>
+    public DhanStockBackfillSettings StockBackfill { get; set; } = new();
 
     /// <summary>
     /// Dhan's data-API quota per account per day (requests). Work that can wait,
@@ -216,6 +221,59 @@ public class DhanOptionHistoryDailySettings
     public int CatchUpDays { get; set; } = 10;
 
     public IReadOnlyList<string> UnderlyingList => DhanSettingsLists.Split(Underlyings);
+}
+
+/// <summary>"Dhan:StockBackfill" in configuration.</summary>
+public class DhanStockBackfillSettings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_STOCK_BACKFILL_ENABLED=true in .env on the
+    /// server). Read on every check, and paused or resumed from the console
+    /// without a restart (POST /api/Dhan/stock-backfill/pause and /resume).
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// How far back: Dhan keeps five years of minute history, counted back from
+    /// today, so the oldest day it serves moves forward a day every day.
+    /// </summary>
+    public int Years { get; set; } = 5;
+
+    /// <summary>Comma-separated expiry codes: 1 is the nearest monthly expiry, 2 the next.</summary>
+    public string ExpiryCodes { get; set; } = "1,2";
+
+    /// <summary>Strikes each side of the money; Dhan serves ATM-3 to ATM+3 for stock options.</summary>
+    public int StrikesEachSide { get; set; } = DhanStockOptionHistory.MaxStrikeOffset;
+
+    /// <summary>Also the stocks' own 1-minute candles into <c>candles</c>, before the options.</summary>
+    public bool Candles { get; set; } = true;
+
+    /// <summary>
+    /// The backfill's own Dhan data requests per IST day, at most. The account's
+    /// quota is 100,000 a day and the desk needs the rest: the morning warm-ups,
+    /// the session's history calls, the evening bar pull (about 10,000) and the
+    /// index option import.
+    /// </summary>
+    public int RequestsPerDay { get; set; } = 60_000;
+
+    /// <summary>
+    /// On a trading day no request from this time (IST) until <see cref="QuietUntilIst"/>,
+    /// nor from 45 minutes before a session opens until 15 minutes after it closes.
+    /// </summary>
+    public TimeSpan QuietFromIst { get; set; } = new(8, 30, 0);
+
+    public TimeSpan QuietUntilIst { get; set; } = new(16, 0, 0);
+
+    /// <summary>Units fetched side by side. Every request still waits its turn at the rate gate, behind the desk's own.</summary>
+    public int Lanes { get; set; } = 2;
+
+    public IReadOnlyList<int> ExpiryCodeList =>
+        DhanSettingsLists.Split(ExpiryCodes)
+            .Select(c => int.TryParse(c, NumberStyles.Integer, CultureInfo.InvariantCulture, out int n) ? n : 0)
+            .Where(n => n is >= 1 and <= 3)
+            .Distinct()
+            .Order()
+            .ToList();
 }
 
 /// <summary>"Dhan:News" in configuration.</summary>

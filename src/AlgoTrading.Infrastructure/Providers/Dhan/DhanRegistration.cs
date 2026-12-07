@@ -47,6 +47,10 @@ public static class DhanRegistration
                 s.Technical.Enabled = technical;
             if (bool.TryParse(configuration["DHAN_COMPANY_INFO_ENABLED"], out bool companyInfo) && section.GetSection("CompanyInfo")["Enabled"] is null)
                 s.CompanyInfo.Enabled = companyInfo;
+            if (bool.TryParse(configuration["DHAN_STOCK_BACKFILL_ENABLED"], out bool backfill) && section.GetSection("StockBackfill")["Enabled"] is null)
+                s.StockBackfill.Enabled = backfill;
+            if (int.TryParse(configuration["DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY"], out int perDay) && perDay > 0 && section.GetSection("StockBackfill")["RequestsPerDay"] is null)
+                s.StockBackfill.RequestsPerDay = perDay;
         });
 
         catalog.Add(DhanProvider.Descriptor);
@@ -170,6 +174,13 @@ public static class DhanRegistration
         // queue, so the Strategy Lab's history stays current; off unless
         // Dhan:OptionHistoryDaily:Enabled.
         services.AddHostedService<DhanOptionHistoryDailyWorker>();
+
+        // The five-year backfill of the F&O stocks' minutes and expired options:
+        // off-hours, behind the desk's own calls at the rate gate, resumed from
+        // system_settings after a restart; off unless Dhan:StockBackfill:Enabled.
+        services.AddSingleton<DhanStockBackfillState>();
+        services.AddScoped<DhanStockBackfillStore>();
+        services.AddHostedService<DhanStockBackfillWorker>();
 
         return services;
     }

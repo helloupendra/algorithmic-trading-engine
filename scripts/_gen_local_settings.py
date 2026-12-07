@@ -206,6 +206,18 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
         value = env.get(key, "").strip().lower()
         if value in ("true", "false"):
             dhan[section] = {"Enabled": value == "true"}
+    # The five-year backfill of the F&O stocks' minutes and expired options
+    # (outside market hours, behind the desk's own Dhan calls), and its daily
+    # share of the account's 100,000 data requests.
+    backfill: dict = {}
+    value = env.get("DHAN_STOCK_BACKFILL_ENABLED", "").strip().lower()
+    if value in ("true", "false"):
+        backfill["Enabled"] = value == "true"
+    per_day = env.get("DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY", "").strip()
+    if per_day.isdigit() and int(per_day) > 0:
+        backfill["RequestsPerDay"] = int(per_day)
+    if backfill:
+        dhan["StockBackfill"] = backfill
     return dhan
 
 

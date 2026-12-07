@@ -81,6 +81,12 @@ check "so are the technical cross-check and the company info snapshot" \
 check "and the evening's index option import" \
   '{"OptionHistoryDaily": {"Enabled": true}}' \
   "$(dhan DHAN_OPTION_HISTORY_DAILY_ENABLED=true)"
+check "and the stock backfill with its daily share" \
+  '{"StockBackfill": {"Enabled": true, "RequestsPerDay": 75000}}' \
+  "$(dhan DHAN_STOCK_BACKFILL_ENABLED=true DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY=75000)"
+check "a share that is not a positive number is left out" \
+  '{"StockBackfill": {"Enabled": false}}' \
+  "$(dhan DHAN_STOCK_BACKFILL_ENABLED=False DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY=lots)"
 
 echo "Portfolio section"
 portfolio() {  # key=value ... -> the Portfolio section as sorted JSON
