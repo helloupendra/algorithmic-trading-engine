@@ -115,11 +115,6 @@ function CompareTable({ data }: { data: MutualFundCompare }) {
         </p>
       </Panel>
 
-      {data.disclaimer && (
-        <p className="mf-disclaimer" role="note">
-          {data.disclaimer}
-        </p>
-      )}
     </>
   )
 }

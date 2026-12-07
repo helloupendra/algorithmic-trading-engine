@@ -328,7 +328,7 @@ export function FundsExplorerPage() {
           <p className="page__subtitle">
             Every active scheme AMFI lists, with its past returns, its place among funds of its type, its volatility,
             its cost and its latest NAV. Open a scheme for its full report, or tick {MF_COMPARE_MIN} to {MF_COMPARE_MAX} to
-            compare them. Past returns say what happened, not what will.
+            compare them.
           </p>
         </div>
         <Link className="btn btn--ghost btn--sm" to="/funds/calculators">

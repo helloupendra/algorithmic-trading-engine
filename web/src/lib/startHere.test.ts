@@ -7,6 +7,7 @@ import {
   HORIZONS,
   NO_ANSWERS,
   REACTIONS,
+  answersFromState,
   asksReaction,
   digitsBefore,
   emergencyContext,
@@ -19,6 +20,7 @@ import {
   growthRate,
   lowestOfLakh,
   monthStartBefore,
+  openingScreen,
   planFor,
   planGrowth,
   planInputOf,
@@ -28,6 +30,7 @@ import {
   replayPlan,
   roundTo100,
   screenAfter,
+  startHereState,
   screenBefore,
   sipGrowth,
   stopsAfterSpending,
@@ -690,6 +693,31 @@ describe('an old explorer address under /funds', () => {
   it("leaves Start here's own address alone", () => {
     expect(explorerAddress('')).toBeNull()
     expect(explorerAddress('?utm_source=x')).toBeNull()
+  })
+})
+
+describe("the budget helper's link into Start here", () => {
+  it('hands over questions 1 and 2 in the link state, in whole rupees, never in the address', () => {
+    const state = startHereState(80_000.4, 52_499.6)
+    expect(state).toEqual({ startHere: { income: 80_000, spending: 52_500 } })
+    expect(answersFromState(state)).toEqual({ ...NO_ANSWERS, income: 80_000, spending: 52_500 })
+    expect(startHereState(50_000, -10).startHere.spending).toBe(0)
+  })
+
+  it('opens Start here on the first question still to answer', () => {
+    expect(openingScreen(answersFromState(startHereState(80_000, 50_000)))).toBe('debt')
+    expect(openingScreen({ ...NO_ANSWERS, income: 80_000 })).toBe('spending')
+    expect(openingScreen(NO_ANSWERS)).toBe('income')
+    // Less than the smallest SIP left: the kind stop screen, as when the reader types it.
+    expect(openingScreen(answersFromState(startHereState(30_000, 29_800)))).toBe('stop')
+  })
+
+  it('ignores a state that is not its own, or amounts that cannot be', () => {
+    for (const s of [null, undefined, 'x', {}, { startHere: null }, { startHere: { income: 0, spending: 0 } }, { startHere: { income: -5, spending: 0 } },
+      { startHere: { income: '80000', spending: 0 } }, { startHere: { income: Number.NaN, spending: 0 } }, { startHere: { income: 1e13, spending: 0 } }])
+      expect(answersFromState(s)).toEqual(NO_ANSWERS)
+    expect(answersFromState({ startHere: { income: 80_000, spending: -1 } })).toEqual({ ...NO_ANSWERS, income: 80_000 })
+    expect(answersFromState({ startHere: { income: 80_000 } })).toEqual({ ...NO_ANSWERS, income: 80_000 })
   })
 })
 

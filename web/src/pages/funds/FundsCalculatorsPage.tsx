@@ -3,18 +3,21 @@
  *
  * - a monthly SIP or a lump sum worked out on a scheme's real past NAVs from a
  *   day the reader picks (lib/fundCalc.ts), with the value line, a year-end
- *   table and XIRR or CAGR;
- * - the monthly SIP a goal needs at a yearly rate the reader assumes;
- * - a take-home budget: pay less the month's expenses.
+ *   table and XIRR or CAGR; an example scheme until the reader picks one;
+ * - the monthly SIP a goal needs at a fund type's past yearly growth (the
+ *   middle fund's, from the nightly ranking) or a rate the reader types;
+ * - a take-home budget: pay less the month's expenses, with a link that
+ *   carries both into Start here's first two questions.
  *
- * Arithmetic and past NAVs only. The assumed rate is the reader's, never a
- * forecast; the budget says what is left, never what to do with it.
+ * Arithmetic and past NAVs only: a past rate is labelled past, never a
+ * forecast; the budget says what is left, never what to do with it. The
+ * page's one disclaimer is the shared footer.
  * mutualFunds.test.ts scans this page's words.
  */
 
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { useMutualFundNavs } from '../../lib/queries'
+import { useMutualFundNavs, useMutualFundTypes } from '../../lib/queries'
 import { formatInrSigned, formatInrWhole, formatNumber } from '../../lib/format'
 import {
   budget,
@@ -34,6 +37,8 @@ import { Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { DateField } from '../../components/DateField'
 import { HistoryChart } from '../portfolio/HistoryChart'
 import { useWidth } from '../desk/data'
+import { GOAL_RATE_TYPES, middleHalf, pastRate, plainTypeName } from '../../lib/fundTypes'
+import { startHereState } from '../../lib/startHere'
 import { FundsDisclaimer } from './FundsDisclaimer'
 import { SchemeSearch } from './SchemeSearch'
 import '../data/data.css'
@@ -149,10 +154,18 @@ function ResultView({ r, scheme, amount }: { r: InvestResult; scheme: MutualFund
   )
 }
 
+/**
+ * The scheme the SIP calculator opens on when the address names none: UTI
+ * Nifty 50 Index Fund, direct growth, with NAVs from 2013, as an example to
+ * start from. "Change scheme" leaves it (?code= empty) for the search.
+ */
+export const EXAMPLE_SCHEME = 120716
+
 function PastNavCalculator() {
   const [params, setParams] = useSearchParams()
   const raw = params.get('code')
-  const code = raw && /^\d+$/.test(raw) ? Number(raw) : null
+  const example = raw == null
+  const code = example ? EXAMPLE_SCHEME : raw && /^\d+$/.test(raw) ? Number(raw) : null
   const navs = useMutualFundNavs(code)
   const [kind, setKind] = useState<Kind>('sip')
   const [amountText, setAmountText] = useState(DEFAULT_AMOUNT.sip)
@@ -175,8 +188,7 @@ function PastNavCalculator() {
 
   const pick = (next: number | null) => {
     const p = new URLSearchParams(params)
-    if (next == null) p.delete('code')
-    else p.set('code', String(next))
+    p.set('code', next == null ? '' : String(next))
     setParams(p, { replace: true })
     setStart(null)
   }
@@ -227,6 +239,7 @@ function PastNavCalculator() {
                   Change scheme
                 </button>
               </p>
+              {example && <p className="small-note mf-flush">An example to start from: change it to any scheme.</p>}
 
               {checked.cut && (
                 <p className="small-note small-note--warn mf-flush" role="status">
@@ -287,8 +300,7 @@ function PastNavCalculator() {
       )}
       <p className="small-note">
         Each instalment is put in at the NAV of its day, or of the next NAV day within {NAV_TOLERANCE_DAYS} days, as AMFI
-        published it; the units are valued at the last NAV stored. These are past NAVs: they say what happened, not what
-        will.
+        published it; the units are valued at the last NAV stored.
       </p>
     </Panel>
   )
@@ -296,64 +308,107 @@ function PastNavCalculator() {
 
 // ---------- the goal calculator ----------
 
+/** "6.1%": a rate to one decimal, with a true minus. */
+const rate1 = (pct: number) => `${pct < 0 ? '−' : ''}${Math.abs(pct).toFixed(1)}%`
+
 function GoalCalculator() {
+  const types = useMutualFundTypes()
   const [targetText, setTargetText] = useState('25,00,000')
   const [yearsText, setYearsText] = useState('10')
+  // A fund type's id, or 'custom' for a rate the reader types. Opens on the type Start here gives money kept 5 years or more.
+  const [choice, setChoice] = useState<string>('index-nifty-50')
   const [rateText, setRateText] = useState('8')
   const target = readAmount(targetText)
   const years = readAmount(yearsText)
-  const rate = Number(rateText.trim())
-  const rateOk = rateText.trim() !== '' && Number.isFinite(rate) && rate > -100 && rate <= 50
-  const goal = target != null && years != null && rateOk ? goalMonthlySip(target, years, rate) : null
-  const lower = goal && rateOk ? goalMonthlySip(target!, years!, rate - 2) : null
-  const higher = goal && rateOk ? goalMonthlySip(target!, years!, rate + 2) : null
+
+  const stats = (id: string) => types.data?.types.find((t) => t.id === id)?.stats ?? null
+  const options = GOAL_RATE_TYPES.map((id) => ({ id, name: plainTypeName(id), past: pastRate(stats(id)) }))
+  const chosen = options.find((o) => o.id === choice) ?? null
+  const custom = chosen == null
+  const typed = Number(rateText.trim())
+  const typedOk = rateText.trim() !== '' && Number.isFinite(typed) && typed > -100 && typed <= 50
+  const rate = custom ? (typedOk ? typed : null) : (chosen.past?.pct ?? null)
+  const goal = target != null && years != null && rate != null ? goalMonthlySip(target, years, rate) : null
+
+  // The spread beside it: a type's middle half over the same years, or 2 points either side of a typed rate.
+  const typeStats = chosen ? stats(chosen.id) : null
+  const band = custom
+    ? rate != null
+      ? ([rate - 2, rate + 2] as const)
+      : null
+    : chosen.past && typeStats
+      ? middleHalf(typeStats, chosen.past.years)?.map((v) => Math.round(v * 10) / 10)
+      : null
+  const lower = goal && band ? goalMonthlySip(target!, years!, band[0]) : null
+  const higher = goal && band ? goalMonthlySip(target!, years!, band[1]) : null
 
   return (
     <Panel title="Goal: the monthly SIP a target needs">
       <div className="funds-calc">
         <div className="form-row">
           <label className="field">
-            <span className="field__label">Target (₹)</span>
+            <span className="field__label">How much money do you want? (₹)</span>
             <input className="field__input" inputMode="decimal" value={targetText} onChange={(e) => setTargetText(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label">Years</span>
+            <span className="field__label">In how many years?</span>
             <input className="field__input" inputMode="numeric" value={yearsText} onChange={(e) => setYearsText(e.target.value)} />
           </label>
           <label className="field">
-            <span className="field__label">Assumed rate, % a year</span>
-            <input className="field__input" inputMode="decimal" value={rateText} onChange={(e) => setRateText(e.target.value)} />
+            <span className="field__label">Growth a year, past</span>
+            <select className="field__input" value={choice} onChange={(e) => setChoice(e.target.value)}>
+              {options.map((o) => (
+                <option key={o.id} value={o.id} disabled={o.past == null}>
+                  {`${o.name}: ${o.past ? `${rate1(o.past.pct)}, past ${o.past.years} years` : types.isPending ? 'loading' : 'not known'}`}
+                </option>
+              ))}
+              <option value="custom">Custom: a rate you type</option>
+            </select>
           </label>
+          {custom && (
+            <label className="field">
+              <span className="field__label">Your rate, % a year</span>
+              <input className="field__input" inputMode="decimal" value={rateText} onChange={(e) => setRateText(e.target.value)} />
+            </label>
+          )}
         </div>
 
         {goal == null ? (
           <p className="small-note small-note--warn mf-flush">
-            Type a target in rupees, a number of years and a yearly rate between −99 and 50 percent.
+            {target == null || years == null
+              ? 'Type how much money and in how many years.'
+              : custom
+                ? 'Type a yearly rate between −99 and 50 percent.'
+                : types.isPending
+                  ? 'Loading the fund types’ past figures.'
+                  : 'This type’s past growth is not known: pick another or type a rate.'}
           </p>
         ) : (
           <>
             <div className="stat-grid">
               <StatTile label="Each month" value={formatInrWhole(goal.monthly)} sub={`for ${formatNumber(goal.months)} months`} />
               <StatTile label="Put in" value={formatInrWhole(goal.invested)} />
-              <StatTile label="From the assumed rate" value={formatInrWhole(goal.growth)} />
+              <StatTile label="From growth" value={formatInrWhole(goal.growth)} />
             </div>
             <p className="funds-lines">
-              At {rateWords(rate)} a year, assumed, {formatInrWhole(goal.monthly)} at the start of each month for{' '}
-              {formatNumber(goal.months)} months grows to {formatInrWhole(target)}.
-              {lower && higher && (
+              At {custom ? `${rateWords(rate!)} a year, the rate you typed` : `${rate1(rate!)} a year, the middle ${chosen.name}’s growth over the past ${chosen.past!.years} years`},{' '}
+              {formatInrWhole(goal.monthly)} at the start of each month for {formatNumber(goal.months)} months grows to{' '}
+              {formatInrWhole(target)}.
+              {lower && higher && band && (
                 <>
                   {' '}
-                  The same target at {rateWords(rate - 2)} needs {formatInrWhole(lower.monthly)} a month; at {rateWords(rate + 2)},{' '}
-                  {formatInrWhole(higher.monthly)}.
+                  {custom
+                    ? `The same target at ${rateWords(band[0])} needs ${formatInrWhole(lower.monthly)} a month; at ${rateWords(band[1])}, ${formatInrWhole(higher.monthly)}.`
+                    : `At the edges of the middle half of its funds, ${rate1(band[0])} and ${rate1(band[1])}, it needs ${formatInrWhole(lower.monthly)} and ${formatInrWhole(higher.monthly)} a month.`}
                 </>
               )}
             </p>
           </>
         )}
         <p className="small-note mf-flush">
-          The rate is your assumption, not a forecast and not any fund&rsquo;s figure: real returns move year to year and can
-          be negative. The monthly rate is the yearly one compounded, (1 + rate)<sup>1/12</sup> − 1; no tax or charges are
-          taken off.
+          A type&rsquo;s rate is its middle direct growth fund&rsquo;s yearly growth over the past 10 years (5 for a younger
+          type), from the nightly ranking of AMFI&rsquo;s NAVs. Real returns move year to year and can be negative. The
+          monthly rate is the yearly one compounded, (1 + rate)<sup>1/12</sup> − 1; no tax or charges are taken off.
         </p>
       </div>
     </Panel>
@@ -421,20 +476,28 @@ function BudgetHelper() {
         {pay == null || pay <= 0 ? (
           <p className="small-note mf-flush">Type the month&rsquo;s take-home pay and the expenses to see what is left.</p>
         ) : (
-          <div className="stat-grid">
-            <StatTile label="Take-home pay" value={formatInrWhole(pay)} />
-            <StatTile label="Expenses" value={formatInrWhole(result.spent)} />
-            <StatTile
-              label="Left"
-              value={<span className={signTone(result.left)}>{formatInrWhole(result.left)}</span>}
-              sub={result.leftPct == null ? undefined : `${formatPct(result.leftPct, 1)} of take-home pay`}
-            />
-          </div>
+          <>
+            <div className="stat-grid">
+              <StatTile label="Take-home pay" value={formatInrWhole(pay)} />
+              <StatTile label="Expenses" value={formatInrWhole(result.spent)} />
+              <StatTile
+                label="Left"
+                value={<span className={signTone(result.left)}>{formatInrWhole(result.left)}</span>}
+                sub={result.leftPct == null ? undefined : `${formatPct(result.leftPct, 1)} of take-home pay`}
+              />
+            </div>
+            {result.left > 0 && (
+              <p className="mf-flush">
+                <Link className="btn btn--primary btn--sm" to="/funds" state={startHereState(pay, result.spent)}>
+                  Plan this {formatInrWhole(result.left)} → Start here
+                </Link>
+              </p>
+            )}
+          </>
         )}
         <p className="small-note mf-flush">
-          Arithmetic for learning, nothing more: it subtracts the expenses you type from the pay you type, and stores
-          nothing. How much of what is left to save or invest, and where, is a personal decision; for a plan of your own,
-          consult a SEBI-registered investment adviser.
+          It subtracts the expenses you type from the pay you type, and stores nothing. &ldquo;Plan this&rdquo; opens Start
+          here with the pay and the expenses already answered; they go nowhere else, not even into the address.
         </p>
       </div>
     </Panel>
@@ -458,7 +521,8 @@ export function FundsCalculatorsPage() {
           <h1 className="page__title">Calculators</h1>
           <p className="page__subtitle">
             What a monthly SIP or a lump sum in a scheme was worth on its real past NAVs, the monthly SIP a target needs at a
-            rate you assume, and what a month&rsquo;s pay leaves after expenses. Arithmetic only.
+            fund type&rsquo;s past growth or a rate you type, and what a month&rsquo;s pay leaves after expenses. Arithmetic
+            only.
           </p>
         </div>
       </header>

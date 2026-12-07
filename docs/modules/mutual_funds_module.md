@@ -651,13 +651,13 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 
 | Page | URL | What it shows |
 | --- | --- | --- |
-| Start here | `/funds` | The first screen, for someone new to money: short questions, one a screen, with big buttons and a Back button (income, spending, a costly loan, emergency money and how much of it, when the money is needed, what the reader would do if ₹1,00,000 showed ₹70,000), "Your plan so far" filling in beside them, then a printable plan whose answers stay editable. English or Hinglish (the words in `web/src/lib/startHereText.ts`; the choice kept in the browser). The rule and the table are in `web/src/lib/startHere.ts` (below). |
+| Start here | `/funds` | The first screen, for someone new to money: short questions, one a screen, with big buttons and a Back button (income, spending, a costly loan, emergency money and how much of it, when the money is needed, what the reader would do if ₹1,00,000 showed ₹70,000), "Your plan so far" filling in beside them, then a printable plan whose answers stay editable. Opened from the budget helper's "Plan this", the pay and the expenses come in the link's state (`startHereState`, read back by `answersFromState`), never the address, and it opens on the first question still to answer (`openingScreen`), or on the stop screen when less than ₹500 is left. English or Hinglish (the words in `web/src/lib/startHereText.ts`; the choice kept in the browser). The rule and the table are in `web/src/lib/startHere.ts` (below). |
 | Fund types | `/funds/types` | Every type in plain words. "How each fund type did": a table of the types for a beginner (close-ended, interval, life cycle and pre-2017 types left out), sortable by any column, 5-year growth highest first: avg yearly growth over 5 and 10 years, worst year (with its months) and usual risk; above it three or four sentences written from the figures (`typeSentences`: the fastest and slowest 5-year growth, the deepest and the mildest worst year, share funds against debt funds; a type with fewer than 3 funds over the period is left out of them; in the table such a figure is greyed with its count and sorted after the others; the worst year's months are the middle fund's, with the month most of the type's funds' worst 12 months ended beside them when that is another). Then a card a type in four families (debt "Safe-ish, for money needed soon", hybrid, equity, other "Copies of an index, and other wrappers"): what it is, who it is for, usual risk, how long money usually stays, and its figures (median 1/3/5/10-year growth, the middle half over 5 years when 4 or more funds are that old, the biggest fall since 2016 with its months, "in Jun 2019" when it began and ended in one, the worst year, volatility), with a link to its direct growth funds in the explorer. `/funds/types#liquid` lands on a card; Start here links each type in a plan there ("Why this type? See how it did"). Sources listed at the foot. |
 | More tools | `/funds/tools` | One link each to the explorer, compare, the calculators, the goal and the budget. |
 | Explore | `/funds/explore` | The explorer: search, fund type (in `<optgroup>` families, the plain name with the count; the AMFI names it covers in a tooltip and in grey under the filters, and the type's card above the list), plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Opens on direct plans, growth options, sorted by name, without the funds with too little history (a box, "Show funds with too little history", says how many and lists them; the address writes `plan=all`, `option=all`, `history=all` for the other choices). A line each says what direct and regular, growth and IDCW mean. Each row: "Avg yearly growth" over the past 1, 3, 5 and 10 years with the place among peers, "Ups and downs (volatility)", "Yearly cost (TER)" and "Price of 1 unit (NAV)", the term in brackets and in the header's tooltip. Ticks pick 2 to 4 schemes to compare. |
 | A scheme's report | `/funds/{code}` | The fund report (above), its type line with the scheme's lock-in when it has one ("Nifty 50 index fund · 3-year lock-in", as in the explorer, Compare and the search), opening on its In short box, with Sharpe, Sortino, the benchmark panel and rolling returns folded under Detailed figures; a growth option links to the calculators with the scheme picked. Lit as More tools in the tab strip, like Explore, Compare and the calculators. |
 | Compare | `/funds/compare?codes=` | 2 to 4 reports side by side, in the order of the address. The first rows are the report's In short figures (`compareInShort`): the type and its usual risk, ₹5,000 a month over 5 and 10 years, ₹1,00,000 at the deepest fall with its low and recovery days, the TER beside the middle of its peers, and, when one of the funds copies an index, the tracking difference. With fewer than two picked: an "Add a fund" search (growth options, each answer with its plain type; the calculators use the same search) and an example, "the 3 lowest-cost Nifty 50 index funds": the explorer's direct growth Nifty 50 index funds with figures, lowest TER first (`lowestCostQuery`), so it follows the TER file; until that answers it opens the explorer sorted that way. |
-| Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. A goal calculator: the monthly SIP a target needs in so many years at a yearly rate the reader assumes, with the same at 2 points either side. A budget helper: take-home pay less the month's expenses. |
+| Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. Without `code` it opens on an example, UTI Nifty 50 Index Fund direct growth (120716, `EXAMPLE_SCHEME`), and says so; "Change scheme" (`?code=` empty) opens the search, each answer with its plain type. A goal calculator: "How much money do you want?", "In how many years?" and "Growth a year, past", a choice of Liquid, Short duration, Balanced advantage and Nifty 50 index funds, each with its middle fund's past yearly growth (`pastRate`: over 10 years, or 5 when fewer than 3 funds are 10 years old; a type with neither cannot be picked), or "Custom: a rate you type"; it opens on Nifty 50 index funds. Beside the answer, the same target at the edges of the type's middle half of funds over the same years (4 or more funds), or 2 points either side of a typed rate. A budget helper: take-home pay less the month's expenses; when something is left, "Plan this ₹X → Start here" opens Start here with questions 1 and 2 answered. |
 
 How Start here works it out, the same for every reader:
 - left = income − spending; nothing left, or under ₹500 (the smallest SIP most
@@ -745,12 +745,16 @@ skipped and said); the 31st becomes the month's last day; the units are valued
 at the last NAV stored. No exit load, stamp duty or tax. The scheme's whole
 stored NAV history is read once (`GET api/MutualFunds/{code}/nav`), so a new
 start day is worked out in the browser. The goal calculator compounds the
-assumed yearly rate monthly as (1 + rate)^(1/12) − 1, each instalment at the
-start of its month. The budget helper stores nothing.
+chosen yearly rate monthly as (1 + rate)^(1/12) − 1, each instalment at the
+start of its month. The budget helper stores nothing; its link hands Start
+here two numbers in the browser's history entry, so they reach no server.
 
-The legal line, held on every page that shows a fund (`FundsDisclaimer`:
-Start here, More tools, the explorer, a report, a comparison, the calculators
-and Data → Fund data):
+The legal line, held once, as the footer, on every page that shows a fund
+(`FundsDisclaimer`: Start here, Fund types, More tools, the explorer, a
+report, a comparison, the calculators and Data → Fund data). It is the only
+disclaimer on a page: the panels do not repeat "past, not promised", and the
+API's own `disclaimer` field on a report and a comparison is not shown above
+it. Its two sentences are one paragraph:
 
 > Mutual fund investments are subject to market risks, read all scheme related
 > documents carefully.
@@ -760,11 +764,13 @@ and Data → Fund data):
 
 Facts and arithmetic only: no "best", "top pick", star rating, recommendation
 or allocation; a return is always labelled past; a place among peers is a fact
-about a stated past return; the goal's rate is the reader's assumption, never
-a forecast; the budget says what is left, never what to do with it.
+about a stated past return; the goal's rate is a type's past growth, labelled
+past, or the reader's own, never a forecast; the budget says what is left and
+offers Start here, never what to do with it.
 `mutualFunds.test.ts` scans every page's visible words for ranking and advice
 words, and `funds.test.tsx` renders Start here, More tools, the explorer and
-the calculators with both legal lines.
+the calculators with both legal lines, and checks the calculators, a report
+and a comparison hold one disclaimer.
 
 The old addresses `/data/mutual-funds/{code}` and
 `/data/mutual-funds/compare` redirect to `/funds/...`.

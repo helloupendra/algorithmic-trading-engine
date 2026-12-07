@@ -95,7 +95,6 @@ export function FundTypeCard({ type, compact = false }: { type: MutualFundType; 
             <Link to={typeFundsHref(type.id)}>
               See its {s.funds} direct growth {s.funds === 1 ? 'fund' : 'funds'}
             </Link>
-            <span className="muted"> · past, not promised</span>
           </p>
         </>
       ) : (

@@ -196,7 +196,7 @@ function InShortPanel({ r, today }: { r: MutualFundReport; today: boolean }) {
       </dl>
       <p className="small-note">
         Worked out from the figures below by fixed rules: {formatInrWhole(SHORT_SIP)} a month is the worked examples scaled, and sums are
-        rounded to ₹100. Past, not promised.
+        rounded to ₹100.
       </p>
     </Panel>
   )
@@ -798,11 +798,6 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
             ))}
           </ul>
         </Panel>
-      )}
-      {r.disclaimer && (
-        <p className="mf-disclaimer" role="note">
-          {r.disclaimer}
-        </p>
       )}
       <FundsDisclaimer />
     </>

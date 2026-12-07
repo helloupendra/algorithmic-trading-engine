@@ -4,6 +4,7 @@ import {
   BAND_MIN_FUNDS,
   FAMILIES,
   FUND_TYPE_INFO,
+  GOAL_RATE_TYPES,
   RISK_LABEL,
   SENTENCE_MIN_FUNDS,
   thinFigure,
@@ -13,6 +14,7 @@ import {
   middleHalf,
   monthSpan,
   monthYearOf,
+  pastRate,
   plainTypeName,
   worstYearPhrase,
   worstYearWhen,
@@ -232,5 +234,21 @@ describe('a fund’s type line', () => {
     expect(fundTypeLine(null, 3, 'Index Funds')).toBe('Index Funds · 3-year lock-in')
     expect(fundTypeLine(null, undefined)).toBe('')
     expect(lockInText(3)).toBe('3-year lock-in')
+  })
+})
+
+describe('the goal calculator’s past rate for a type', () => {
+  it('is the middle fund’s 10-year growth to one decimal, or its 5-year one when too few funds are 10 years old', () => {
+    expect(pastRate(stats({ median10yPct: 13.24 }))).toEqual({ pct: 13.2, years: 10 })
+    expect(pastRate(stats({ funds10y: 2, median5yPct: 7.04 }))).toEqual({ pct: 7, years: 5 })
+    expect(pastRate(stats({ funds10y: 2, funds5y: 2 }))).toBeNull()
+    expect(pastRate(stats({ median10yPct: null, median5yPct: null }))).toBeNull()
+    expect(pastRate(null)).toBeNull()
+  })
+
+  it('offers the four types Start here names, slowest first, each one the API knows', () => {
+    expect(GOAL_RATE_TYPES).toEqual(['liquid', 'short-duration', 'balanced-advantage', 'index-nifty-50'])
+    for (const id of GOAL_RATE_TYPES) expect(API_IDS).toContain(id)
+    expect(TYPES.filter((t) => (GOAL_RATE_TYPES as readonly string[]).includes(t.id)).map((t) => pastRate(t.stats)?.pct)).toEqual([6.1, 7, 11.2, 13.2])
   })
 })

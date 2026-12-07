@@ -21,9 +21,11 @@ import { Navigate, useLocation } from 'react-router-dom'
 import { formatInrWhole } from '../../lib/format'
 import {
   NO_ANSWERS,
+  answersFromState,
   emergencyContext,
   explorerAddress,
   leftOf,
+  openingScreen,
   planFor,
   planInputOf,
   planSoFar,
@@ -226,8 +228,9 @@ function QuestionScreen({
 export function StartHerePage() {
   const location = useLocation()
   const [lang, setLangState] = useState<Lang>(readLang)
-  const [answers, setAnswers] = useState<Answers>(NO_ANSWERS)
-  const [screen, setScreen] = useState<Screen>('income')
+  // The budget helper links here with questions 1 and 2 answered, in the link's state; it opens on the next one.
+  const [answers, setAnswers] = useState<Answers>(() => answersFromState(location.state))
+  const [screen, setScreen] = useState<Screen>(() => openingScreen(answersFromState(location.state)))
   const plan = useMemo<Plan | null>(() => {
     const input = planInputOf(answers)
     const result = input && planFor(input)

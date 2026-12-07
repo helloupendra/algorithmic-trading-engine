@@ -630,6 +630,21 @@ export function monthYearOf(iso: string): string {
   return `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`
 }
 
+/** The types the goal calculator offers a past rate for, slowest-growing first: Start here's types, one per horizon. */
+export const GOAL_RATE_TYPES = ['liquid', 'short-duration', 'balanced-advantage', 'index-nifty-50'] as const
+
+/**
+ * A type's past yearly growth for the goal calculator, to one decimal as it
+ * is shown and used: the middle fund's over 10 years, or over 5 when fewer than
+ * SENTENCE_MIN_FUNDS funds are 10 years old; null when neither is known.
+ */
+export function pastRate(s: MutualFundTypeStats | null | undefined): { pct: number; years: 5 | 10 } | null {
+  const one = (v: number) => Math.round(v * 10) / 10
+  if (s?.median10yPct != null && s.funds10y >= SENTENCE_MIN_FUNDS) return { pct: one(s.median10yPct), years: 10 }
+  if (s?.median5yPct != null && s.funds5y >= SENTENCE_MIN_FUNDS) return { pct: one(s.median5yPct), years: 5 }
+  return null
+}
+
 /** "Jun 2019 to Mar 2020", or "in Jun 2019" when both days fall in one month. */
 export function monthSpan(from: string, to: string): string {
   return from.slice(0, 7) === to.slice(0, 7) ? `in ${monthYearOf(from)}` : `${monthYearOf(from)} to ${monthYearOf(to)}`

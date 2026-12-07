@@ -719,7 +719,7 @@ describe("the mutual fund pages' own words", () => {
     expect(all).toContain('Report data')
     expect(all).toContain('Not recovered by')
     expect(all).toContain('Avg yearly growth, past 10 years')
-    expect(all).toContain('Assumed rate, % a year')
+    expect(all).toContain('Growth a year, past')
     expect(all).toContain('subject to market risks')
     expect(all).toContain('What can go wrong')
     expect(all).toContain('How each fund type did')

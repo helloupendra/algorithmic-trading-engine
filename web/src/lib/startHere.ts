@@ -155,6 +155,40 @@ export function planInputOf(a: Answers): PlanInput | null {
   }
 }
 
+// ---------- answers handed over by a link ----------
+
+/** Questions 1 and 2, in whole rupees a month, as the budget helper hands them to Start here. */
+export type StartHereCarry = { startHere: { income: number; spending: number } }
+
+/**
+ * The link state for Start here with questions 1 and 2 already answered: the
+ * budget helper's "Plan this" link. It rides in the browser's history entry,
+ * not the address, so the amounts reach no server, log or shared link; Start
+ * here stores nothing.
+ */
+export function startHereState(income: number, spending: number): StartHereCarry {
+  return { startHere: { income: Math.round(income), spending: Math.max(0, Math.round(spending)) } }
+}
+
+const LARGEST_AMOUNT = 1e12
+
+/** The answers a link's state carries: income above 0 and, with it, spending of 0 or more, in whole rupees; none otherwise. */
+export function answersFromState(state: unknown): Answers {
+  const carried = (state as Partial<StartHereCarry> | null)?.startHere
+  const read = (v: unknown): number | null =>
+    typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < LARGEST_AMOUNT ? Math.round(v) : null
+  const income = read(carried?.income)
+  if (income == null || income <= 0) return NO_ANSWERS
+  return { ...NO_ANSWERS, income, spending: read(carried?.spending) }
+}
+
+/** The screen Start here opens on: the first question still to answer, or the stop screen when nothing is left after spending. */
+export function openingScreen(a: Answers): Screen {
+  if (a.income == null) return 'income'
+  if (a.spending == null) return 'spending'
+  return screenAfter(a, 'spending')
+}
+
 // ---------- the amount rule ----------
 
 /** An old link to /funds?search=… opens the explorer, now at /funds/explore; null for Start here's own address. */

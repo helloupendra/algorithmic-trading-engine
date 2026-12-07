@@ -116,7 +116,7 @@ function Comparison({ data }: { data: MutualFundTypes }) {
         </table>
       </div>
       <p className="small-note">
-        Each figure is the middle fund’s: the type’s direct-plan, growth-option funds, half above it and half below. Past, not promised. A figure
+        Each figure is the middle fund’s: the type’s direct-plan, growth-option funds, half above it and half below. A figure
         from fewer than {SENTENCE_MIN_FUNDS} funds is greyed, with its count, and sorted after the others: one or two funds are not a type’s middle.
         Close-ended, interval, life cycle and pre-2017 types are left out: they cannot be bought on any day, or are no longer offered.
       </p>
@@ -234,7 +234,6 @@ export function FundTypesPage() {
                 {data.notes.map((n) => (
                   <li key={n}>{n}</li>
                 ))}
-                <li>General education about kinds of funds, not advice for any one person.</li>
               </ul>
             </Panel>
           </>

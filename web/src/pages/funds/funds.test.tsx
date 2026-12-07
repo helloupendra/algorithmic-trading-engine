@@ -16,9 +16,9 @@ import {
   type MutualFundTypes,
 } from '../../lib/mutualFunds'
 import { report as fundReport } from '../../lib/mutualFunds.fixture'
-import { planFor, planInputOf, type Answers } from '../../lib/startHere'
+import { planFor, planInputOf, startHereState, type Answers } from '../../lib/startHere'
 import { START_TEXT } from '../../lib/startHereText'
-import { FundsCalculatorsPage } from './FundsCalculatorsPage'
+import { EXAMPLE_SCHEME, FundsCalculatorsPage } from './FundsCalculatorsPage'
 import { FundsExplorerPage } from './FundsExplorerPage'
 import { FundsToolsPage } from './FundsToolsPage'
 import { FundTypeCard } from './FundTypeCard'
@@ -29,8 +29,13 @@ import { StartHerePage } from './StartHerePage'
 import { PlanView } from './StartHerePlan'
 import { MF_NOT_ADVICE_LINE, MF_RISK_LINE } from './FundsDisclaimer'
 
-/** The page as the server renders it, with the API's answers already in the cache. */
-function render(path: string, route: string, page: ReactElement, seed: (client: QueryClient) => void): string {
+/** The page as the server renders it, with the API's answers already in the cache; a path may carry a link's state. */
+function render(
+  path: string | { pathname: string; state: unknown },
+  route: string,
+  page: ReactElement,
+  seed: (client: QueryClient) => void,
+): string {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } })
   seed(client)
   return renderToStaticMarkup(
@@ -237,8 +242,8 @@ describe('the Mutual funds pages', () => {
     expect(html).toContain(MF_RISK_LINE)
   })
 
-  it('asks for a scheme before anything is worked out', () => {
-    const html = render('/funds/calculators', '/funds/calculators', <FundsCalculatorsPage />, () => {})
+  it('asks for a scheme once the example is left', () => {
+    const html = render('/funds/calculators?code=', '/funds/calculators', <FundsCalculatorsPage />, () => {})
     expect(html).toContain('Type at least two characters')
     expect(html).toContain(MF_RISK_LINE)
   })
@@ -271,7 +276,7 @@ describe('the Mutual funds pages', () => {
   it('puts the In short rows first in Compare', () => {
     const funds = [fundReport(120716, { typeId: 'large-cap' }), fundReport(100822, { typeId: 'large-cap' })]
     const html = render('/funds/compare?codes=120716,100822', '/funds/compare', <MutualFundComparePage />, (c) =>
-      c.setQueryData(['mutualFunds', 'compare', '120716,100822'], { asOf: '2026-10-30', funds, notes: [], disclaimer: '' }),
+      c.setQueryData(['mutualFunds', 'compare', '120716,100822'], { asOf: '2026-10-30', funds, notes: [], disclaimer: 'The API’s own disclaimer.' }),
     )
     const at = (text: string) => {
       const i = html.indexOf(text)
@@ -282,6 +287,9 @@ describe('the Mutual funds pages', () => {
     expect(at('₹1,00,000 at the deepest fall')).toBeLessThan(at('>CAGR<'))
     expect(html).toContain('₹61,800')
     expect(html).not.toContain('Add a fund')
+    // One disclaimer, the footer: the API's own sentence is not repeated above it.
+    expect(html.match(/class="mf-disclaimer\b/g)).toHaveLength(1)
+    expect(html).not.toContain('The API’s own disclaimer.')
   })
 
   it('opens a fund report on its In short box, with the ratios folded away under Detailed figures', () => {
@@ -303,6 +311,8 @@ describe('the Mutual funds pages', () => {
     expect(at('Return for the ups and downs')).toBeLessThan(at('</details>'))
     expect(html).not.toContain('In plain words')
     expect(html).toContain(MF_NOT_ADVICE_LINE)
+    expect(html.match(/class="mf-disclaimer\b/g)).toHaveLength(1)
+    expect(html).not.toContain('not promised')
   })
 })
 
@@ -607,7 +617,6 @@ describe('Fund types', () => {
   it('says where its words come from, with both legal lines', () => {
     expect(html).toContain('SEBI/HO/IMD/DF3/CIR/P/2017/114')
     expect(html).toContain('Mutual Funds Sahi Hai')
-    expect(html).toContain('General education about kinds of funds, not advice for any one person.')
     expect(html).toContain(MF_RISK_LINE)
     expect(html).toContain(MF_NOT_ADVICE_LINE)
   })
@@ -625,5 +634,55 @@ describe('Fund types', () => {
     expect(page).toContain('Lends for up to 91 days at a time')
     // The table names the plain type, AMFI's category under it.
     expect(page).toContain('Large cap fund<span class="cell-sub muted">Large Cap Fund (open-ended)</span>')
+  })
+})
+
+// ---------- the calculators, and their way into Start here ----------
+
+describe('the calculators', () => {
+  it('opens the SIP on an example scheme when the address names none, and says it is one', () => {
+    const html = render('/funds/calculators', '/funds/calculators', <FundsCalculatorsPage />, (c) =>
+      c.setQueryData(['mutualFunds', 'nav', EXAMPLE_SCHEME], navs()),
+    )
+    expect(EXAMPLE_SCHEME).toBe(120716)
+    expect(html).toContain('Steady Large Cap Fund - Direct Plan - Growth')
+    expect(html).toContain('An example to start from: change it to any scheme.')
+    expect(html).toContain('61 instalments, ₹6,10,000 in all')
+    expect(render('/funds/calculators?code=120716', '/funds/calculators', <FundsCalculatorsPage />, (c) =>
+      c.setQueryData(['mutualFunds', 'nav', 120716], navs()),
+    )).not.toContain('An example to start from')
+  })
+
+  it('takes the goal’s rate from a fund type’s past, a typed rate as the last choice', () => {
+    const html = render('/funds/calculators', '/funds/calculators', <FundsCalculatorsPage />, (c) =>
+      c.setQueryData(['mutualFunds', 'types'], fundTypes),
+    )
+    expect(html).toContain('How much money do you want? (₹)')
+    expect(html).toContain('In how many years?')
+    expect(html).not.toContain('Assumed rate')
+    expect(html).toContain('<option value="liquid">Liquid fund: 6.1%, past 10 years</option>')
+    expect(html).toContain('<option value="index-nifty-50" selected="">Nifty 50 index fund: 13.2%, past 10 years</option>')
+    // A type with no past figures cannot be picked.
+    expect(html).toMatch(/<option value="short-duration" disabled="">[^<]*: not known<\/option>/)
+    expect(html).toContain('<option value="custom">Custom: a rate you type</option>')
+    expect(html).toContain('At 13.2% a year, the middle Nifty 50 index fund’s growth over the past 10 years')
+    expect(html).toContain('At the edges of the middle half of its funds, 12.8% and 13.5%')
+  })
+
+  it('has one disclaimer, the footer', () => {
+    const html = render('/funds/calculators', '/funds/calculators', <FundsCalculatorsPage />, (c) => {
+      c.setQueryData(['mutualFunds', 'nav', EXAMPLE_SCHEME], navs())
+      c.setQueryData(['mutualFunds', 'types'], fundTypes)
+    })
+    expect(html.split(MF_RISK_LINE).length - 1).toBe(1)
+    expect(html.match(/class="mf-disclaimer\b/g)).toHaveLength(1)
+    expect(html).not.toContain('not promised')
+  })
+
+  it('opens Start here on question 3 when the budget helper hands it the pay and the expenses', () => {
+    const html = render({ pathname: '/funds', state: startHereState(80_000, 50_000) }, '/funds', <StartHerePage />, () => {})
+    expect(html).toContain('Question 3 of')
+    expect(html).toContain('₹30,000')
+    expect(html).not.toContain('How much money comes into your bank each month?')
   })
 })
