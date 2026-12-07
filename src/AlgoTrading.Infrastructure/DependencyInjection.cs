@@ -261,6 +261,13 @@ public static class DependencyInjection
         services.AddSingleton<Services.ChainMetrics.OptionChainMetricsState>();
         services.AddHostedService<Services.ChainMetrics.OptionChainMetricsService>();
 
+        // Alerts on those rows: the straddle band broken, an ATM IV jump, an
+        // OI surge at a strike, the chain recorder stalling. Settings in
+        // system_settings, shown and changed on the chain page's Alerts tab.
+        services.AddScoped<Services.ChainMetrics.ChainAlertScanner>();
+        services.AddSingleton<Services.ChainMetrics.ChainAlertState>();
+        services.AddHostedService<Services.ChainMetrics.ChainAlertService>();
+
         // Raw ticks are a debugging aid, not the record — and nothing was ever
         // deleting them. A full disk stops ingestion, the API and every runner
         // at once, so the cheapest table gets a ceiling.
