@@ -66,6 +66,7 @@ import {
   readAiTraderStatus,
 } from './aiTrader'
 import { readAiTraderDesk } from './aiTraderDesk'
+import { footprintPath, footprintPollMs } from './footprint'
 import type { AiTraderDecisionFilter, AiTraderDecisionsPage, AiTraderPoll } from './aiTrader'
 import type { IvHistory, StraddleSeries } from './straddle'
 import type {
@@ -1774,6 +1775,22 @@ export function useDhanAutoSignIn(enabled = true) {
     queryFn: () => api.get<import('./dhanSignIn').DhanAutoSignInStatus>('/api/Dhan/auto-sign-in'),
     enabled,
     refetchInterval: 30_000,
+  })
+}
+
+/**
+ * The footprint of the NIFTY near-month future, built on the server from the
+ * trades recorder's rows: every few seconds while the recorder runs, every half
+ * minute on a trading day before it starts, once for a past day
+ * (lib/footprint.ts, footprintPollMs). The bars stay on screen while another
+ * session, bar size or row loads.
+ */
+export function useFootprint(query: import('./footprint').FootprintQuery) {
+  return useQuery({
+    queryKey: ['dhan', 'footprint', query.date, query.barMinutes, query.step, query.securityId],
+    queryFn: () => api.get<import('./footprint').Footprint>(footprintPath(query)),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => footprintPollMs(q.state.data, Date.now()),
   })
 }
 

@@ -151,6 +151,21 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         pages: [{ label: 'Chart', to: '/markets/chart', keywords: ['candles', 'smc', 'smart money', 'structure', 'bos', 'choch'] }],
       },
       {
+        // The NIFTY near-month future's traded volume at each price, split by
+        // the side that started it, from the trades recorder. Its API is admin-only.
+        key: 'footprint',
+        label: 'Footprint',
+        home: '/markets/footprint',
+        requires: 'admin',
+        pages: [
+          {
+            label: 'Footprint',
+            to: '/markets/footprint',
+            keywords: ['order flow', 'delta', 'volume at price', 'imbalance', 'point of control', 'poc', 'nifty future', 'bid ask'],
+          },
+        ],
+      },
+      {
         key: 'chain',
         label: 'Option chain',
         home: '/markets/chain',

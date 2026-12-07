@@ -1,0 +1,200 @@
+/* Markets → Footprint (FootprintPage.tsx): a slim toolbar, the day in
+   numbers, the chart, then the legend and the note on what is inferred.
+   The chart is one scroll box: the price axis sticks to its left and the
+   delta, volume and time rows to its bottom, so a ladder taller or wider than
+   the screen still reads against both. */
+
+.fp { display: flex; flex-direction: column; gap: 12px; }
+
+.fp__bar { display: flex; align-items: center; gap: 10px 16px; flex-wrap: wrap; }
+.fp__title { display: flex; align-items: baseline; gap: 10px; margin-right: auto; }
+.fp__name { font-size: 20px; font-weight: 700; letter-spacing: -0.02em; }
+.fp__sym { font-size: 12px; color: var(--text-3); }
+.fp__title .pill { padding: 2px 9px; font-size: 11px; align-self: center; }
+.fp__controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+.fp__field { display: inline-flex; align-items: center; gap: 8px; }
+.fp__label {
+  font-size: var(--fs-xs);
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.fp__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; }
+.fp__stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 11px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+}
+.fp__stat-k {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.fp__stat-v { font-size: 13.5px; color: var(--text); font-variant-numeric: tabular-nums; }
+.fp__stat-v.pos { color: var(--pos); }
+.fp__stat-v.neg { color: var(--neg); }
+
+.fp__stage {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  transition: opacity 0.15s ease;
+}
+/* Another session, bar or row on its way: the bars stay, dimmed, until it comes. */
+.fp__stage.is-loading { opacity: 0.6; }
+
+.fp__scroll { overflow: auto; max-height: min(74vh, 820px); overscroll-behavior: contain; }
+.fp__grid { display: grid; width: max-content; }
+.fp__grid svg { display: block; }
+.fp__axis {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--surface);
+  border-right: 1px solid var(--line);
+}
+/* Every other price row shaded, as a background rather than a shape per row. */
+.fp__ladder {
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0 var(--fp-row),
+    color-mix(in srgb, var(--line-soft) 55%, transparent) var(--fp-row) calc(2 * var(--fp-row))
+  );
+}
+.fp__corner {
+  position: sticky;
+  left: 0;
+  bottom: 0;
+  z-index: 3;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  border-right: 1px solid var(--line);
+}
+.fp__foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+
+/* The drawing. */
+.fp-axis { font-family: var(--mono); font-size: 10.5px; fill: var(--text-3); font-variant-numeric: tabular-nums; }
+.fp-axis--last { fill: var(--text); font-weight: 650; }
+.fp-axis-tag { fill: var(--brand-soft); stroke: var(--brand-line); }
+.fp-hover-row { fill: var(--text); fill-opacity: 0.05; pointer-events: none; }
+.fp-wick { stroke: var(--text-3); stroke-width: 1; }
+.fp-body--up { fill: var(--pos); }
+.fp-body--down { fill: var(--neg); }
+.fp-cell-bg--sell { fill: var(--neg); }
+.fp-cell-bg--buy { fill: var(--pos); }
+.fp-cell-bg--unknown { fill: var(--text-3); }
+.fp-cell { font-family: var(--mono); font-size: 10.5px; fill: var(--text); font-variant-numeric: tabular-nums; pointer-events: none; }
+.fp-cell--zero { fill: var(--text-3); }
+.fp-cell--unknown { fill: var(--text-2); font-style: italic; }
+.fp-cell--imb-buy { fill: var(--pos); font-weight: 700; }
+.fp-cell--imb-sell { fill: var(--neg); font-weight: 700; }
+.fp-poc { fill: none; stroke: var(--warn); stroke-width: 1.25; pointer-events: none; }
+.fp-gap { stroke: var(--line-strong); stroke-dasharray: 3 3; }
+.fp-delta--pos { fill: var(--pos); }
+.fp-delta--neg { fill: var(--neg); }
+.fp-delta--flat { fill: var(--text-3); }
+.fp-vol { fill: var(--text-3); fill-opacity: 0.35; }
+.fp-foot { font-family: var(--mono); font-size: 10.5px; fill: var(--text-2); font-variant-numeric: tabular-nums; }
+.fp-foot--pos { fill: var(--pos); font-weight: 650; }
+.fp-foot--neg { fill: var(--neg); font-weight: 650; }
+.fp-foot--time { fill: var(--text-3); }
+.fp-foot-label {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  fill: var(--text-3);
+}
+
+/* What the pointer is on. */
+.fp__tip {
+  position: absolute;
+  z-index: 10;
+  pointer-events: none;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 8px 10px;
+  background: var(--surface2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-2);
+  font-size: var(--fs-s);
+  color: var(--text-2);
+}
+.fp__tip-head { color: var(--text); font-weight: 600; margin-bottom: 4px; font-variant-numeric: tabular-nums; }
+.fp__tip-rows { display: grid; grid-template-columns: auto 1fr; gap: 1px 12px; margin: 0; }
+.fp__tip-rows dt { color: var(--text-3); }
+.fp__tip-rows dd { margin: 0; text-align: right; font-family: var(--mono); color: var(--text); }
+.fp__tip-rows dd.pos { color: var(--pos); }
+.fp__tip-rows dd.neg { color: var(--neg); }
+.fp__tip-none { color: var(--text-3); }
+.fp__tip-mark { margin-top: 4px; color: var(--warn); }
+.fp__tip-mark.pos { color: var(--pos); }
+.fp__tip-mark.neg { color: var(--neg); }
+.fp__tip-foot { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--text-3); font-size: var(--fs-xs); }
+
+.fp__empty {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+  justify-content: center;
+  flex: 1;
+  min-height: 340px;
+  padding: 24px;
+  color: var(--text-2);
+  text-align: center;
+}
+.fp__empty b { color: var(--text); }
+.fp__empty-rule { color: var(--text-3); font-size: var(--fs-s); max-width: 560px; }
+
+.fp__legend { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: var(--fs-s); color: var(--text-2); }
+.fp__key { display: inline-flex; align-items: center; gap: 6px; }
+.fp__key .pos { color: var(--pos); }
+.fp__key .neg { color: var(--neg); }
+.fp__swatch { display: inline-block; width: 14px; height: 10px; border-radius: 2px; }
+.fp__swatch--sell { background: color-mix(in srgb, var(--neg) 45%, transparent); }
+.fp__swatch--buy { background: color-mix(in srgb, var(--pos) 45%, transparent); }
+.fp__swatch--poc { border: 1.25px solid var(--warn); }
+
+.fp__note {
+  max-width: 980px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  color: var(--text-2);
+  font-size: var(--fs-s);
+  line-height: 1.55;
+}
+.fp__note p { margin: 0; }
+.fp__note p + p { margin-top: 6px; }
+.fp__note b { color: var(--text); }
+
+@media (max-width: 720px) {
+  .fp__title { margin-right: 0; flex: 1 1 100%; }
+  /* The controls as one row that scrolls sideways, as on the chart page. */
+  .fp__controls { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; flex: 1 1 100%; }
+  .fp__controls::-webkit-scrollbar { display: none; }
+  .fp__controls > * { flex: 0 0 auto; }
+  .fp__scroll { max-height: 66vh; }
+}

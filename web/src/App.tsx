@@ -18,6 +18,7 @@ import './styles.css'
 // entry bundle carries the shell, the Desk and Today, not the whole console.
 const WatchlistPage = lazy(() => import('./pages/trader/WatchlistPage').then((m) => ({ default: m.WatchlistPage })))
 const ChartPage = lazy(() => import('./pages/markets/chart/ChartPage').then((m) => ({ default: m.ChartPage })))
+const FootprintPage = lazy(() => import('./pages/markets/footprint/FootprintPage').then((m) => ({ default: m.FootprintPage })))
 const PositionsPage = lazy(() => import('./pages/trade/PositionsPage').then((m) => ({ default: m.PositionsPage })))
 const OrdersPage = lazy(() => import('./pages/trade/OrdersPage').then((m) => ({ default: m.OrdersPage })))
 const MarketNewsPage = lazy(() => import('./pages/data/MarketNewsPage').then((m) => ({ default: m.MarketNewsPage })))
@@ -194,6 +195,8 @@ export default function App() {
 
                     <Route path="/markets/mcx" element={<CommodityPage />} />
                     <Route path="/markets/patterns" element={<PatternAlertsPage />} />
+                    {/* The NIFTY future's volume at each price by side, from the trades recorder; its API is admin-only. */}
+                    <Route path="/markets/footprint" element={<FootprintPage />} />
 
                     <Route path="/trade/runs" element={<LiveRunnerPage />} />
                     <Route path="/trade/risk" element={<RiskV2Page />} />
