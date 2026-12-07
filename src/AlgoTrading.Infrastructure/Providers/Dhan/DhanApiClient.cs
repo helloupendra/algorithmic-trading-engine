@@ -86,16 +86,50 @@ public sealed class DhanRateGate
 
     private readonly ConcurrentDictionary<DhanRateClass, long> _completed = new();
 
+    // Callers of the normal priority waiting for each class's slot, so a
+    // background caller can step aside for them.
+    private readonly int[] _waiting = new int[Enum.GetValues<DhanRateClass>().Length];
+
+    /// <summary>How long a background call waits before asking again after stepping aside.</summary>
+    internal static readonly TimeSpan BackgroundRetry = TimeSpan.FromMilliseconds(50);
+
     /// <summary>
     /// Holds the class's slot through the HTTP exchange, then spaces the next
     /// call from its completion. Preparing a request or scheduling its send
     /// can take arbitrarily long; reserving a timestamp before that allowed
     /// the next request to arrive too soon. Failures also consume a slot.
     /// </summary>
-    public async Task<T> SendAsync<T>(DhanRateClass rateClass, Func<Task<T>> send, CancellationToken cancellationToken)
+    /// <param name="background">
+    /// Work that can wait (the five-year backfill): it takes the slot only when
+    /// no other caller is waiting for it, so the desk's own calls never queue
+    /// behind it for more than the one exchange already in flight.
+    /// </param>
+    public async Task<T> SendAsync<T>(DhanRateClass rateClass, Func<Task<T>> send, CancellationToken cancellationToken, bool background = false)
     {
         var gate = _gates[rateClass];
-        await gate.WaitAsync(cancellationToken);
+        if (background)
+        {
+            while (true)
+            {
+                await gate.WaitAsync(cancellationToken);
+                if (Volatile.Read(ref _waiting[(int)rateClass]) == 0) break;
+                gate.Release();
+                await Task.Delay(BackgroundRetry, _time, cancellationToken);
+            }
+        }
+        else
+        {
+            Interlocked.Increment(ref _waiting[(int)rateClass]);
+            try
+            {
+                await gate.WaitAsync(cancellationToken);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _waiting[(int)rateClass]);
+            }
+        }
+
         bool attempted = false;
         try
         {
@@ -313,14 +347,21 @@ public sealed class DhanApiClient
     public Task<JsonDocument> PostAsync(string path, object body, DhanRateClass rateClass, CancellationToken cancellationToken = default)
         => SendAsync(HttpMethod.Post, path, body, rateClass, cancellationToken);
 
+    /// <summary>
+    /// A call from work that can wait: it gives its turn at the rate gate to any
+    /// other caller waiting (<see cref="DhanRateGate.SendAsync{T}"/>).
+    /// </summary>
+    public Task<JsonDocument> PostInBackgroundAsync(string path, object body, DhanRateClass rateClass, CancellationToken cancellationToken = default)
+        => SendAsync(HttpMethod.Post, path, body, rateClass, cancellationToken, background: true);
+
     public Task<JsonDocument> GetAsync(string path, DhanRateClass rateClass, CancellationToken cancellationToken = default)
         => SendAsync(HttpMethod.Get, path, null, rateClass, cancellationToken);
 
     private async Task<JsonDocument> SendAsync(
-        HttpMethod method, string path, object? body, DhanRateClass rateClass, CancellationToken cancellationToken)
+        HttpMethod method, string path, object? body, DhanRateClass rateClass, CancellationToken cancellationToken, bool background = false)
     {
         var (clientId, token) = await ResolveTokenAsync(cancellationToken);
-        var (status, text, succeeded) = await ExchangeAsync(method, path, body, rateClass, clientId, token.Value, cancellationToken);
+        var (status, text, succeeded) = await ExchangeAsync(method, path, body, rateClass, clientId, token.Value, background, cancellationToken);
 
         if (!succeeded)
         {
@@ -357,7 +398,7 @@ public sealed class DhanApiClient
     }
 
     private async Task<(int Status, string Text, bool Succeeded)> ExchangeAsync(
-        HttpMethod method, string path, object? body, DhanRateClass rateClass, string clientId, string token, CancellationToken cancellationToken)
+        HttpMethod method, string path, object? body, DhanRateClass rateClass, string clientId, string token, bool background, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, $"{_settings.ApiBaseUrl.TrimEnd('/')}{path}");
         request.Headers.TryAddWithoutValidation("access-token", token);
@@ -369,7 +410,7 @@ public sealed class DhanApiClient
         }
 
         var http = _httpClientFactory.CreateClient(DhanProvider.Key);
-        using var response = await _gate.SendAsync(rateClass, () => http.SendAsync(request, cancellationToken), cancellationToken);
+        using var response = await _gate.SendAsync(rateClass, () => http.SendAsync(request, cancellationToken), cancellationToken, background);
         string text = await response.Content.ReadAsStringAsync(cancellationToken);
         return ((int)response.StatusCode, text, response.IsSuccessStatusCode);
     }
@@ -392,7 +433,7 @@ public sealed class DhanApiClient
 
         try
         {
-            var (status, text, _) = await ExchangeAsync(HttpMethod.Get, "/profile", null, DhanRateClass.Data, clientId, token.Value, cancellationToken);
+            var (status, text, _) = await ExchangeAsync(HttpMethod.Get, "/profile", null, DhanRateClass.Data, clientId, token.Value, background: false, cancellationToken);
             if (!Describe(status, text).IsAuthFailure)
             {
                 _logger.LogWarning("Dhan refused one call ({Message}), but its profile did not refuse the same token; the session is left as it is.", failure.Message);
