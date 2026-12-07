@@ -76,6 +76,10 @@ export const ROUTE_MOVES: Readonly<Record<string, string>> = {
   '/admin/data/historical': '/data/historical',
   '/admin/data/instruments': '/data/instruments',
   '/admin/instruments': '/data/instruments',
+  // A fund report and a comparison moved to the Mutual funds workspace (7 Dec
+  // 2026), open to every account; compare first, so it is never read as a code.
+  '/data/mutual-funds/compare': '/funds/compare',
+  '/data/mutual-funds/:code': '/funds/:code',
 
   // System.
   '/admin/system': '/system',

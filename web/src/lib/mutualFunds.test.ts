@@ -1,12 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
   backfillSummary,
+  calculatorHref,
   categoryPosition,
   compareAsOfLine,
   compareHref,
   compareSections,
   currentDrawdownText,
   drawdownMissing,
+  exploreDirection,
+  exploreParams,
+  exploreQuery,
+  exploreRange,
   formatDay,
   formatNav,
   formatPct,
@@ -25,7 +30,9 @@ import {
   periodLabel,
   planGapWords,
   rankText,
+  readExploreState,
   recoveryText,
+  reportHref,
   reportAsOfLine,
   reportWords,
   rollingAboveText,
@@ -463,7 +470,7 @@ describe('compare', () => {
     expect(parseCompareCodes('120716,100822')).toEqual({ codes: [120716, 100822], dropped: 0 })
     expect(parseCompareCodes(' 1, 2,2,x,-3,0,4,5,6')).toEqual({ codes: [1, 2, 4, 5], dropped: 1 })
     expect(parseCompareCodes(null)).toEqual({ codes: [], dropped: 0 })
-    expect(compareHref([120716, 100822])).toBe('/data/mutual-funds/compare?codes=120716,100822')
+    expect(compareHref([120716, 100822])).toBe('/funds/compare?codes=120716,100822')
   })
 
   it('builds one cell per fund, in the order the funds came, with every reason in text', () => {
@@ -508,6 +515,57 @@ describe('compare', () => {
     expect(row('history').cells[0]).toEqual({ text: '3 Jan 2018', sub: '2,163 NAVs, complete' })
     // Never a zero for a figure that is not known.
     for (const s of sections) for (const r of s.rows) for (const c of r.cells) if (c.text === '—') expect(c.missing).toBeTruthy()
+  })
+})
+
+describe('the explorer', () => {
+  it('reads its state from the address, and drops what it does not know', () => {
+    expect(readExploreState(new URLSearchParams(''))).toEqual({
+      search: '',
+      category: '',
+      plan: '',
+      option: '',
+      sort: 'name',
+      dir: '',
+      page: 1,
+    })
+    expect(
+      readExploreState(new URLSearchParams('q=hdfc&category=large%20cap&plan=direct&option=idcw&sort=return3y&dir=asc&page=3')),
+    ).toEqual({ search: 'hdfc', category: 'large cap', plan: 'direct', option: 'idcw', sort: 'return3y', dir: 'asc', page: 3 })
+    expect(readExploreState(new URLSearchParams('plan=both&option=x&sort=rating&dir=up&page=-2'))).toMatchObject({
+      plan: '',
+      option: '',
+      sort: 'name',
+      dir: '',
+      page: 1,
+    })
+  })
+
+  it('writes back only what differs from the defaults, so the plain view has a plain address', () => {
+    const plain = readExploreState(new URLSearchParams(''))
+    expect(exploreParams(plain).toString()).toBe('')
+    expect(exploreParams({ ...plain, search: ' axis ', sort: 'ter', page: 2 }).toString()).toBe('q=axis&sort=ter&page=2')
+  })
+
+  it('opens by name, and runs a return highest first and a cost or a swing lowest first unless turned round', () => {
+    const plain = readExploreState(new URLSearchParams(''))
+    expect(exploreDirection(plain)).toBe('asc')
+    expect(exploreDirection({ sort: 'return5y', dir: '' })).toBe('desc')
+    expect(exploreDirection({ sort: 'ter', dir: '' })).toBe('asc')
+    expect(exploreDirection({ sort: 'volatility', dir: 'desc' })).toBe('desc')
+    expect(exploreQuery({ ...plain, plan: 'regular', sort: 'return1y', page: 3 })).toBe(
+      'plan=regular&sort=return1y&dir=desc&skip=100&take=50',
+    )
+  })
+
+  it('says which rows are on screen', () => {
+    expect(exploreRange(50, 50, 3123)).toBe('Rows 51–100 of 3,123')
+    expect(exploreRange(0, 0, 0)).toBe('No rows of 0')
+  })
+
+  it('links a scheme to its report and its calculator under /funds', () => {
+    expect(reportHref(120716)).toBe('/funds/120716')
+    expect(calculatorHref(120716)).toBe('/funds/calculators?code=120716')
   })
 })
 
@@ -569,11 +627,14 @@ describe('the written summary', () => {
 })
 
 describe("the mutual fund pages' own words", () => {
-  const sources = import.meta.glob(['../pages/data/MutualFund*.tsx', './mutualFunds.ts'], {
-    query: '?raw',
-    import: 'default',
-    eager: true,
-  }) as Record<string, string>
+  const sources = import.meta.glob(
+    ['../pages/data/MutualFund*.tsx', '../pages/funds/*.tsx', '!../pages/funds/*.test.tsx', './mutualFunds.ts', './fundCalc.ts'],
+    {
+      query: '?raw',
+      import: 'default',
+      eager: true,
+    },
+  ) as Record<string, string>
 
   /**
    * The text a reader can see: string and template literals and JSX text,
@@ -594,13 +655,17 @@ describe("the mutual fund pages' own words", () => {
 
   it('reads the files it means to', () => {
     const files = Object.keys(sources)
-    expect(files.filter((f) => f.includes('pages/data/MutualFund')).length).toBe(3)
+    expect(files.filter((f) => f.includes('pages/data/MutualFund')).length).toBe(1)
+    expect(files.filter((f) => f.includes('pages/funds/')).length).toBe(5)
     const all = Object.values(sources).flatMap(uiText).join('\n')
     // A scanner that stopped finding text would pass vacuously.
     expect(all).toContain('Trailing returns')
     expect(all).toContain('Compare funds')
     expect(all).toContain('Report data')
     expect(all).toContain('Not recovered by')
+    expect(all).toContain('Past 10-year return')
+    expect(all).toContain('Assumed rate, % a year')
+    expect(all).toContain('subject to market risks')
   })
 
   it('catches a planted word, so the scan is not vacuous', () => {

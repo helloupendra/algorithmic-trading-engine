@@ -13,8 +13,22 @@ const pagesOf = (nav: NavWorkspace[], key: string) => nav.find((w) => w.key === 
 const allUrls = (nav: NavWorkspace[]) => nav.flatMap((w) => w.pages.map((p) => p.to))
 
 describe('the registry', () => {
-  it('is the nine workspaces, in order, Today first', () => {
-    expect(WORKSPACES.map((w) => w.label)).toEqual(['Today', 'Desk', 'Markets', 'Trade', 'Portfolio', 'Research', 'AI', 'Data', 'System'])
+  it('is the ten workspaces, in order, Today first', () => {
+    expect(WORKSPACES.map((w) => w.label)).toEqual(['Today', 'Desk', 'Markets', 'Trade', 'Portfolio', 'Mutual funds', 'Research', 'AI', 'Data', 'System'])
+  })
+
+  it('gives Mutual funds to every signed-in user: explore, compare and calculators, a report under the explorer', () => {
+    const funds = WORKSPACES.find((w) => w.key === 'funds')!
+    expect(funds).toMatchObject({ label: 'Mutual funds', home: '/funds' })
+    expect(funds.tabs.map((t) => [t.label, t.home, t.requires])).toEqual([
+      ['Explore', '/funds', undefined],
+      ['Compare', '/funds/compare', undefined],
+      ['Calculators', '/funds/calculators', undefined],
+    ])
+    const nav = navFor(traderWith())
+    expect(locate('/funds/120716', nav)?.page.label).toBe('Explore')
+    expect(locate('/funds/compare', nav)?.page.label).toBe('Compare')
+    expect(locate('/funds/calculators', nav)?.page.label).toBe('Calculators')
   })
 
   it('keeps Portfolio one page at /portfolio that every signed-in user has', () => {
@@ -104,9 +118,9 @@ describe('accessFor and allows', () => {
 })
 
 describe('navFor', () => {
-  it('gives an admin all nine workspaces, Today first, opening Markets on the chain', () => {
+  it('gives an admin all ten workspaces, Today first, opening Markets on the chain', () => {
     const nav = navFor(admin)
-    expect(labels(nav)).toEqual(['Today', 'Desk', 'Markets', 'Trade', 'Portfolio', 'Research', 'AI', 'Data', 'System'])
+    expect(labels(nav)).toEqual(['Today', 'Desk', 'Markets', 'Trade', 'Portfolio', 'Mutual funds', 'Research', 'AI', 'Data', 'System'])
     expect(nav.find((w) => w.key === 'portfolio')!.to).toBe('/portfolio')
     expect(nav.find((w) => w.key === 'ai')!.to).toBe('/ai')
     expect(nav.find((w) => w.key === 'markets')!.to).toBe('/markets/chain')
@@ -121,7 +135,8 @@ describe('navFor', () => {
     expect(pagesOf(nav, 'research')).toEqual(['Backtests', 'New backtest', 'Runs', 'Compare', 'Strategy Lab', 'Forecasts', 'Filter lab', 'Notebook'])
     expect(pagesOf(nav, 'system')).toEqual(['Health', 'Incidents', 'Log', 'Calendar', 'Connectors', 'People'])
     expect(pagesOf(nav, 'ai')).toEqual(['Overview', 'AI Trader', 'Assistant', 'Memory', 'Agents', 'Reports', 'Models', 'Calls'])
-    expect(pagesOf(nav, 'data')).toEqual(['Overview', 'Feeds', 'Historical', 'Instruments', 'Mutual funds', 'Replay'])
+    expect(pagesOf(nav, 'data')).toEqual(['Overview', 'Feeds', 'Historical', 'Instruments', 'Fund data', 'Replay'])
+    expect(pagesOf(nav, 'funds')).toEqual(['Explore', 'Compare', 'Calculators'])
   })
 
   it('never shows a trader Today, System, Data, AI, connectors, feeds or Sentinel pages', () => {
@@ -141,7 +156,7 @@ describe('navFor', () => {
 
   it("shows a trader their pages when the grants are not known", () => {
     const nav = navFor(traderUnknown)
-    expect(labels(nav)).toEqual(['Desk', 'Markets', 'Trade', 'Portfolio', 'Research'])
+    expect(labels(nav)).toEqual(['Desk', 'Markets', 'Trade', 'Portfolio', 'Mutual funds', 'Research'])
     expect(pagesOf(nav, 'markets')).toEqual(['Watchlist', 'Chart', 'Option chain', 'Strategy builder', 'Movers', 'Factors', 'News', 'Alerts'])
     expect(pagesOf(nav, 'trade')).toEqual(['Library', 'History', 'Positions', 'Orders', 'Manual order'])
     expect(pagesOf(nav, 'research')).toEqual(['Filter lab'])
@@ -149,21 +164,22 @@ describe('navFor', () => {
 
   it('drops a workspace whose every tab needs a grant the trader lacks', () => {
     const nav = navFor(traderWith('strategies'))
-    expect(labels(nav)).toEqual(['Desk', 'Trade', 'Portfolio', 'Research'])
-    expect(labels(navFor(traderWith('market-data')))).toEqual(['Desk', 'Markets', 'Portfolio'])
+    expect(labels(nav)).toEqual(['Desk', 'Trade', 'Portfolio', 'Mutual funds', 'Research'])
+    expect(labels(navFor(traderWith('market-data')))).toEqual(['Desk', 'Markets', 'Portfolio', 'Mutual funds'])
   })
 
-  it('leaves a trader with no grants the Desk and their own Portfolio', () => {
+  it('leaves a trader with no grants the Desk, their own Portfolio and Mutual funds', () => {
     const nav = navFor(traderWith())
-    expect(labels(nav)).toEqual(['Desk', 'Portfolio'])
-    expect(nav.flatMap((w) => w.pages.map((p) => p.to))).toEqual(['/desk', '/portfolio'])
+    expect(labels(nav)).toEqual(['Desk', 'Portfolio', 'Mutual funds'])
+    expect(nav.flatMap((w) => w.pages.map((p) => p.to))).toEqual(['/desk', '/portfolio', '/funds', '/funds/compare', '/funds/calculators'])
   })
 
   it('gives both consoles the same URL for a page both have', () => {
     const adminUrls = new Set(allUrls(navFor(admin)))
     const shared = allUrls(navFor(traderUnknown)).filter((u) => adminUrls.has(u))
     expect(shared).toEqual(['/desk', '/markets', '/markets/chart', '/markets/chain', '/markets/builder', '/markets/movers', '/markets/factors',
-      '/markets/news', '/markets/alerts', '/trade/library', '/trade/history', '/trade/positions', '/trade/orders', '/trade/ticket', '/portfolio', '/research/lab'])
+      '/markets/news', '/markets/alerts', '/trade/library', '/trade/history', '/trade/positions', '/trade/orders', '/trade/ticket', '/portfolio',
+      '/funds', '/funds/compare', '/funds/calculators', '/research/lab'])
   })
 })
 

@@ -5,6 +5,9 @@
  * the snapshots evenly spaced: a weekend has no snapshot and takes no room.
  *
  * Hover or the arrow keys read one day: the date, both lines and the P&L.
+ * The Mutual funds calculators draw a SIP's value with it too, a point a
+ * month over years, so the day's words can be given (`formatDate`, with the
+ * year) in place of the snapshot's "16 Oct".
  */
 
 import { useState } from 'react'
@@ -25,7 +28,17 @@ function path(points: readonly { x: number; y: number }[]): string {
   return points.map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join('')
 }
 
-export function HistoryChart({ points, width, height = 168 }: { points: readonly HistoryPoint[]; width: number; height?: number }) {
+export function HistoryChart({
+  points,
+  width,
+  height = 168,
+  formatDate = formatDay,
+}: {
+  points: readonly HistoryPoint[]
+  width: number
+  height?: number
+  formatDate?: (date: string) => string
+}) {
   const [hover, setHover] = useState<number | null>(null)
   const drawn = points.filter((p): p is Drawn => p.current != null)
   if (width < 160 || drawn.length < 2) return <div style={{ height }} />
@@ -57,7 +70,7 @@ export function HistoryChart({ points, width, height = 168 }: { points: readonly
   const first = drawn[0]
   const last = drawn[drawn.length - 1]
   const summary =
-    `Current value from ${formatInrWhole(first.current)} on ${formatDay(first.date)} to ${formatInrWhole(last.current)} on ${formatDay(last.date)}` +
+    `Current value from ${formatInrWhole(first.current)} on ${formatDate(first.date)} to ${formatInrWhole(last.current)} on ${formatDate(last.date)}` +
     (last.invested != null ? `; invested ${formatInrWhole(last.invested)} at the end.` : '.') +
     ' Use the left and right arrow keys to read one day.'
 
@@ -106,7 +119,7 @@ export function HistoryChart({ points, width, height = 168 }: { points: readonly
         ))}
         {dateTicks.map((i) => (
           <text key={i} x={Math.min(Math.max(x(i), L + 16), L + plotW - 16)} y={height - 4} textAnchor="middle">
-            {formatDay(drawn[i].date)}
+            {formatDate(drawn[i].date)}
           </text>
         ))}
         {investedRuns
@@ -121,7 +134,7 @@ export function HistoryChart({ points, width, height = 168 }: { points: readonly
       </svg>
       {hp && (
         <div className="pf-chart__tip" style={tipLeft ? { right: width - x(hover!) + 8 } : { left: x(hover!) + 8 }} aria-live="polite">
-          <div className="faint">{formatDay(hp.date)}</div>
+          <div className="faint">{formatDate(hp.date)}</div>
           <div className="pf-chart__row">
             <span>Value</span>
             <b>{formatInrWhole(hp.current)}</b>

@@ -1,7 +1,8 @@
 /**
- * Data → Mutual funds: what the desk holds of AMFI's NAVs (api/MutualFunds/coverage)
- * and, from Phase 2, the fund report built on them (api/MutualFunds/{code}/report,
- * compare and summary). The types mirror AlgoTrading.Contracts.MutualFunds; the
+ * Mutual funds: what the desk holds of AMFI's NAVs (api/MutualFunds/coverage,
+ * Data → Fund data), the fund report built on them (api/MutualFunds/{code}/report,
+ * compare and summary) and the explorer (api/MutualFunds/explore), read in the
+ * Mutual funds workspace (/funds). The types mirror AlgoTrading.Contracts.MutualFunds; the
  * helpers are pure, so the pages' wording is tested without a browser.
  *
  * Units, as the API sends them: every field named ...Pct is a percent (7.38 is
@@ -779,11 +780,168 @@ export function parseCompareCodes(raw: string | null | undefined): { codes: numb
 }
 
 export function compareHref(codes: readonly number[]): string {
-  return `/data/mutual-funds/compare?codes=${codes.join(',')}`
+  return `/funds/compare?codes=${codes.join(',')}`
 }
 
 export function reportHref(code: number): string {
-  return `/data/mutual-funds/${code}`
+  return `/funds/${code}`
+}
+
+/** The calculators with this scheme picked for the SIP and lump sum. */
+export function calculatorHref(code: number): string {
+  return `/funds/calculators?code=${code}`
+}
+
+// ---------- the explorer (GET api/MutualFunds/explore) ----------
+
+/** One scheme in the explorer: its latest NAV and its figures from the nightly category ranking. */
+export interface MutualFundExploreRow {
+  schemeCode: number
+  schemeName: string
+  amc: string
+  /** The peer group's name ("Equity Scheme - Large Cap Fund"). */
+  category: string
+  categoryKey: string
+  plan: string
+  option: string
+  lastNav: number | null
+  lastNavDate: string | null
+  return1yPct: number | null
+  return3yPct: number | null
+  return5yPct: number | null
+  return10yPct: number | null
+  rank1y: number | null
+  peers1y: number | null
+  rank3y: number | null
+  peers3y: number | null
+  rank5y: number | null
+  peers5y: number | null
+  rank10y: number | null
+  peers10y: number | null
+  volatilityPct: number | null
+  /** 3, or 1 for a scheme with under three years of NAVs. */
+  volatilityYears: number | null
+  terPct: number | null
+  terDate: string | null
+  /** Why the figures are empty (an IDCW option, a scheme not ranked). */
+  missing: string | null
+}
+
+export interface MutualFundExploreCategory {
+  key: string
+  label: string
+  schemes: number
+}
+
+export interface MutualFundExplore {
+  /** The NAV day the ranking's figures end on; null before the first ranking. */
+  asOf: string | null
+  computedUtc: string | null
+  total: number
+  skip: number
+  take: number
+  sort: string
+  dir: string
+  rows: MutualFundExploreRow[]
+  categories: MutualFundExploreCategory[]
+  notes: string[]
+}
+
+export type ExploreSort = 'name' | 'return1y' | 'return3y' | 'return5y' | 'return10y' | 'ter' | 'volatility'
+
+export const EXPLORE_SORTS: readonly { key: ExploreSort; label: string }[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'return1y', label: 'Past 1-year return' },
+  { key: 'return3y', label: 'Past 3-year return' },
+  { key: 'return5y', label: 'Past 5-year return' },
+  { key: 'return10y', label: 'Past 10-year return' },
+  { key: 'ter', label: 'TER' },
+  { key: 'volatility', label: 'Volatility' },
+]
+
+export const EXPLORE_PAGE = 50
+
+/** The explorer's state, read from and written to the address so a view can be shared. */
+export interface ExploreState {
+  search: string
+  category: string
+  plan: string
+  option: string
+  sort: ExploreSort
+  /** "asc" or "desc"; empty for the API's own default (returns highest first, the rest lowest first). */
+  dir: '' | 'asc' | 'desc'
+  page: number
+}
+
+const SORT_KEYS = new Set<string>(EXPLORE_SORTS.map((s) => s.key))
+
+export function readExploreState(params: URLSearchParams): ExploreState {
+  const sort = params.get('sort') ?? ''
+  const dir = params.get('dir') ?? ''
+  const page = Number(params.get('page') ?? '1')
+  const pick = (value: string | null, allowed: readonly string[]) => (value && allowed.includes(value) ? value : '')
+  return {
+    search: params.get('q') ?? '',
+    category: params.get('category') ?? '',
+    plan: pick(params.get('plan'), ['direct', 'regular']),
+    option: pick(params.get('option'), ['growth', 'idcw']),
+    sort: SORT_KEYS.has(sort) ? (sort as ExploreSort) : 'name',
+    dir: dir === 'asc' || dir === 'desc' ? dir : '',
+    page: Number.isSafeInteger(page) && page >= 1 ? page : 1,
+  }
+}
+
+/** The address for a state: only what differs from the defaults is written. */
+export function exploreParams(s: ExploreState): URLSearchParams {
+  const p = new URLSearchParams()
+  if (s.search.trim()) p.set('q', s.search.trim())
+  if (s.category) p.set('category', s.category)
+  if (s.plan) p.set('plan', s.plan)
+  if (s.option) p.set('option', s.option)
+  if (s.sort !== 'name') p.set('sort', s.sort)
+  if (s.dir) p.set('dir', s.dir)
+  if (s.page > 1) p.set('page', String(s.page))
+  return p
+}
+
+/** The direction a sort runs in when the reader has not turned it: returns highest first, the rest lowest first. */
+export function exploreDirection(s: Pick<ExploreState, 'sort' | 'dir'>): 'asc' | 'desc' {
+  if (s.dir) return s.dir
+  return s.sort.startsWith('return') ? 'desc' : 'asc'
+}
+
+/** The API query for a state. */
+export function exploreQuery(s: ExploreState): string {
+  const p = new URLSearchParams()
+  if (s.search.trim()) p.set('search', s.search.trim())
+  if (s.category) p.set('category', s.category)
+  if (s.plan) p.set('plan', s.plan)
+  if (s.option) p.set('option', s.option)
+  p.set('sort', s.sort)
+  p.set('dir', exploreDirection(s))
+  p.set('skip', String((s.page - 1) * EXPLORE_PAGE))
+  p.set('take', String(EXPLORE_PAGE))
+  return p.toString()
+}
+
+/** "Rows 51–100 of 3,123". */
+export function exploreRange(skip: number, shown: number, total: number): string {
+  if (total === 0 || shown === 0) return `No rows of ${formatNumber(total)}`
+  return `Rows ${formatNumber(skip + 1)}–${formatNumber(skip + shown)} of ${formatNumber(total)}`
+}
+
+/** "Volatility over 3 years" or "over 1 year" for a young scheme. */
+export function volatilityWindow(years: number | null | undefined): string {
+  return years === 1 ? 'over 1 year' : 'over 3 years'
+}
+
+// ---------- the NAVs (GET api/MutualFunds/{code}/nav) ----------
+
+export interface MutualFundNavResponse {
+  scheme: MutualFundScheme
+  from: string | null
+  to: string | null
+  rows: { date: string; nav: number }[]
 }
 
 /** One cell of the compare table: the figure, a second line, and the reason when there is no figure. */

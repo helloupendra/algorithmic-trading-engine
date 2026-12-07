@@ -144,6 +144,10 @@
   color: var(--text-2);
 }
 
+/* The two lines every Mutual funds page carries (FundsDisclaimer). */
+.data-page .mf-disclaimer--legal { display: grid; gap: 4px; }
+.data-page .mf-disclaimer--legal p { margin: 0; }
+
 /* Compare: the common as-of day first, then one column per scheme. Every
    cell wraps (a reason under a "—" can be a sentence); the table scrolls
    sideways inside its wrapper on a phone, the row headings stay put. */

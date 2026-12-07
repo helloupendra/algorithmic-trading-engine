@@ -2,8 +2,8 @@
  * Workspace registry: the single source of truth for what this console is made
  * of, where each part lives and who may see it.
  *
- * The console is nine workspaces (Today, Desk, Markets, Trade, Portfolio,
- * Research, AI, Data, System), each holding tabs. A tab declares what it requires: the Admin role, or one of
+ * The console is ten workspaces (Today, Desk, Markets, Trade, Portfolio,
+ * Mutual funds, Research, AI, Data, System), each holding tabs. A tab declares what it requires: the Admin role, or one of
  * the module grants the API enforces (PlatformModules on the server). The top
  * bar, the tab strip, the phone's bottom bar and the ⌘K palette all read from
  * here, so a part the user may not use is absent everywhere at once rather
@@ -35,6 +35,7 @@ import {
   IconDashboard,
   IconDatabase,
   IconFlask,
+  IconLayers,
   IconServer,
   IconSwitch,
 } from '../components/icons'
@@ -46,7 +47,17 @@ export type GrantKey = (typeof GRANT_KEYS)[number]
 /** What a tab needs beyond being signed in: the Admin role, or one grant. */
 export type Requirement = 'admin' | GrantKey
 
-export type WorkspaceKey = 'today' | 'desk' | 'markets' | 'trade' | 'portfolio' | 'research' | 'ai' | 'data' | 'system'
+export type WorkspaceKey =
+  | 'today'
+  | 'desk'
+  | 'markets'
+  | 'trade'
+  | 'portfolio'
+  | 'funds'
+  | 'research'
+  | 'ai'
+  | 'data'
+  | 'system'
 
 /** The two consoles one registry serves. */
 export type Side = 'admin' | 'trader'
@@ -358,6 +369,53 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
     ],
   },
   {
+    // Mutual funds for every signed-in person (owner, 7 Dec 2026): AMFI's
+    // schemes to explore and compare, each scheme's report, and calculators
+    // on real NAVs. Facts and arithmetic only, never advice: nothing here
+    // picks, rates or recommends a fund. No grant: the reads are open to
+    // every account; collecting the NAVs stays an admin's (Data tab).
+    key: 'funds',
+    label: 'Mutual funds',
+    home: '/funds',
+    description: "AMFI's schemes: explore, compare, read a scheme's report and work out a SIP on past NAVs.",
+    icon: IconLayers,
+    tabs: [
+      {
+        key: 'explore',
+        label: 'Explore',
+        home: '/funds',
+        pages: [
+          {
+            label: 'Explore',
+            to: '/funds',
+            exact: true,
+            // A scheme's report (/funds/120716) belongs to the explorer it is opened from.
+            owns: ['/funds/'],
+            keywords: ['mutual funds', 'mf', 'schemes', 'nav', 'amfi', 'fund report', 'category', 'direct', 'regular', 'ter'],
+          },
+        ],
+      },
+      {
+        key: 'compare',
+        label: 'Compare',
+        home: '/funds/compare',
+        pages: [{ label: 'Compare', to: '/funds/compare', keywords: ['compare funds', 'side by side', 'mutual funds'] }],
+      },
+      {
+        key: 'calculators',
+        label: 'Calculators',
+        home: '/funds/calculators',
+        pages: [
+          {
+            label: 'Calculators',
+            to: '/funds/calculators',
+            keywords: ['sip calculator', 'lump sum', 'goal', 'budget', 'xirr', 'mutual funds'],
+          },
+        ],
+      },
+    ],
+  },
+  {
     key: 'research',
     label: 'Research',
     home: '/research',
@@ -542,13 +600,15 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         pages: [{ label: 'Instruments', to: '/data/instruments', keywords: ['masters', 'symbols', 'lot size'] }],
       },
       {
-        // AMFI's scheme master and daily NAVs (1 Nov 2026, Phase 1): coverage only for now.
+        // AMFI's scheme master and daily NAVs (1 Nov 2026): what is collected,
+        // the sync, the backfill and the report jobs. The funds themselves
+        // are read in the Mutual funds workspace (7 Dec 2026).
         key: 'mutual-funds',
-        label: 'Mutual funds',
+        label: 'Fund data',
         home: '/data/mutual-funds',
         requires: 'admin',
         pages: [
-          { label: 'Mutual funds', to: '/data/mutual-funds', keywords: ['mf', 'nav', 'amfi', 'schemes', 'sip', 'fund'] },
+          { label: 'Fund data', to: '/data/mutual-funds', keywords: ['mf', 'nav', 'amfi', 'backfill', 'mutual fund data', 'ter sync'] },
         ],
       },
       {

@@ -60,8 +60,10 @@ const CommodityPage = lazy(() => import('./pages/data/CommodityPage').then((m) =
 const HistoricalDataPage = lazy(() => import('./pages/data/HistoricalDataPage').then((m) => ({ default: m.HistoricalDataPage })))
 const InstrumentsFnoPage = lazy(() => import('./pages/data/InstrumentsFnoPage').then((m) => ({ default: m.InstrumentsFnoPage })))
 const MutualFundsPage = lazy(() => import('./pages/data/MutualFundsPage').then((m) => ({ default: m.MutualFundsPage })))
-const MutualFundReportPage = lazy(() => import('./pages/data/MutualFundReportPage').then((m) => ({ default: m.MutualFundReportPage })))
-const MutualFundComparePage = lazy(() => import('./pages/data/MutualFundComparePage').then((m) => ({ default: m.MutualFundComparePage })))
+const MutualFundReportPage = lazy(() => import('./pages/funds/MutualFundReportPage').then((m) => ({ default: m.MutualFundReportPage })))
+const MutualFundComparePage = lazy(() => import('./pages/funds/MutualFundComparePage').then((m) => ({ default: m.MutualFundComparePage })))
+const FundsExplorerPage = lazy(() => import('./pages/funds/FundsExplorerPage').then((m) => ({ default: m.FundsExplorerPage })))
+const FundsCalculatorsPage = lazy(() => import('./pages/funds/FundsCalculatorsPage').then((m) => ({ default: m.FundsCalculatorsPage })))
 const ReplayPage = lazy(() => import('./pages/data/ReplayPage').then((m) => ({ default: m.ReplayPage })))
 const NotebookPage = lazy(() => import('./pages/notebook/NotebookPage').then((m) => ({ default: m.NotebookPage })))
 const WhiteboardPage = lazy(() => import('./pages/notebook/WhiteboardPage').then((m) => ({ default: m.WhiteboardPage })))
@@ -187,6 +189,14 @@ export default function App() {
                   {/* Every user's own demat and broker accounts, read-only; the API answers for the caller alone. */}
                   <Route path="/portfolio" element={<PortfolioPage />} />
 
+                  {/* Mutual funds, for every account: AMFI's schemes, a scheme's report, a comparison and the
+                      calculators; facts only (docs/modules/mutual_funds_module.md). Compare and calculators come
+                      before :code so neither is read as a scheme code. */}
+                  <Route path="/funds" element={<FundsExplorerPage />} />
+                  <Route path="/funds/compare" element={<MutualFundComparePage />} />
+                  <Route path="/funds/calculators" element={<FundsCalculatorsPage />} />
+                  <Route path="/funds/:code" element={<MutualFundReportPage />} />
+
                   {/* Research: stored results an admin made and a view-only account may read. Starting,
                       saving and a trade's chart stay the admin's, on the pages and in the API. */}
                   <Route element={<RequireRole role={['Admin', 'Viewer']} />}>
@@ -241,11 +251,9 @@ export default function App() {
                     <Route path="/data/feeds" element={<LiveFeedsPage />} />
                     <Route path="/data/historical" element={<HistoricalDataPage />} />
                     <Route path="/data/instruments" element={<InstrumentsFnoPage />} />
-                    {/* AMFI's schemes and NAVs: coverage first (docs/modules/mutual_funds_module.md). */}
+                    {/* AMFI's schemes and NAVs as collected: coverage, sync, backfill and the report jobs
+                        (docs/modules/mutual_funds_module.md). The funds themselves are read under /funds. */}
                     <Route path="/data/mutual-funds" element={<MutualFundsPage />} />
-                    {/* A fund report and a comparison of 2 to 4; compare comes first so it is never read as a scheme code. */}
-                    <Route path="/data/mutual-funds/compare" element={<MutualFundComparePage />} />
-                    <Route path="/data/mutual-funds/:code" element={<MutualFundReportPage />} />
                     {/* A recorded day played back through the runners, as recap runs. */}
                     <Route path="/data/replay" element={<ReplayPage />} />
 

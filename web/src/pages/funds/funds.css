@@ -1,0 +1,33 @@
+/* Mutual funds pages (Explore, Calculators): what data.css, which they share
+   with the fund report and compare pages, has no reason to carry. */
+
+.funds-page .funds-filters { margin-bottom: 12px; }
+.funds-page .funds-table th .cell-sub { text-transform: none; letter-spacing: 0; font-weight: 500; }
+
+.funds-page .funds-pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.funds-page .funds-pager > .small-note { margin-right: auto; }
+
+/* Calculators: the inputs, then what the arithmetic gives. */
+.funds-page .funds-calc { display: grid; gap: 14px; }
+.funds-page .funds-result { display: grid; gap: 12px; }
+.funds-page .funds-lines {
+  margin: 0;
+  max-width: 96ch;
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.funds-page .funds-budget-lines { display: grid; gap: 8px; max-width: 520px; }
+.funds-page .funds-budget-line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 140px auto;
+  gap: 8px;
+  align-items: center;
+}
+.funds-page .funds-picks { list-style: none; padding-left: 0; }

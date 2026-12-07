@@ -22,7 +22,8 @@ Code:
 - `src/AlgoTrading.Api/Services/MutualFundNavSyncService.cs` and
   `MutualFundBackfillService.cs`: the two hosted services;
 - `src/AlgoTrading.Api/Controllers/MutualFundsController.cs`;
-- console: **Data → Mutual funds** (`/data/mutual-funds`, admin).
+- console: **Data → Fund data** (`/data/mutual-funds`, admin): what is
+  collected.
 
 Phase 2 (the fund report):
 - `Services/MutualFunds/Analytics/`: the arithmetic (`FundAnalytics`, on a
@@ -35,9 +36,9 @@ Phase 2 (the fund report):
 - `MutualFundReports` (reads) and `MutualFundReportBuilder` (builds);
 - `src/AlgoTrading.Api/Services/MutualFunds/MutualFundSummaryWriter.cs`: the
   written summary;
-- console: a scheme search on **Data → Mutual funds**, the report at
-  `/data/mutual-funds/{code}` and the comparison at
-  `/data/mutual-funds/compare?codes=`.
+- console: the **Mutual funds** workspace for every signed-in person (below):
+  the explorer at `/funds`, the report at `/funds/{code}`, the comparison at
+  `/funds/compare?codes=` and the calculators at `/funds/calculators`.
 
 ## Sources
 
@@ -484,6 +485,50 @@ return, never a rating.
   from 2016 in two minutes, matching an independent fetch of the NIFTY 50 TRI on
   all 2,518 days; the TER sync read 62,774 rows; a warm report took 50–90 ms and
   four compared 0.4–0.65 s.
+
+## The Mutual funds workspace (console)
+
+Since 7 Dec 2026 the console has a **Mutual funds** workspace for every
+signed-in person, an admin's, a trader's and a view-only account's, with no
+grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
+`web/src/lib/fundCalc.ts` and the wording helpers in
+`web/src/lib/mutualFunds.ts`.
+
+| Page | URL | What it shows |
+| --- | --- | --- |
+| Explore | `/funds` | The explorer: search, category, plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Each row: past 1, 3, 5 and 10-year returns with the place among peers, volatility, TER and the latest NAV. Opens sorted by name. Ticks pick 2 to 4 schemes to compare. |
+| A scheme's report | `/funds/{code}` | The fund report (above); a growth option links to the calculators with the scheme picked. Lit as Explore in the tab strip. |
+| Compare | `/funds/compare?codes=` | 2 to 4 reports side by side, in the order of the address. |
+| Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. A goal calculator: the monthly SIP a target needs in so many years at a yearly rate the reader assumes, with the same at 2 points either side. A budget helper: take-home pay less the month's expenses. |
+
+How the calculators count: each instalment is put in at the NAV of its day
+of the month, or of the next NAV day within 7 days (a month with none is
+skipped and said); the 31st becomes the month's last day; the units are valued
+at the last NAV stored. No exit load, stamp duty or tax. The scheme's whole
+stored NAV history is read once (`GET api/MutualFunds/{code}/nav`), so a new
+start day is worked out in the browser. The goal calculator compounds the
+assumed yearly rate monthly as (1 + rate)^(1/12) − 1, each instalment at the
+start of its month. The budget helper stores nothing.
+
+The legal line, held on every page that shows a fund (`FundsDisclaimer`: the
+explorer, a report, a comparison, the calculators and Data → Fund data):
+
+> Mutual fund investments are subject to market risks, read all scheme related
+> documents carefully.
+>
+> Information and calculators only, not investment advice. For a personal plan,
+> consult a SEBI-registered investment adviser.
+
+Facts and arithmetic only: no "best", "top pick", star rating, recommendation
+or allocation; a return is always labelled past; a place among peers is a fact
+about a stated past return; the goal's rate is the reader's assumption, never
+a forecast; the budget says what is left, never what to do with it.
+`mutualFunds.test.ts` scans every page's visible words for ranking and advice
+words, and `funds.test.tsx` renders the explorer and the calculators with both
+legal lines.
+
+The old addresses `/data/mutual-funds/{code}` and
+`/data/mutual-funds/compare` redirect to `/funds/...`.
 
 ## Configuration
 

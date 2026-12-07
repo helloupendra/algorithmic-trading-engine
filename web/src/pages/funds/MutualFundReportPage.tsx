@@ -1,6 +1,6 @@
 /**
- * Data → Mutual funds → one scheme's fund report (/data/mutual-funds/:code,
- * optionally ?asOf=yyyy-MM-dd). Facts only, each with its as-of day and its
+ * Mutual funds → one scheme's fund report (/funds/:code, optionally
+ * ?asOf=yyyy-MM-dd), open to every signed-in account. Facts only, each with its as-of day and its
  * source: the NAV history the report rests on, trailing returns against the
  * benchmark and the category, worked ₹ examples, calendar years, rolling
  * returns, risk, the benchmark figures, cost, a written summary (lazy, and the
@@ -16,6 +16,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { useMutualFundReport, useMutualFundSummary } from '../../lib/queries'
 import { formatDateTime, formatInrWhole, formatNumber } from '../../lib/format'
 import {
+  calculatorHref,
   categoryPosition,
   currentDrawdownText,
   dayRange,
@@ -47,7 +48,8 @@ import {
   type MutualFundReport,
 } from '../../lib/mutualFunds'
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
-import './data.css'
+import { FundsDisclaimer } from './FundsDisclaimer'
+import '../data/data.css'
 
 function toneClass(value: number | null | undefined): string {
   if (value == null || Math.abs(value) < 0.005) return ''
@@ -727,7 +729,7 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
       <header className="page__header">
         <div>
           <p className="mf-crumb">
-            <Link to="/data/mutual-funds">Mutual funds</Link> / fund report
+            <Link to="/funds">Mutual funds</Link> / fund report
           </p>
           <h1 className="page__title">{s.schemeName}</h1>
           <p className="page__subtitle">
@@ -735,6 +737,11 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
             {r.categoryName || splitCategory(s.category).name}
           </p>
         </div>
+        {s.option === 'growth' && (
+          <Link className="btn btn--ghost btn--sm" to={calculatorHref(s.schemeCode)}>
+            SIP or lump sum on these NAVs
+          </Link>
+        )}
       </header>
 
       <Header r={r} />
@@ -763,6 +770,7 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
           {r.disclaimer}
         </p>
       )}
+      <FundsDisclaimer />
     </>
   )
 }
@@ -779,9 +787,11 @@ export function MutualFundReportPage() {
     return (
       <div className="page data-page">
         <p className="mf-crumb">
-          <Link to="/data/mutual-funds">Mutual funds</Link> / fund report
+          <Link to="/funds">Mutual funds</Link> / fund report
         </p>
-        <p className="empty">&ldquo;{raw}&rdquo; is not a scheme code. Search a scheme on Mutual funds to open its report.</p>
+        <p className="empty">
+          &ldquo;{raw}&rdquo; is not a scheme code. Search a scheme in <Link to="/funds">Mutual funds</Link> to open its report.
+        </p>
       </div>
     )
   }
@@ -792,7 +802,7 @@ export function MutualFundReportPage() {
         <header className="page__header">
           <div>
             <p className="mf-crumb">
-              <Link to="/data/mutual-funds">Mutual funds</Link> / fund report
+              <Link to="/funds">Mutual funds</Link> / fund report
             </p>
             <h1 className="page__title">Scheme {code}</h1>
           </div>

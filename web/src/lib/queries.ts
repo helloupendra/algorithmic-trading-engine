@@ -2593,6 +2593,8 @@ export function useMutualFundCoverage() {
 
 import type {
   MutualFundCompare,
+  MutualFundExplore,
+  MutualFundNavResponse,
   MutualFundJob,
   MutualFundJobResponse,
   MutualFundReport,
@@ -2678,6 +2680,36 @@ export function useMutualFundSummary(code: number | null, asOf?: string | null, 
     retry: false,
     staleTime: 60 * 60_000,
     refetchOnWindowFocus: false,
+  })
+}
+
+/**
+ * The fund explorer: every active growth and IDCW scheme with its figures from
+ * the nightly ranking, filtered, sorted and paged by the API. `query` is
+ * exploreQuery(state); the figures change once a night.
+ */
+export function useMutualFundExplore(query: string) {
+  return useQuery({
+    queryKey: ['mutualFunds', 'explore', query],
+    queryFn: () => api.get<MutualFundExplore>(`/api/MutualFunds/explore?${query}`),
+    placeholderData: keepPreviousData,
+    staleTime: 5 * 60_000,
+    retry: retryUnlessRefused,
+  })
+}
+
+/**
+ * One scheme's whole stored NAV history, oldest first (about 250 rows a year,
+ * from April 2006 at most): what the calculators work on, so a new start day
+ * is worked out at once with nothing asked again.
+ */
+export function useMutualFundNavs(code: number | null) {
+  return useQuery({
+    queryKey: ['mutualFunds', 'nav', code],
+    queryFn: () => api.get<MutualFundNavResponse>(`/api/MutualFunds/${code}/nav`),
+    enabled: code != null && code > 0,
+    staleTime: 10 * 60_000,
+    retry: retryUnlessRefused,
   })
 }
 

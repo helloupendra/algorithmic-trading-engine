@@ -1,5 +1,5 @@
 /**
- * Data → Mutual funds → compare (/data/mutual-funds/compare?codes=120716,100822):
+ * Mutual funds → compare (/funds/compare?codes=120716,100822), open to every account:
  * two to four schemes side by side, every figure ending on the latest NAV day
  * all of them have. The rows come from lib/mutualFunds.ts (compareSections),
  * so each figure reads as the scheme's own report reads it, and every "—"
@@ -25,7 +25,8 @@ import {
   type MutualFundCompare,
 } from '../../lib/mutualFunds'
 import { Panel, QueryBoundary } from '../../components/ui'
-import './data.css'
+import { FundsDisclaimer } from './FundsDisclaimer'
+import '../data/data.css'
 
 function CompareTable({ data }: { data: MutualFundCompare }) {
   const sections = compareSections(data.funds)
@@ -117,7 +118,7 @@ export function MutualFundComparePage() {
       <header className="page__header">
         <div>
           <p className="mf-crumb">
-            <Link to="/data/mutual-funds">Mutual funds</Link> / compare
+            <Link to="/funds">Mutual funds</Link> / compare
           </p>
           <h1 className="page__title">Compare funds</h1>
           <p className="page__subtitle">
@@ -137,13 +138,14 @@ export function MutualFundComparePage() {
         <Panel>
           <p className="empty">
             {codes.length === 0 ? 'No schemes picked yet.' : `Scheme ${codes[0]} is picked; one more is needed.`} Tick{' '}
-            {MF_COMPARE_MIN} to {MF_COMPARE_MAX} schemes in the search on <Link to="/data/mutual-funds">Mutual funds</Link>{' '}
-            and press Compare.
+            {MF_COMPARE_MIN} to {MF_COMPARE_MAX} schemes in <Link to="/funds">Explore</Link> and press Compare.
           </p>
         </Panel>
       ) : (
         <QueryBoundary query={compare}>{(data) => <CompareTable data={data} />}</QueryBoundary>
       )}
+
+      <FundsDisclaimer />
     </div>
   )
 }

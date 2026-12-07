@@ -15,7 +15,7 @@ import { SessionCard } from './SessionCard'
 const GROUPS: { label: string | null; keys: readonly WorkspaceKey[] }[] = [
   { label: null, keys: ['today', 'desk'] },
   { label: 'Trading', keys: ['markets', 'trade', 'portfolio'] },
-  { label: 'Workspace', keys: ['research', 'ai', 'data', 'system'] },
+  { label: 'Workspace', keys: ['funds', 'research', 'ai', 'data', 'system'] },
 ]
 
 export function Sidebar({ nav, current, page }: { nav: NavWorkspace[]; current: WorkspaceKey | undefined; page: NavPage | undefined }) {

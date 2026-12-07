@@ -1,5 +1,5 @@
 /**
- * Data → Mutual funds: what the desk holds of AMFI's NAVs, before anything is
+ * Data → Fund data: what the desk holds of AMFI's NAVs, before anything is
  * picked (the data-discoverability rule). On top, the fund report's way in: a
  * scheme search that shows what is stored for each scheme before it links to
  * its report, and picks two to four for a comparison. Below it, schemes by
@@ -9,12 +9,13 @@
  * (docs/modules/mutual_funds_module.md).
  */
 
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { api } from '../../lib/api'
 import { useMutualFundCoverage, useMutualFundSchemes, useRunMutualFundJob } from '../../lib/queries'
 import { formatDateTime, formatNumber } from '../../lib/format'
+import { useDebounced } from '../../lib/useDebounced'
 import {
   MF_COMPARE_MAX,
   MF_COMPARE_MIN,
@@ -41,17 +42,8 @@ import {
 } from '../../lib/mutualFunds'
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { IconSearch, IconX } from '../../components/icons'
+import { FundsDisclaimer } from '../funds/FundsDisclaimer'
 import './data.css'
-
-/** The value, once it has stopped changing for `ms`: a search is asked for when the typing pauses. */
-function useDebounced<T>(value: T, ms: number): T {
-  const [settled, setSettled] = useState(value)
-  useEffect(() => {
-    const t = setTimeout(() => setSettled(value), ms)
-    return () => clearTimeout(t)
-  }, [value, ms])
-  return settled
-}
 
 const PLAN_FILTERS = [
   { key: undefined, label: 'All plans' },
@@ -585,10 +577,11 @@ export function MutualFundsPage() {
     <div className="page data-page">
       <header className="page__header">
         <div>
-          <h1 className="page__title">Mutual funds</h1>
+          <h1 className="page__title">Fund data</h1>
           <p className="page__subtitle">
             Every scheme AMFI publishes and its daily NAV: what is stored, how current it is and how far back it goes.
-            Search a scheme for its fund report, or pick two to four to compare.
+            Search a scheme for its fund report, or pick two to four to compare. Everyone reads the funds in{' '}
+            <Link to="/funds">Mutual funds</Link>.
           </p>
         </div>
       </header>
@@ -596,6 +589,8 @@ export function MutualFundsPage() {
       <FundSearch coverage={coverage.data} />
 
       <QueryBoundary query={coverage}>{(data) => <Coverage data={data} />}</QueryBoundary>
+
+      <FundsDisclaimer />
     </div>
   )
 }

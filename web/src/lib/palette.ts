@@ -85,7 +85,8 @@ export function pageItems(
   nav: readonly NavWorkspace[],
   query: string,
   extras: ReadonlyArray<{ label: string; to: string; keywords?: readonly string[] }> = [],
-  limit = 50,
+  // Above the admin's page count (52 with Mutual funds), so an empty query lists every page.
+  limit = 64,
 ): PaletteItem[] {
   const pages = nav.flatMap((ws) =>
     ws.pages.map((p) => ({

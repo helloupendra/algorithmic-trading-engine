@@ -89,6 +89,12 @@ readable research pages (backtest overview, runs, compare, Strategy Lab, forecas
 a new Lab strategy) send a Viewer to the forbidden page. Queries the API refuses a Viewer are not
 asked, so no page fills with errors.
 
+**Mutual funds.** The Mutual funds workspace (`/funds`: the explorer, a scheme's report, compare
+and the calculators) is every signed-in person's, a Viewer's and a trader's with no grant, since
+its reads need none (see [Mutual funds](mutual_funds_module.md#the-mutual-funds-workspace-console)).
+The calculators work in the browser on the NAVs the API sends, so a Viewer changes nothing there
+either. Collecting the NAVs (Data → Fund data) stays an admin's.
+
 **Tests.** `ViewOnlyAccessTests` starts the API's real routing, authentication and authorization
 with every controller, the hub and the metrics endpoint mapped, and walks every endpoint as a
 Viewer: each write must be refused unless it is one of the five above, each `AdminOnly` or machine
