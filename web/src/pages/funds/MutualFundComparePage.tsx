@@ -34,7 +34,7 @@ import {
 } from '../../lib/mutualFunds'
 import { Panel, QueryBoundary } from '../../components/ui'
 import { FundsDisclaimer } from './FundsDisclaimer'
-import { plainTypeName } from '../../lib/fundTypes'
+import { fundTypeLine } from '../../lib/fundTypes'
 import { SHORT_SIP, compareInShort } from '../../lib/fundReportShort'
 import { formatInrWhole } from '../../lib/format'
 import { SchemeSearch } from './SchemeSearch'
@@ -73,7 +73,7 @@ function CompareTable({ data }: { data: MutualFundCompare }) {
                       {f.scheme.amc || '—'} · {planLabel(f.scheme.plan)} · {f.scheme.optionLabel || optionLabel(f.scheme.option)}
                     </span>
                     <span className="cell-sub" title={`AMFI: ${f.categoryName || splitCategory(f.scheme.category).name}`}>
-                      {plainTypeName(f.typeId, f.categoryName || splitCategory(f.scheme.category).name)}
+                      {fundTypeLine(f.typeId, f.scheme.lockInYears, f.categoryName || splitCategory(f.scheme.category).name)}
                     </span>
                   </th>
                 ))}

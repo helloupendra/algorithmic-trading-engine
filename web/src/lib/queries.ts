@@ -2692,7 +2692,7 @@ export function useMutualFundTypes() {
   })
 }
 
-/** A fund type's funds by the API's one fixed rule (direct, growth, 5 years old, lowest yearly cost first). */
+/** A fund type's funds by the API's one fixed rule (direct, growth, 5 years old, no lock-in, lowest yearly cost first). */
 export function useMutualFundTypeFunds(typeId: string | null, take = 3) {
   return useQuery({
     queryKey: ['mutualFunds', 'typeFunds', typeId, take],

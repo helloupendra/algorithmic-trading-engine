@@ -50,7 +50,7 @@ import {
 } from '../../lib/mutualFunds'
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { FundsDisclaimer } from './FundsDisclaimer'
-import { plainTypeName } from '../../lib/fundTypes'
+import { fundTypeLine, lockInText, plainTypeName } from '../../lib/fundTypes'
 import { SHORT_SIP, inShort } from '../../lib/fundReportShort'
 import '../data/data.css'
 import './funds.css'
@@ -147,7 +147,7 @@ function Header({ r }: { r: MutualFundReport }) {
             {planLabel(s.plan)} · {s.optionLabel || optionLabel(s.option)}
           </Pair>
           <Pair label="Fund type">
-            <FundTypeName typeId={r.typeId} amfi={r.categoryName || splitCategory(s.category).name} />
+            <FundTypeName typeId={r.typeId} lockInYears={s.lockInYears} amfi={r.categoryName || splitCategory(s.category).name} />
           </Pair>
           <Pair label="Type">{r.schemeType || '—'}</Pair>
           <Pair label="Scheme code">
@@ -202,13 +202,15 @@ function InShortPanel({ r, today }: { r: MutualFundReport; today: boolean }) {
   )
 }
 
-/** The fund type in plain words, linked to its card, with AMFI's own name for the category in grey. */
-function FundTypeName({ typeId, amfi }: { typeId: string | null | undefined; amfi: string }) {
+/** The fund type in plain words, linked to its card, with its lock-in if any and AMFI's own name for the category in grey. */
+function FundTypeName({ typeId, lockInYears, amfi }: { typeId: string | null | undefined; lockInYears?: number | null; amfi: string }) {
   const plain = plainTypeName(typeId)
-  if (!typeId || !plain) return <>{amfi || '—'}</>
+  const lock = lockInText(lockInYears)
+  if (!typeId || !plain) return <>{[amfi || '—', lock].filter(Boolean).join(' · ')}</>
   return (
     <>
       <Link to={`/funds/types#${typeId}`}>{plain}</Link>
+      {lock && ` · ${lock}`}
       {amfi && <span className="mf-amfi">AMFI: {amfi}</span>}
     </>
   )
@@ -764,7 +766,7 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
           <h1 className="page__title">{s.schemeName}</h1>
           <p className="page__subtitle">
             {s.amc || '—'} · {planLabel(s.plan)} · {s.optionLabel || optionLabel(s.option)} ·{' '}
-            {plainTypeName(r.typeId, r.categoryName || splitCategory(s.category).name)}
+            {fundTypeLine(r.typeId, s.lockInYears, r.categoryName || splitCategory(s.category).name)}
           </p>
         </div>
         {s.option === 'growth' && (

@@ -12,7 +12,7 @@ import { useState, type ReactNode } from 'react'
 import { useMutualFundSchemes } from '../../lib/queries'
 import { useDebounced } from '../../lib/useDebounced'
 import { formatDay, planLabel } from '../../lib/mutualFunds'
-import { plainTypeName } from '../../lib/fundTypes'
+import { fundTypeLine } from '../../lib/fundTypes'
 import { QueryBoundary } from '../../components/ui'
 
 export function SchemeSearch({
@@ -52,19 +52,21 @@ export function SchemeSearch({
             <ul className="mf-list mf-flush funds-picks">
               {rows
                 .filter((s) => s.firstNavDate && !exclude.includes(s.schemeCode))
-                .map((s) => (
-                  <li key={s.schemeCode}>
-                    <button type="button" className="btn btn--ghost btn--sm" onClick={() => onPick(s.schemeCode)}>
-                      {s.schemeName}
-                    </button>{' '}
-                    <span className="muted">
-                      {s.amc || '—'} · {planLabel(s.plan)}
-                      {s.typeId ? ` · ${plainTypeName(s.typeId)}` : ''} · NAVs {formatDay(s.firstNavDate)} to{' '}
-                      {formatDay(s.lastNavDate)}
-                      {s.isActive ? '' : ' · inactive'}
-                    </span>
-                  </li>
-                ))}
+                .map((s) => {
+                  const type = fundTypeLine(s.typeId, s.lockInYears)
+                  return (
+                    <li key={s.schemeCode}>
+                      <button type="button" className="btn btn--ghost btn--sm" onClick={() => onPick(s.schemeCode)}>
+                        {s.schemeName}
+                      </button>{' '}
+                      <span className="muted">
+                        {s.amc || '—'} · {planLabel(s.plan)}
+                        {type && ` · ${type}`} · NAVs {formatDay(s.firstNavDate)} to {formatDay(s.lastNavDate)}
+                        {s.isActive ? '' : ' · inactive'}
+                      </span>
+                    </li>
+                  )
+                })}
             </ul>
           )}
         </QueryBoundary>

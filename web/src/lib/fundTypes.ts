@@ -13,7 +13,7 @@
  */
 
 import { formatInrWhole } from './format'
-import type { MutualFundType } from './mutualFunds'
+import type { MutualFundType, MutualFundTypeStats } from './mutualFunds'
 
 export type Family = MutualFundType['family']
 
@@ -477,6 +477,21 @@ export function plainTypeName(id: string | null | undefined, fallback = ''): str
   return (id && FUND_TYPE_INFO[id]?.plain) || fallback
 }
 
+/** "3-year lock-in", or '' for a fund without one (the API's lockInYears: an ELSS scheme, its index funds included). */
+export function lockInText(years: number | null | undefined): string {
+  return years ? `${years}-year lock-in` : ''
+}
+
+/**
+ * One fund's type line: its type in plain words and, when it has one, its
+ * lock-in: "Nifty 50 index fund · 3-year lock-in" for an ELSS index fund,
+ * which AMFI files with the index funds.
+ */
+export function fundTypeLine(id: string | null | undefined, lockInYears: number | null | undefined, fallback = ''): string {
+  const lock = lockInText(lockInYears)
+  return [plainTypeName(id, fallback), lock].filter(Boolean).join(' · ')
+}
+
 export const FUND_TYPE_SOURCES: readonly { text: string; href: string }[] = [
   {
     text: 'SEBI circular SEBI/HO/IMD/DF3/CIR/P/2017/114, “Categorization and Rationalization of Mutual Fund Schemes”, 6 Oct 2017, and its later changes',
@@ -506,6 +521,8 @@ export interface TypeRow {
   worstYearFunds: number
   worstYearStart: string | null
   worstYearEnd: string | null
+  worstYearCommonMonth: string | null
+  worstYearCommonFunds: number
 }
 
 /**
@@ -531,6 +548,8 @@ export function typeRows(types: readonly MutualFundType[]): TypeRow[] {
       worstYearFunds: t.stats!.worstYearFunds ?? 0,
       worstYearStart: t.stats!.worstYearStart ?? null,
       worstYearEnd: t.stats!.worstYearEnd ?? null,
+      worstYearCommonMonth: t.stats!.worstYearCommonMonth ?? null,
+      worstYearCommonFunds: t.stats!.worstYearCommonFunds ?? 0,
     }))
 }
 
@@ -611,6 +630,53 @@ export function monthYearOf(iso: string): string {
   return `${MONTHS[Number(iso.slice(5, 7)) - 1]} ${iso.slice(0, 4)}`
 }
 
+/** "Jun 2019 to Mar 2020", or "in Jun 2019" when both days fall in one month. */
+export function monthSpan(from: string, to: string): string {
+  return from.slice(0, 7) === to.slice(0, 7) ? `in ${monthYearOf(from)}` : `${monthYearOf(from)} to ${monthYearOf(to)}`
+}
+
+/** A middle half (the 25th to the 75th percentile) is told only from this many funds: of one fund it reads "5.8% to 5.8%". */
+export const BAND_MIN_FUNDS = 4
+
+/** The middle half of a type's funds' 5 or 10-year growth, a year; null when not known or from fewer than BAND_MIN_FUNDS funds. */
+export function middleHalf(s: MutualFundTypeStats, years: 5 | 10): [number, number] | null {
+  const [low, high, funds] = years === 10 ? [s.quartile1_10yPct, s.quartile3_10yPct, s.funds10y] : [s.quartile1_5yPct, s.quartile3_5yPct, s.funds5y]
+  return low != null && high != null && funds >= BAND_MIN_FUNDS ? [low, high] : null
+}
+
+/**
+ * When a type's worst year was. The figure is the middle of the funds' own
+ * worst 12 months, and its dates are the middle fund's, which need not be
+ * when most of the type's funds had theirs: balanced advantage's middle fund
+ * lost most from Sep 2024 to Sep 2025, while 15 of its 16 funds had their
+ * worst ending in Mar 2020. Then both are told: "middle fund Sep 2024 to
+ * Sep 2025; 15 of 16 funds' worst 12 months ended Mar 2020".
+ */
+export function worstYearWhen(s: {
+  worstYearStart: string | null
+  worstYearEnd: string | null
+  worstYearFunds: number
+  worstYearCommonMonth?: string | null
+  worstYearCommonFunds?: number
+}): { middle: string; common: string | null } | null {
+  if (!s.worstYearStart || !s.worstYearEnd) return null
+  const middle = monthSpan(s.worstYearStart, s.worstYearEnd)
+  const month = s.worstYearCommonMonth
+  const funds = s.worstYearCommonFunds ?? 0
+  const elsewhere = month != null && month.slice(0, 7) !== s.worstYearEnd.slice(0, 7) && funds >= 2
+  return {
+    middle,
+    common: elsewhere ? `${funds} of ${s.worstYearFunds} funds’ worst 12 months ended ${monthYearOf(month)}` : null,
+  }
+}
+
+/** The worst year's dates as one phrase, for a card or a sentence: "Mar 2019 to Mar 2020", or both readings when they differ. */
+export function worstYearPhrase(s: Parameters<typeof worstYearWhen>[0]): string {
+  const w = worstYearWhen(s)
+  if (!w) return ''
+  return w.common ? `middle fund ${w.middle}; ${w.common}` : w.middle
+}
+
 function median(values: readonly number[]): number | null {
   if (values.length === 0) return null
   const s = [...values].sort((a, b) => a - b)
@@ -645,7 +711,8 @@ export function typeSentences(types: readonly MutualFundType[]): string[] {
     const sorted = [...years].sort((a, b) => a.stats!.worstYearPct! - b.stats!.worstYearPct!)
     const deep = sorted[0]
     const mild = sorted[sorted.length - 1]
-    const when = deep.stats!.worstYearStart && deep.stats!.worstYearEnd ? ` (${monthYearOf(deep.stats!.worstYearStart)} to ${monthYearOf(deep.stats!.worstYearEnd)})` : ''
+    const phrase = worstYearPhrase(deep.stats!)
+    const when = phrase ? ` (${phrase})` : ''
     const deepPct = deep.stats!.worstYearPct!
     out.push(
       deepPct < 0

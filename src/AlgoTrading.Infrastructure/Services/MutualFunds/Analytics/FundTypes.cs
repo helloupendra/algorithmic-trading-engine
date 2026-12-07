@@ -234,6 +234,27 @@ public static class FundTypes
         return ById[id];
     }
 
+    /// <summary>The lock-in of an ELSS (tax saver) scheme, in years: money put in cannot be taken out before it ends.</summary>
+    public const int ElssLockInYears = 3;
+
+    /// <summary>
+    /// The scheme's lock-in in years: <see cref="ElssLockInYears"/> for an ELSS (tax saver) scheme, null for any other.
+    /// AMFI files ELSS index funds under Index Funds ("360 ONE ELSS Tax Saver Nifty 50 Index Fund" is typed a Nifty 50
+    /// index fund), so the name counts as well as the category: "ELSS", "Tax Saver" or "Tax Saving".
+    /// </summary>
+    public static int? LockInYears(string? category, string? schemeName)
+    {
+        if (Of(category, schemeName)?.Id == "elss") return ElssLockInYears;
+        var words = MutualFundNames.Words(schemeName);
+        if (words.Contains("elss") || words.Contains("taxsaver")) return ElssLockInYears;
+        for (int i = 0; i + 1 < words.Count; i++)
+        {
+            if (words[i] == "tax" && words[i + 1] is "saver" or "saving" or "savings") return ElssLockInYears;
+        }
+
+        return null;
+    }
+
     // What a Nifty 50 fund's name may not carry: each makes it another index or another kind of fund.
     private static readonly HashSet<string> NotPlainNifty50 = new(StringComparer.Ordinal)
     {

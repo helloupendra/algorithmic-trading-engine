@@ -253,6 +253,7 @@ public sealed class MutualFundReports
         Amc = s.Amc,
         Category = s.Category,
         TypeId = FundTypes.Of(s.Category, s.SchemeName)?.Id,
+        LockInYears = FundTypes.LockInYears(s.Category, s.SchemeName),
         Plan = s.Plan,
         Option = s.Option,
         OptionLabel = s.OptionLabel,

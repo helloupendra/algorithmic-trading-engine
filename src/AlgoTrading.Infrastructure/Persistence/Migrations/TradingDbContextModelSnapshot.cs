@@ -4839,6 +4839,12 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.Property<double?>("WorstYear")
                         .HasColumnType("double precision");
 
+                    b.Property<int>("WorstYearCommonFunds")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("WorstYearCommonMonth")
+                        .HasColumnType("date");
+
                     b.Property<DateOnly?>("WorstYearEnd")
                         .HasColumnType("date");
 

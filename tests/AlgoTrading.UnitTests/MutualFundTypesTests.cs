@@ -279,6 +279,33 @@ public sealed class MutualFundTypesTests
     }
 
     [Fact]
+    public void The_list_rule_leaves_out_a_fund_with_a_lock_in()
+    {
+        // 360 ONE ELSS Tax Saver Nifty 50 Index Fund (151165) is typed a Nifty 50 index fund but holds money for 3 years;
+        // once 5 years old (Jan 2028) it would otherwise be the cheapest in Start here's Nifty 50 list.
+        const string name = "360 ONE ELSS Tax Saver Nifty 50 Index Fund";
+        const string index = "Open Ended Schemes(Other Scheme - Index Funds)";
+        Assert.Equal(FundTypes.Nifty50Index, FundTypes.Of(index, name)?.Id);
+        var elss = Fund(1, name, 0.05) with { LockInYears = FundTypes.LockInYears(index, name) };
+
+        var list = MutualFundTypesService.Apply([elss, Fund(2, "UTI Nifty 50 Index Fund", 0.20)], AsOf, take: 5);
+
+        Assert.Equal(new[] { 2 }, list.Select(c => c.SchemeCode));
+        Assert.Contains("no lock-in", MutualFundTypesService.Rule, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("Open Ended Schemes(Other Scheme - Index Funds)", "360 ONE ELSS Tax Saver Nifty 50 Index Fund", 3)]
+    [InlineData("Open Ended Schemes(Other Scheme - Index Funds)", "Navi ELSS Tax saver Nifty 50 Index Fund", 3)]
+    [InlineData("Open Ended Schemes(Equity Scheme - ELSS)", "Axis Long Term Equity Fund", 3)]
+    [InlineData("Open Ended Schemes(Equity Schemes - ELSS- Tax Saver Fund)", "Some Fund", 3)]
+    [InlineData("Open Ended Schemes(Equity Scheme - Flexi Cap Fund)", "Some Tax Saving Fund", 3)]
+    [InlineData("Open Ended Schemes(Other Scheme - Index Funds)", "UTI Nifty 50 Index Fund", null)]
+    [InlineData("Open Ended Schemes(Equity Scheme - Large Cap Fund)", "Taxable Bluechip Fund", null)]
+    public void An_elss_scheme_has_a_three_year_lock_in_by_its_category_or_its_name(string category, string name, int? years) =>
+        Assert.Equal(years, FundTypes.LockInYears(category, name));
+
+    [Fact]
     public void A_fund_without_a_known_cost_comes_after_every_fund_with_one()
     {
         var list = MutualFundTypesService.Apply([Fund(1, "A no cost", null), Fund(2, "Z costly", 2.0)], AsOf, take: 5);
@@ -443,7 +470,34 @@ public sealed class MutualFundTypesTests
         Assert.Equal(-0.26, row.WorstYear!.Value, 10);
         Assert.Equal(3, row.WorstYearFunds);
         Assert.Equal((new DateOnly(2019, 3, 23), new DateOnly(2020, 3, 23)), (row.WorstYearStart, row.WorstYearEnd));
+        Assert.Equal((new DateOnly(2020, 3, 1), 3), (row.WorstYearCommonMonth, row.WorstYearCommonFunds));
         Assert.Null(FundTypeFigures.Compute("liquid", [funds[3]], AsOf, DateTime.UtcNow).WorstYear);
+    }
+
+    [Fact]
+    public void A_types_worst_year_also_names_the_month_most_of_its_funds_worst_ended_in()
+    {
+        // Balanced advantage on 8 Dec 2026: the middle fund's worst 12 months ended in September 2025, most funds' in March 2020.
+        var march = (double r) => new FundTypeFigures.WorstYear(r, new DateOnly(2019, 3, 23), new DateOnly(2020, 3, 23));
+        var funds = new[]
+        {
+            new FundTypeFigures.Fund(1, null, null, null, null, null, null, march(-0.30)),
+            new FundTypeFigures.Fund(2, null, null, null, null, null, null, march(-0.25)),
+            new FundTypeFigures.Fund(3, null, null, null, null, null, null, new FundTypeFigures.WorstYear(-0.16, new DateOnly(2024, 9, 26), new DateOnly(2025, 9, 26))),
+            new FundTypeFigures.Fund(4, null, null, null, null, null, null, new FundTypeFigures.WorstYear(-0.05, new DateOnly(2024, 1, 3), new DateOnly(2025, 1, 3))),
+            new FundTypeFigures.Fund(5, null, null, null, null, null, null, new FundTypeFigures.WorstYear(-0.02, new DateOnly(2022, 6, 1), new DateOnly(2023, 6, 1))),
+        };
+
+        var row = FundTypeFigures.Compute("balanced-advantage", funds, AsOf, DateTime.UtcNow);
+
+        Assert.Equal(-0.16, row.WorstYear!.Value, 10);
+        Assert.Equal(new DateOnly(2025, 9, 26), row.WorstYearEnd);
+        Assert.Equal((new DateOnly(2020, 3, 1), 2), (row.WorstYearCommonMonth, row.WorstYearCommonFunds));
+
+        // On a tie the middle fund's own month is named, so nothing is added beside its dates.
+        var tie = FundTypeFigures.Compute("balanced-advantage", funds[1..4], AsOf, DateTime.UtcNow);
+        Assert.Equal(new DateOnly(2025, 9, 26), tie.WorstYearEnd);
+        Assert.Equal((new DateOnly(2025, 9, 1), 1), (tie.WorstYearCommonMonth, tie.WorstYearCommonFunds));
     }
 
     [Fact]

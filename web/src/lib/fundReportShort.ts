@@ -12,7 +12,7 @@
  */
 
 import { formatInrWhole } from './format'
-import { FUND_TYPE_INFO, RISK_LABEL, plainTypeName } from './fundTypes'
+import { FUND_TYPE_INFO, RISK_LABEL, lockInText, plainTypeName } from './fundTypes'
 import {
   drawdownMissing,
   formatDay,
@@ -40,7 +40,8 @@ export interface ShortLine {
 
 /** The figures behind the lines, each null (or empty) when the report does not have it. */
 export interface ShortFigures {
-  type: { id: string; plain: string; risk: string; what: string } | null
+  /** With the scheme's lock-in in years, null for none (an ELSS index fund is typed by its index). */
+  type: { id: string; plain: string; risk: string; what: string; lockInYears: number | null } | null
   /** ₹5,000 a month over 5 and 10 years: the worked SIP examples scaled. */
   sips: { years: number; invested: number; value: number; valuedOn: string }[]
   /** ₹1,00,000 at the deepest fall the report measures. */
@@ -74,7 +75,16 @@ function monthsText(months: number): string {
 
 export function shortFigures(r: MutualFundReport): ShortFigures {
   const info = r.typeId ? FUND_TYPE_INFO[r.typeId] : undefined
-  const type = r.typeId && info ? { id: r.typeId, plain: plainTypeName(r.typeId), risk: RISK_LABEL[info.risk].toLowerCase(), what: info.what } : null
+  const type =
+    r.typeId && info
+      ? {
+          id: r.typeId,
+          plain: plainTypeName(r.typeId),
+          risk: RISK_LABEL[info.risk].toLowerCase(),
+          what: info.what,
+          lockInYears: r.scheme.lockInYears ?? null,
+        }
+      : null
 
   const sips = SIP_YEARS.flatMap((years) => {
     const sip = r.examples.find((e) => e.years === years)?.sip
@@ -121,7 +131,8 @@ export function inShort(r: MutualFundReport, { today }: { today: boolean }): Sho
   const out: ShortLine[] = []
 
   if (f.type) {
-    out.push({ key: 'type', label: 'What it is', text: `${f.type.plain}, usual risk ${f.type.risk}. ${f.type.what}` })
+    const lock = f.type.lockInYears ? ` Money put in it cannot be taken out for ${f.type.lockInYears} years: a tax-saver (ELSS) lock-in.` : ''
+    out.push({ key: 'type', label: 'What it is', text: `${f.type.plain}, usual risk ${f.type.risk}. ${f.type.what}${lock}` })
   }
 
   if (f.sips.length > 0) {
@@ -189,7 +200,7 @@ export function compareInShort(funds: readonly MutualFundReport[]): CompareSecti
       hint: 'The fund type in plain words, and its usual risk',
       cells: funds.map((r, i): CompareCell => {
         const t = figures[i].type
-        if (t) return { text: t.plain, sub: `usual risk ${t.risk}` }
+        if (t) return { text: t.plain, sub: [`usual risk ${t.risk}`, lockInText(t.lockInYears)].filter(Boolean).join(' · ') }
         return r.categoryName ? { text: r.categoryName, sub: 'AMFI category' } : { text: '—', missing: 'No fund type for its category.' }
       }),
     },

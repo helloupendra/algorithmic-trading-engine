@@ -161,6 +161,8 @@ export interface MutualFundScheme {
   category: string
   /** The fund type ("liquid", "index-nifty-50"; fundTypes.ts); null for a category no type covers, absent from older answers. */
   typeId?: string | null
+  /** Years money put in cannot be taken out: 3 for an ELSS (tax saver) scheme, its index funds included. */
+  lockInYears?: number | null
   /** "direct", "regular" or "unknown". */
   plan: string
   /** "growth", "idcw", "other" or "unknown". */
@@ -840,6 +842,8 @@ export interface MutualFundExploreRow {
   categoryKey: string
   /** The fund type ("liquid", "index-nifty-50"; fundTypes.ts); null for a category no type covers. */
   typeId: string | null
+  /** Years money put in cannot be taken out: 3 for an ELSS (tax saver) scheme, its index funds included. */
+  lockInYears?: number | null
   plan: string
   option: string
   lastNav: number | null
@@ -1085,6 +1089,9 @@ export interface MutualFundTypeStats {
   worstYearFunds: number
   worstYearStart: string | null
   worstYearEnd: string | null
+  /** The month (its first day) in which the most of those funds' worst 12 months ended, and how many; absent from older answers. */
+  worstYearCommonMonth?: string | null
+  worstYearCommonFunds?: number
 }
 
 /** Of the funds behind a type's worst fall, the one nearest the median, with the high, the low and the recovery. */

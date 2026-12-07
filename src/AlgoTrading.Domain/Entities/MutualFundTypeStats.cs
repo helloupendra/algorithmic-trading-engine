@@ -72,5 +72,13 @@ public class MutualFundTypeStats
     public DateOnly? WorstYearStart { get; set; }
     public DateOnly? WorstYearEnd { get; set; }
 
+    /// <summary>
+    /// The month (its first day) in which the most of those funds' worst 12 months ended, and how many ended in it; the
+    /// middle fund's month on a tie, else the earliest. The middle fund's 12 months need not be the type's common bad
+    /// year: 15 of 16 balanced advantage funds had their worst ending in March 2020, the middle one in September 2025.
+    /// </summary>
+    public DateOnly? WorstYearCommonMonth { get; set; }
+    public int WorstYearCommonFunds { get; set; }
+
     public DateTime ComputedUtc { get; set; }
 }

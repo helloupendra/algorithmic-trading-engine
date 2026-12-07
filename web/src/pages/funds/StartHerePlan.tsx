@@ -12,6 +12,7 @@ import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'reac
 import { Link } from 'react-router-dom'
 import { formatInrWhole } from '../../lib/format'
 import { checkedNavs } from '../../lib/fundCalc'
+import { middleHalf } from '../../lib/fundTypes'
 import { formatDay, reportHref, tidyName, type MutualFundType, type MutualFundTypeFund } from '../../lib/mutualFunds'
 import { useMutualFundNavs, useMutualFundTypeFunds, useMutualFundTypes } from '../../lib/queries'
 import {
@@ -453,12 +454,16 @@ function TypeSection({ t, typeId, byId, asOf }: { t: StartText; typeId: StartTyp
             <p className="sh-text">
               {t.grewLine(s.median5yPct == null ? t.notKnown : pct(s.median5yPct), s.median10yPct == null ? t.notKnown : pct(s.median10yPct))}
             </p>
-            {s.quartile1_5yPct != null && s.quartile3_5yPct != null && (
-              <p className="sh-text">{t.middleHalf(...pctPair(s.quartile1_5yPct, s.quartile3_5yPct), 5)}</p>
-            )}
-            {s.quartile1_10yPct != null && s.quartile3_10yPct != null && (
-              <p className="sh-text">{t.middleHalf(...pctPair(s.quartile1_10yPct, s.quartile3_10yPct), 10)}</p>
-            )}
+            {([5, 10] as const).map((years) => {
+              const band = middleHalf(s, years)
+              return (
+                band && (
+                  <p key={years} className="sh-text">
+                    {t.middleHalf(...pctPair(band[0], band[1]), years)}
+                  </p>
+                )
+              )
+            })}
             {s.worstFallPct != null && (
               <p className="sh-text">
                 {t.fellLine(pct(s.worstFallPct), monthYear(s.worstFallFrom), s.worstFallFunds, monthYear(s.worstFallAliveBefore))}
@@ -483,7 +488,7 @@ function Grow({ t, plan, type, startYears }: { t: StartText; plan: Plan; type: M
   const [years, setYears] = useState(startYears)
   const s = type?.stats ?? null
   const rate = s ? growthRate(years, s.median5yPct, s.median10yPct) : null
-  const band = rate && s ? (rate.overYears === 10 ? [s.quartile1_10yPct, s.quartile3_10yPct] : [s.quartile1_5yPct, s.quartile3_5yPct]) : [null, null]
+  const band = (rate && s ? middleHalf(s, rate.overYears === 10 ? 10 : 5) : null) ?? [null, null]
   const growth = rate ? planGrowth(plan, years, rate.pct) : null
   const low = growth && band[0] != null ? planGrowth(plan, years, band[0]).value : null
   const high = growth && band[1] != null ? planGrowth(plan, years, band[1]).value : null

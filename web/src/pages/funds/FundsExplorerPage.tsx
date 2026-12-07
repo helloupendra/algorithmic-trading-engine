@@ -13,7 +13,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { useMutualFundExplore, useMutualFundTypes } from '../../lib/queries'
-import { FAMILIES, plainTypeName } from '../../lib/fundTypes'
+import { FAMILIES, fundTypeLine, plainTypeName } from '../../lib/fundTypes'
 import { formatDateTime, formatNumber } from '../../lib/format'
 import { useDebounced } from '../../lib/useDebounced'
 import {
@@ -151,7 +151,7 @@ function ExploreTable({
                     <span className="cell-sub">
                       {row.amc || '—'} · {planLabel(row.plan)} · {optionLabel(row.option)}
                     </span>
-                    <span className="cell-sub col--phone">{plainTypeName(row.typeId, row.category)}</span>
+                    <span className="cell-sub col--phone">{fundTypeLine(row.typeId, row.lockInYears, row.category)}</span>
                     {row.missing && <span className="cell-sub muted">No figures: see below the table</span>}
                     {row.navNote && <span className="cell-sub muted">A NAV jump: see below the table</span>}
                   </td>
@@ -166,7 +166,7 @@ function ExploreTable({
                     />
                   </td>
                   <td className="col--wide mf-wrap">
-                    {plainTypeName(row.typeId, row.category)}
+                    {fundTypeLine(row.typeId, row.lockInYears, row.category)}
                     {row.typeId && knownType(row.typeId) && <span className="cell-sub muted">{row.category}</span>}
                   </td>
                   {PERIODS.map((p) => {

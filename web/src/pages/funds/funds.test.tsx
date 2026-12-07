@@ -21,6 +21,7 @@ import { START_TEXT } from '../../lib/startHereText'
 import { FundsCalculatorsPage } from './FundsCalculatorsPage'
 import { FundsExplorerPage } from './FundsExplorerPage'
 import { FundsToolsPage } from './FundsToolsPage'
+import { FundTypeCard } from './FundTypeCard'
 import { FundTypesPage } from './FundTypesPage'
 import { MutualFundComparePage } from './MutualFundComparePage'
 import { MutualFundReportPage } from './MutualFundReportPage'
@@ -377,7 +378,7 @@ const typeFunds: Record<string, MutualFundTypeFunds> = {
   liquid: {
     typeId: 'liquid',
     asOf: '2026-12-04',
-    rule: 'direct, growth, 5 years old, lowest yearly cost first',
+    rule: 'Direct plan, Growth, at least 5 years old, no lock-in, lowest yearly cost first',
     funds: 46,
     matching: 30,
     rows: [typeFund(101, 'STEADY LIQUID FUND - DIRECT PLAN - GROWTH', 0.1, '2013-01-01')],
@@ -385,7 +386,7 @@ const typeFunds: Record<string, MutualFundTypeFunds> = {
   'index-nifty-50': {
     typeId: 'index-nifty-50',
     asOf: '2026-12-04',
-    rule: 'direct, growth, 5 years old, lowest yearly cost first',
+    rule: 'Direct plan, Growth, at least 5 years old, no lock-in, lowest yearly cost first',
     funds: 26,
     matching: 14,
     rows: [
@@ -569,6 +570,38 @@ describe('Fund types', () => {
     expect(html).toContain('id="close-ended"')
     expect(html).not.toContain('href="#close-ended"')
     expect(html).toContain('Not for someone new to funds')
+  })
+
+  it('tells a one-month fall as that month, and no middle half from one fund', () => {
+    // The close-ended card on 8 Dec 2026: one fund 5 years old, its biggest fall inside June 2019.
+    const card = renderToStaticMarkup(
+      <MemoryRouter>
+        <FundTypeCard
+          type={{
+            id: 'close-ended',
+            name: 'Close Ended',
+            family: 'other',
+            forBeginners: false,
+            stats: typeStats({
+              funds: 3,
+              funds5y: 1,
+              quartile1_5yPct: 5.8,
+              quartile3_5yPct: 5.8,
+              typicalFall: { schemeCode: 1, schemeName: 'A Fund', fallPct: -3.1, peak: '2019-06-03', trough: '2019-06-28', recovered: '2019-09-02' },
+              worstYearPct: -15.8,
+              worstYearFunds: 16,
+              worstYearStart: '2024-09-26',
+              worstYearEnd: '2025-09-26',
+              worstYearCommonMonth: '2020-03-01',
+              worstYearCommonFunds: 15,
+            }),
+          }}
+        />
+      </MemoryRouter>,
+    )
+    expect(card).toContain('(in Jun 2019)')
+    expect(card).not.toContain('Middle half of the funds')
+    expect(card).toContain('(middle fund Sep 2024 to Sep 2025; 15 of 16 funds’ worst 12 months ended Mar 2020)')
   })
 
   it('says where its words come from, with both legal lines', () => {

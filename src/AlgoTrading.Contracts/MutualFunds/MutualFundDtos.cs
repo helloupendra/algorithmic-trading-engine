@@ -107,6 +107,9 @@ public class MutualFundSchemeDto
     /// <summary>The fund type ("liquid", "index-nifty-50"; FundTypes), for its plain name; null for a category no type covers.</summary>
     public string? TypeId { get; set; }
 
+    /// <summary>Years money put in cannot be taken out: 3 for an ELSS (tax saver) scheme, its index funds included; null for none.</summary>
+    public int? LockInYears { get; set; }
+
     public string Plan { get; set; } = string.Empty;
     public string Option { get; set; } = string.Empty;
     public string? OptionLabel { get; set; }

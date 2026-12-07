@@ -125,7 +125,7 @@ describe('Start here in both languages', () => {
 
   it('says the plain things the page promises', () => {
     expect(START_TEXT.en.education).toBe('Education from AMFI/SEBI investor guidance and past data. Not personal advice.')
-    expect(START_TEXT.en.fundsRule).toContain('Direct plan, Growth, at least 5 years old, lowest yearly cost first')
+    expect(START_TEXT.en.fundsRule).toContain('Direct plan, Growth, at least 5 years old, no lock-in, lowest yearly cost first')
     expect(START_TEXT.en.lineAfter('₹12,000', 'Nifty 50 index fund')).toBe('After that, put the full ₹12,000 in the Nifty 50 index fund.')
     expect(START_TEXT.en.savesAbout('₹15,000')).toBe('So you save about ₹15,000 a month.')
     expect(START_TEXT.en.q4Ready).toBe('Your emergency money is ready, so everything you can invest goes to your goal.')

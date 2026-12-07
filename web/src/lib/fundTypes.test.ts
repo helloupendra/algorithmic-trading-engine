@@ -1,14 +1,21 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  BAND_MIN_FUNDS,
   FAMILIES,
   FUND_TYPE_INFO,
   RISK_LABEL,
   SENTENCE_MIN_FUNDS,
   thinFigure,
   firstDirection,
+  fundTypeLine,
+  lockInText,
+  middleHalf,
+  monthSpan,
   monthYearOf,
   plainTypeName,
+  worstYearPhrase,
+  worstYearWhen,
   sortTypeRows,
   typeRows,
   typeSentences,
@@ -180,5 +187,50 @@ describe('the sentences that read it, from the figures', () => {
   it('names a month as the cards do', () => {
     expect(monthYearOf('2020-03-23')).toBe('Mar 2020')
     expect(monthYearOf('2019-12-01')).toBe('Dec 2019')
+  })
+
+  it('tells a span inside one month as that month', () => {
+    expect(monthSpan('2019-06-03', '2019-06-28')).toBe('in Jun 2019')
+    expect(monthSpan('2020-01-17', '2020-03-23')).toBe('Jan 2020 to Mar 2020')
+  })
+})
+
+describe('when a type’s worst year was', () => {
+  // Balanced advantage on 8 Dec 2026: −15.8%, the middle fund's 12 months to Sep 2025; 15 of 16 funds' worst ended Mar 2020.
+  const baf = stats({ worstYearPct: -15.8, worstYearFunds: 16, worstYearStart: '2024-09-26', worstYearEnd: '2025-09-26', worstYearCommonMonth: '2020-03-01', worstYearCommonFunds: 15 })
+
+  it('names the month most of its funds’ worst 12 months ended beside the middle fund’s, when the two differ', () => {
+    expect(worstYearWhen(baf)).toEqual({ middle: 'Sep 2024 to Sep 2025', common: '15 of 16 funds’ worst 12 months ended Mar 2020' })
+    expect(worstYearPhrase(baf)).toBe('middle fund Sep 2024 to Sep 2025; 15 of 16 funds’ worst 12 months ended Mar 2020')
+    const deep = typeSentences([type('balanced-advantage', 'hybrid', baf), type('liquid', 'debt', { worstYearPct: 3 })])
+    expect(deep[1]).toContain('the middle Balanced advantage fund’s (middle fund Sep 2024 to Sep 2025; 15 of 16 funds’ worst 12 months ended Mar 2020)')
+  })
+
+  it('gives only the middle fund’s months when most funds’ ended in the same month, or no month holds two', () => {
+    expect(worstYearWhen(stats({ worstYearCommonMonth: '2020-03-01', worstYearCommonFunds: 9 }))).toEqual({ middle: 'Mar 2019 to Mar 2020', common: null })
+    expect(worstYearWhen({ ...baf, worstYearCommonFunds: 1 })!.common).toBeNull()
+    // An answer from before the API gave the month.
+    expect(worstYearPhrase(stats())).toBe('Mar 2019 to Mar 2020')
+    expect(worstYearWhen(stats({ worstYearStart: null }))).toBeNull()
+  })
+})
+
+describe('the middle half of a type’s funds', () => {
+  it(`is told from ${BAND_MIN_FUNDS} funds or more only: of one fund it would read “5.8% to 5.8%”`, () => {
+    expect(middleHalf(stats(), 5)).toEqual([9, 11])
+    expect(middleHalf(stats(), 10)).toEqual([10, 12])
+    expect(middleHalf(stats({ funds5y: 1, quartile1_5yPct: 5.8, quartile3_5yPct: 5.8 }), 5)).toBeNull()
+    expect(middleHalf(stats({ funds10y: 3 }), 10)).toBeNull()
+    expect(middleHalf(stats({ quartile3_5yPct: null }), 5)).toBeNull()
+  })
+})
+
+describe('a fund’s type line', () => {
+  it('adds the lock-in of an ELSS scheme, its index funds included', () => {
+    expect(fundTypeLine('index-nifty-50', 3)).toBe('Nifty 50 index fund · 3-year lock-in')
+    expect(fundTypeLine('index-nifty-50', null)).toBe('Nifty 50 index fund')
+    expect(fundTypeLine(null, 3, 'Index Funds')).toBe('Index Funds · 3-year lock-in')
+    expect(fundTypeLine(null, undefined)).toBe('')
+    expect(lockInText(3)).toBe('3-year lock-in')
   })
 })

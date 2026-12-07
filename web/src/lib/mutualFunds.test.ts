@@ -648,6 +648,17 @@ describe('the report’s In short box', () => {
     // Without an index fund there is no tracking row.
     expect(compareInShort([active, report(203)]).rows.map((r) => r.key)).not.toContain('short-tracking')
   })
+
+  it('says an ELSS index fund’s money is locked in for 3 years, on its type line', () => {
+    const elss = report(151165, { typeId: 'index-nifty-50', scheme: { ...report(151165).scheme, lockInYears: 3 } })
+    expect(inShort(elss, { today: true })[0].text).toBe(
+      'Nifty 50 index fund, usual risk very high. Copies the Nifty 50: the 50 biggest companies on the National Stock Exchange, in the index’s own weights. Money put in it cannot be taken out for 3 years: a tax-saver (ELSS) lock-in.',
+    )
+    expect(compareInShort([elss, report(204, { typeId: 'index-nifty-50' })]).rows[0].cells.map((c) => c.sub)).toEqual([
+      'usual risk very high · 3-year lock-in',
+      'usual risk very high',
+    ])
+  })
 })
 
 describe("Compare's example", () => {

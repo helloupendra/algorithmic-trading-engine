@@ -17,7 +17,7 @@ namespace AlgoTrading.Infrastructure.Services.MutualFunds;
 /// </remarks>
 public sealed class MutualFundTypesService
 {
-    public const string Rule = "Direct plan, Growth, at least 5 years old, lowest yearly cost first";
+    public const string Rule = "Direct plan, Growth, at least 5 years old, no lock-in, lowest yearly cost first";
     public const int MinAgeYears = 5;
     public const int MaxTake = 5;
 
@@ -25,13 +25,14 @@ public sealed class MutualFundTypesService
 
     public MutualFundTypesService(TradingDbContext db) => _db = db;
 
-    /// <summary>A fund the rule looks at.</summary>
+    /// <summary>A fund the rule looks at; <paramref name="LockInYears"/> from <see cref="FundTypes.LockInYears"/>.</summary>
     public sealed record Candidate(int SchemeCode, string SchemeName, string Amc, string Plan, string Option, DateOnly? FirstNavDate,
-        double? TerPct, DateOnly? TerDate, double? Return5y);
+        double? TerPct, DateOnly? TerDate, double? Return5y, int? LockInYears = null);
 
     /// <summary>
     /// <see cref="Rule"/>: direct plan, growth option, a first NAV at least <see cref="MinAgeYears"/> years before
-    /// <paramref name="asOf"/>; the lowest TER first (a fund without one after every fund with one), then by name; at most
+    /// <paramref name="asOf"/>, and no lock-in (an ELSS index fund is typed by its index, but its money is held for 3
+    /// years, so a list for money that may be needed sooner leaves it out); the lowest TER first (a fund without one after every fund with one), then by name; at most
     /// <paramref name="take"/>, never more than <see cref="MaxTake"/>.
     /// </summary>
     public static List<Candidate> Apply(IEnumerable<Candidate> candidates, DateOnly asOf, int take)
@@ -42,7 +43,7 @@ public sealed class MutualFundTypesService
 
     private static IOrderedEnumerable<Candidate> Matching(IEnumerable<Candidate> candidates, DateOnly oldest) =>
         candidates
-            .Where(c => c.Plan == "direct" && c.Option == "growth" && c.FirstNavDate is { } first && first <= oldest)
+            .Where(c => c.Plan == "direct" && c.Option == "growth" && c.FirstNavDate is { } first && first <= oldest && c.LockInYears is null)
             .OrderBy(c => c.TerPct is null)
             .ThenBy(c => c.TerPct)
             .ThenBy(c => c.SchemeName, StringComparer.OrdinalIgnoreCase)
@@ -97,6 +98,8 @@ public sealed class MutualFundTypesService
         WorstYearFunds = s.WorstYearFunds,
         WorstYearStart = s.WorstYear is null ? null : s.WorstYearStart,
         WorstYearEnd = s.WorstYear is null ? null : s.WorstYearEnd,
+        WorstYearCommonMonth = s.WorstYear is null ? null : s.WorstYearCommonMonth,
+        WorstYearCommonFunds = s.WorstYear is null ? 0 : s.WorstYearCommonFunds,
         TypicalFall = s is { TypicalFallScheme: { } code, TypicalFall: { } fall, TypicalFallPeak: { } peak, TypicalFallTrough: { } trough }
             ? new MutualFundTypicalFallDto
             {
@@ -150,7 +153,8 @@ public sealed class MutualFundTypesService
             .Select(s =>
             {
                 var st = byCode[s.SchemeCode];
-                return new Candidate(s.SchemeCode, s.SchemeName, s.Amc, s.Plan, s.Option, s.FirstNavDate, st.TerPct, st.TerDate, st.Return5y);
+                return new Candidate(s.SchemeCode, s.SchemeName, s.Amc, s.Plan, s.Option, s.FirstNavDate, st.TerPct, st.TerDate, st.Return5y,
+                    FundTypes.LockInYears(s.Category, s.SchemeName));
             })
             .ToList();
 

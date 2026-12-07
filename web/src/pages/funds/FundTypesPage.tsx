@@ -20,7 +20,7 @@ import {
   FUND_TYPE_SOURCES,
   RISK_LABEL,
   firstDirection,
-  monthYearOf,
+  worstYearWhen,
   sortTypeRows,
   thinFigure,
   SENTENCE_MIN_FUNDS,
@@ -107,11 +107,7 @@ function Comparison({ data }: { data: MutualFundTypes }) {
                 <Figure row={r} figure="median5y" value={r.median5yPct} funds={r.funds5y} />
                 <Figure row={r} figure="median10y" value={r.median10yPct} funds={r.funds10y} />
                 <Figure row={r} figure="worstYear" value={r.worstYearPct} funds={r.worstYearFunds}>
-                  {r.worstYearStart && r.worstYearEnd && r.worstYearPct != null && (
-                    <span className="cell-sub">
-                      {monthYearOf(r.worstYearStart)} to {monthYearOf(r.worstYearEnd)}
-                    </span>
-                  )}
+                  {r.worstYearPct != null && <WorstYearWhen row={r} />}
                 </Figure>
                 <td>{r.risk ? RISK_LABEL[r.risk] : '—'}</td>
               </tr>
@@ -125,6 +121,20 @@ function Comparison({ data }: { data: MutualFundTypes }) {
         Close-ended, interval, life cycle and pre-2017 types are left out: they cannot be bought on any day, or are no longer offered.
       </p>
     </>
+  )
+}
+
+/** When the worst year was: the middle fund's months, and the month most funds' worst ended in when that is another. */
+function WorstYearWhen({ row }: { row: TypeRow }) {
+  const w = worstYearWhen(row)
+  if (!w) return null
+  return w.common ? (
+    <>
+      <span className="cell-sub">middle fund {w.middle}</span>
+      <span className="cell-sub">{w.common}</span>
+    </>
+  ) : (
+    <span className="cell-sub">{w.middle}</span>
   )
 }
 

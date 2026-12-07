@@ -109,6 +109,14 @@ public static class FundTypeFigures
         var typicalYear = medianYear is { } y
             ? years.OrderBy(f => Math.Abs(f.Year!.Return - y)).ThenBy(f => f.SchemeCode).First().Year
             : null;
+        var typicalMonth = typicalYear is { } ty ? MonthOf(ty.End) : (DateOnly?)null;
+        var common = years
+            .GroupBy(f => MonthOf(f.Year!.End))
+            .Select(g => new { Month = g.Key, Funds = g.Count() })
+            .OrderByDescending(g => g.Funds)
+            .ThenByDescending(g => g.Month == typicalMonth)
+            .ThenBy(g => g.Month)
+            .FirstOrDefault();
         return new MutualFundTypeStats
         {
             TypeId = typeId,
@@ -140,7 +148,11 @@ public static class FundTypeFigures
             WorstYearFunds = years.Count,
             WorstYearStart = typicalYear?.Start,
             WorstYearEnd = typicalYear?.End,
+            WorstYearCommonMonth = common?.Month,
+            WorstYearCommonFunds = common?.Funds ?? 0,
             ComputedUtc = nowUtc,
         };
     }
+
+    private static DateOnly MonthOf(DateOnly day) => new(day.Year, day.Month, 1);
 }

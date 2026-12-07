@@ -64,7 +64,8 @@ public sealed class MutualFundExplorer
         DateOnly? LastNavDate,
         MutualFundSchemeStats? Stats,
         string? TypeId = null,
-        DateOnly? FirstNavDate = null);
+        DateOnly? FirstNavDate = null,
+        int? LockInYears = null);
 
     /// <summary>Everything the explorer serves from: the schemes and when the ranking ran.</summary>
     public sealed record Universe(IReadOnlyList<Entry> Entries, DateOnly? AsOf, DateTime? ComputedUtc, bool HasNewFigures);
@@ -213,6 +214,7 @@ public sealed class MutualFundExplorer
             Category = e.Category,
             CategoryKey = e.CategoryKey,
             TypeId = e.TypeId,
+            LockInYears = e.LockInYears,
             Plan = e.Plan,
             Option = e.Option,
             LastNav = e.LastNav,
@@ -256,7 +258,8 @@ public sealed class MutualFundExplorer
             var category = MutualFundCategories.Parse(s.Category);
             string key = category.PeerKey ?? $"{category.Type}|{category.Name}".ToLowerInvariant();
             return new Entry(s.SchemeCode, s.SchemeName, s.Amc, s.IsinGrowth, s.IsinReinvest, category.PeerName, key, s.Plan, s.Option,
-                s.LastNav, s.LastNavDate, stats.GetValueOrDefault(s.SchemeCode), FundTypes.Of(s.Category, s.SchemeName)?.Id, s.FirstNavDate);
+                s.LastNav, s.LastNavDate, stats.GetValueOrDefault(s.SchemeCode), FundTypes.Of(s.Category, s.SchemeName)?.Id, s.FirstNavDate,
+                FundTypes.LockInYears(s.Category, s.SchemeName));
         }).ToList();
 
         var first = stats.Values.FirstOrDefault();

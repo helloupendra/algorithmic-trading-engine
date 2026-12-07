@@ -85,6 +85,13 @@ public class MutualFundTypeStatsDto
     public int WorstYearFunds { get; set; }
     public DateOnly? WorstYearStart { get; set; }
     public DateOnly? WorstYearEnd { get; set; }
+
+    /// <summary>
+    /// The month (its first day) in which the most of those funds' worst 12 months ended, and how many: told beside the
+    /// middle fund's dates when the two differ, so its dates are not read as the type's bad year.
+    /// </summary>
+    public DateOnly? WorstYearCommonMonth { get; set; }
+    public int WorstYearCommonFunds { get; set; }
 }
 
 /// <summary>
@@ -113,7 +120,7 @@ public class MutualFundTypeFundsResponse
     public string TypeId { get; set; } = string.Empty;
     public DateOnly? AsOf { get; set; }
 
-    /// <summary>"Direct plan, Growth, at least 5 years old, lowest yearly cost first".</summary>
+    /// <summary>"Direct plan, Growth, at least 5 years old, no lock-in, lowest yearly cost first".</summary>
     public string Rule { get; set; } = string.Empty;
 
     /// <summary>The type's direct-plan growth funds with a NAV on the day.</summary>

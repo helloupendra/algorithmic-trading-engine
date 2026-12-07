@@ -204,7 +204,7 @@ const en = {
   noFigures: 'The past figures for this type are not worked out yet.',
 
   fundsTitle: 'Funds of this type',
-  fundsRule: 'Listed by a fixed rule: Direct plan, Growth, at least 5 years old, lowest yearly cost first.',
+  fundsRule: 'Listed by a fixed rule: Direct plan, Growth, at least 5 years old, no lock-in, lowest yearly cost first.',
   fundsNotPicks: 'The same rule lists every type. It is not a choice made for you: any fund here is the same kind of fund.',
   fundsCount: (shown: number, matching: number, all: number) =>
     `${shown} of the ${matching} funds that meet the rule (${all} funds of this type in all).`,
@@ -490,7 +490,7 @@ const hi: StartText = {
   noFigures: 'Is type ke pichhle aankde abhi nikaale nahi gaye hain.',
 
   fundsTitle: 'Is type ke funds',
-  fundsRule: 'Ek tay niyam se list: Direct plan, Growth, kam se kam 5 saal purana, sabse kam saalana kharch pehle.',
+  fundsRule: 'Ek tay niyam se list: Direct plan, Growth, kam se kam 5 saal purana, koi lock-in nahi, sabse kam saalana kharch pehle.',
   fundsNotPicks: 'Har type ki list isi niyam se banti hai. Yeh aapke liye chuna hua fund nahi hai: yahan ka har fund ek hi tarah ka fund hai.',
   fundsCount: (shown: number, matching: number, all: number) =>
     `Niyam par khare utarne wale ${matching} funds mein se ${shown} (is type ke kul ${all} funds).`,

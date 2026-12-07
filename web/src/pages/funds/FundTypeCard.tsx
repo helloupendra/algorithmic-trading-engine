@@ -8,7 +8,7 @@
 
 import { Link } from 'react-router-dom'
 import { formatReturn, type MutualFundType } from '../../lib/mutualFunds'
-import { FUND_TYPE_INFO, RISK_LABEL, monthYearOf, plainTypeName } from '../../lib/fundTypes'
+import { FUND_TYPE_INFO, RISK_LABEL, middleHalf, monthSpan, plainTypeName, worstYearPhrase } from '../../lib/fundTypes'
 import './funds.css'
 
 /** "−37.9%" with a true minus; "—" when not known. */
@@ -23,6 +23,8 @@ export function typeFundsHref(id: string): string {
 export function FundTypeCard({ type, compact = false }: { type: MutualFundType; compact?: boolean }) {
   const info = FUND_TYPE_INFO[type.id]
   const s = type.stats
+  const band = s ? middleHalf(s, 5) : null
+  const worstWhen = s ? worstYearPhrase(s) : ''
   return (
     <article className={`ft-card${compact ? ' ft-card--compact' : ''}`} id={compact ? undefined : type.id} aria-labelledby={`ft-${type.id}`}>
       <header className="ft-card__head">
@@ -56,11 +58,11 @@ export function FundTypeCard({ type, compact = false }: { type: MutualFundType; 
                 {formatReturn(s.median10yPct, 1)}
               </dd>
             </div>
-            {s.quartile1_5yPct != null && s.quartile3_5yPct != null && (
+            {band && (
               <div>
                 <dt>Middle half of the funds, 5y</dt>
                 <dd>
-                  {pct1(s.quartile1_5yPct)} to {pct1(s.quartile3_5yPct)} a year
+                  {pct1(band[0])} to {pct1(band[1])} a year
                 </dd>
               </div>
             )}
@@ -69,7 +71,7 @@ export function FundTypeCard({ type, compact = false }: { type: MutualFundType; 
                 <dt>Biggest fall since 2016</dt>
                 <dd>
                   {pct1(s.worstFallPct)}
-                  {s.typicalFall && ` (${monthYearOf(s.typicalFall.peak)} to ${monthYearOf(s.typicalFall.trough)})`}
+                  {s.typicalFall && ` (${monthSpan(s.typicalFall.peak, s.typicalFall.trough)})`}
                 </dd>
               </div>
             )}
@@ -78,7 +80,7 @@ export function FundTypeCard({ type, compact = false }: { type: MutualFundType; 
                 <dt>Worst year</dt>
                 <dd>
                   {formatReturn(s.worstYearPct, 1)}
-                  {s.worstYearStart && s.worstYearEnd && ` (${monthYearOf(s.worstYearStart)} to ${monthYearOf(s.worstYearEnd)})`}
+                  {worstWhen && ` (${worstWhen})`}
                 </dd>
               </div>
             )}
