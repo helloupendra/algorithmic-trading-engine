@@ -147,7 +147,7 @@ public sealed class DhanOptionHistoryImporter
         int inserted = 0;
         foreach (var batch in rows.Chunk(InsertBatch))
         {
-            inserted += await _db.Database.ExecuteSqlRawAsync(
+            inserted += await _db.Database.ExecuteIntoCompressedAsync(
                 """
                 INSERT INTO option_history_bars
                     ("Underlying", "ExpiryFlag", "ExpiryCode", "ExpiryDate", "StrikeOffset", "Strike", "OptionType", "Resolution",

@@ -425,7 +425,7 @@ public sealed class DhanStockOptionBarPuller
         int inserted = 0;
         foreach (var batch in rows.Chunk(MaxRowsPerStatement))
         {
-            inserted += await _db.Database.ExecuteSqlRawAsync(
+            inserted += await _db.Database.ExecuteIntoCompressedAsync(
                 """
                 INSERT INTO option_contract_bars
                     ("Symbol", "Underlying", "ExpiryDate", "Strike", "OptionType", "Resolution", "BarStartUtc",
