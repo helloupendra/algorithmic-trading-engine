@@ -252,6 +252,7 @@ public sealed class MutualFundReports
         SchemeName = s.SchemeName,
         Amc = s.Amc,
         Category = s.Category,
+        TypeId = FundTypes.Of(s.Category, s.SchemeName)?.Id,
         Plan = s.Plan,
         Option = s.Option,
         OptionLabel = s.OptionLabel,

@@ -2,6 +2,7 @@ using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Services.MutualFunds;
+using AlgoTrading.Infrastructure.Services.MutualFunds.Analytics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -97,7 +98,7 @@ public class MutualFundQueriesTests
         await using var db = new TradingDbContext(new DbContextOptionsBuilder<TradingDbContext>()
             .UseInMemoryDatabase($"mf-{Guid.NewGuid():N}").Options);
         db.MutualFundSchemes.AddRange(
-            new MutualFundScheme { SchemeCode = 120716, SchemeName = "UTI Nifty 50 Index Fund", Amc = "UTI Mutual Fund", Plan = "direct", Option = "growth", IsinGrowth = "INF789F01XA0", IsActive = true },
+            new MutualFundScheme { SchemeCode = 120716, SchemeName = "UTI Nifty 50 Index Fund", Amc = "UTI Mutual Fund", Category = "Open Ended Schemes(Other Scheme - Index Funds)", Plan = "direct", Option = "growth", IsinGrowth = "INF789F01XA0", IsActive = true },
             new MutualFundScheme { SchemeCode = 100822, SchemeName = "UTI Nifty 50 Index Fund", Amc = "UTI Mutual Fund", Plan = "regular", Option = "growth", IsinGrowth = "INF789F01JN2", IsActive = true },
             new MutualFundScheme { SchemeCode = 999999, SchemeName = "Closed Nifty Fund", Amc = "Other Mutual Fund", Plan = "unknown", Option = "unknown", IsActive = false });
         await db.SaveChangesAsync();
@@ -109,7 +110,11 @@ public class MutualFundQueriesTests
         Assert.Equal(new[] { 100822, 120716, 999999 }, byName.Select(s => s.SchemeCode));
 
         Assert.Equal(100822, Assert.Single(await queries.SchemesAsync("100822", null, null, null, 10, default)).SchemeCode);
-        Assert.Equal(120716, Assert.Single(await queries.SchemesAsync("inf789f01xa0", null, null, null, 10, default)).SchemeCode);
+        var byIsin = Assert.Single(await queries.SchemesAsync("inf789f01xa0", null, null, null, 10, default));
+        Assert.Equal(120716, byIsin.SchemeCode);
+        // Each answer carries its fund type, for the plain name; a scheme without a category has none.
+        Assert.Equal(FundTypes.Nifty50Index, byIsin.TypeId);
+        Assert.Null(byName.Single(s => s.SchemeCode == 999999).TypeId);
         Assert.Equal(100822, Assert.Single(await queries.SchemesAsync("nifty", "regular", null, null, 10, default)).SchemeCode);
     }
 

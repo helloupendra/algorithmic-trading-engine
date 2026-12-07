@@ -13,6 +13,7 @@ import {
   exploreParams,
   exploreQuery,
   exploreRange,
+  lowestCostQuery,
   formatDay,
   formatNav,
   formatPct,
@@ -45,7 +46,7 @@ import {
   type MutualFundNavCoverage,
   type MutualFundRolling,
 } from './mutualFunds'
-import { inShort, SHORT_SIP } from './fundReportShort'
+import { compareInShort, inShort, SHORT_SIP } from './fundReportShort'
 import { category, period, report } from './mutualFunds.fixture'
 
 const nav = (over: Partial<MutualFundNavCoverage> = {}): MutualFundNavCoverage => ({
@@ -603,6 +604,58 @@ describe('the report’s In short box', () => {
     expect(lines[1].text).toBe('Over the last year it grew as much as the NIFTY 50 TRI it copies.')
     expect(inShort(report(104, { typeId: 'no-such-type', cost: { ...report(104).cost, ter: null } }), { today: true }).map((l) => l.key)).toEqual(['fall'])
   })
+
+  it('gives Compare the same figures as rows, one cell a fund, each blank with its reason', () => {
+    const active = report(201, {
+      typeId: 'large-cap',
+      examples: [sip(5, 10000, 600000, 824600)],
+      cost: { ...report(201).cost, peerTerMedianPct: 0.21, peerTerFunds: 4 },
+    })
+    const index = report(202, {
+      typeId: 'index-nifty-50',
+      examples: [sip(5, 10000, 600000, 802468), sip(10, 10000, 1200000, 2233698)],
+      returns: [period(5, { excessPct: -0.25 })],
+      benchmark: { ...report(202).benchmark, indexFund: true },
+      category: category({ peerBasis: 'index' }),
+      risk: { ...report(202).risk, drawdowns: [report(202).risk.drawdowns[0]] },
+    })
+    const section = compareInShort([active, index])
+    expect(section.title).toBe('In short')
+    const row = (key: string) => section.rows.find((r) => r.key === key)!.cells
+    expect(section.rows.map((r) => r.key)).toEqual(['short-type', 'short-sip-5', 'short-sip-10', 'short-fall', 'short-cost', 'short-tracking'])
+    expect(row('short-type')).toEqual([
+      { text: 'Large cap fund', sub: 'usual risk very high' },
+      { text: 'Nifty 50 index fund', sub: 'usual risk very high' },
+    ])
+    expect(row('short-sip-5')).toEqual([
+      { text: '₹4,12,300', sub: '₹3,00,000 put in' },
+      { text: '₹4,01,200', sub: '₹3,00,000 put in' },
+    ])
+    expect(row('short-sip-10')[0]).toEqual({ text: '—', missing: 'Not in this report.' })
+    expect(row('short-sip-10')[1]).toEqual({ text: '₹11,16,800', sub: '₹6,00,000 put in' })
+    expect(row('short-fall')).toEqual([
+      { text: '₹61,800', sub: 'on 23 Mar 2020; back by 24 Nov 2020' },
+      { text: '₹84,100', sub: 'on 3 Mar 2025; not back by 30 Oct 2026' },
+    ])
+    expect(row('short-cost')).toEqual([
+      { text: '0.58%', sub: 'middle of its 4: 0.21%' },
+      { text: '0.58%', sub: undefined },
+    ])
+    expect(row('short-tracking')).toEqual([
+      { text: '—', missing: 'Not an index fund.' },
+      { text: '−0.25 pp', sub: 'over 5 years, against NIFTY 50 TRI' },
+    ])
+    // Without an index fund there is no tracking row.
+    expect(compareInShort([active, report(203)]).rows.map((r) => r.key)).not.toContain('short-tracking')
+  })
+})
+
+describe("Compare's example", () => {
+  it('asks the explorer for a type’s lowest-cost direct growth funds with figures', () => {
+    expect(lowestCostQuery('index-nifty-50', 3)).toBe(
+      'type=index-nifty-50&plan=direct&option=growth&fullHistory=true&sort=ter&dir=asc&skip=0&take=3',
+    )
+  })
 })
 
 describe("the mutual fund pages' own words", () => {
@@ -645,7 +698,7 @@ describe("the mutual fund pages' own words", () => {
   it('reads the files it means to', () => {
     const files = Object.keys(sources)
     expect(files.filter((f) => f.includes('pages/data/MutualFund')).length).toBe(1)
-    expect(files.filter((f) => f.includes('pages/funds/')).length).toBe(11)
+    expect(files.filter((f) => f.includes('pages/funds/')).length).toBe(12)
     expect(files.filter((f) => f.endsWith('fundTypes.ts')).length).toBe(1)
     expect(files.filter((f) => f.includes('startHere')).length).toBe(2)
     const all = Object.values(sources).flatMap(uiText).join('\n')

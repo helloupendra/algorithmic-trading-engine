@@ -14,9 +14,8 @@
 
 import { useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
-import { useMutualFundNavs, useMutualFundSchemes } from '../../lib/queries'
+import { useMutualFundNavs } from '../../lib/queries'
 import { formatInrSigned, formatInrWhole, formatNumber } from '../../lib/format'
-import { useDebounced } from '../../lib/useDebounced'
 import {
   budget,
   byYear,
@@ -36,6 +35,7 @@ import { DateField } from '../../components/DateField'
 import { HistoryChart } from '../portfolio/HistoryChart'
 import { useWidth } from '../desk/data'
 import { FundsDisclaimer } from './FundsDisclaimer'
+import { SchemeSearch } from './SchemeSearch'
 import '../data/data.css'
 import '../portfolio/portfolio.css'
 import './funds.css'
@@ -60,56 +60,6 @@ function ordinalDay(iso: string): string {
   const mod100 = d % 100
   const suffix = mod100 >= 11 && mod100 <= 13 ? 'th' : d % 10 === 1 ? 'st' : d % 10 === 2 ? 'nd' : d % 10 === 3 ? 'rd' : 'th'
   return `${d}${suffix}`
-}
-
-// ---------- the scheme ----------
-
-/** Search growth-option schemes by name, AMC, code or ISIN; a pick goes into the address (?code=). */
-function SchemePicker({ onPick }: { onPick: (code: number) => void }) {
-  const [text, setText] = useState('')
-  const settled = useDebounced(text, 300)
-  const search = useMutualFundSchemes(settled, { option: 'growth', take: 12 })
-  const typed = settled.trim().length >= 2
-  return (
-    <div className="funds-calc">
-      <label className="field field--wide">
-        <span className="field__label">Scheme</span>
-        <input
-          className="field__input"
-          type="search"
-          placeholder="Scheme name, AMC, scheme code or ISIN…"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-        />
-      </label>
-      {!typed ? (
-        <p className="small-note mf-flush">
-          Type at least two characters. Growth options only: an IDCW option&rsquo;s NAV falls by each payout, so its NAVs
-          alone would understate what an investment was worth.
-        </p>
-      ) : (
-        <QueryBoundary query={search} empty={`No growth-option scheme matches “${settled.trim()}”.`}>
-          {(rows) => (
-            <ul className="mf-list mf-flush funds-picks">
-              {rows
-                .filter((s) => s.firstNavDate)
-                .map((s) => (
-                  <li key={s.schemeCode}>
-                    <button type="button" className="btn btn--ghost btn--sm" onClick={() => onPick(s.schemeCode)}>
-                      {s.schemeName}
-                    </button>{' '}
-                    <span className="muted">
-                      {s.amc || '—'} · {planLabel(s.plan)} · NAVs {formatDay(s.firstNavDate)} to {formatDay(s.lastNavDate)}
-                      {s.isActive ? '' : ' · inactive'}
-                    </span>
-                  </li>
-                ))}
-            </ul>
-          )}
-        </QueryBoundary>
-      )}
-    </div>
-  )
 }
 
 // ---------- SIP or lump sum on past NAVs ----------
@@ -253,7 +203,16 @@ function PastNavCalculator() {
       }
     >
       {code == null ? (
-        <SchemePicker onPick={pick} />
+        <SchemeSearch
+          label="Scheme"
+          onPick={pick}
+          hint={
+            <>
+              Type at least two characters. Growth options only: an IDCW option&rsquo;s NAV falls by each payout, so its
+              NAVs alone would understate what an investment was worth.
+            </>
+          }
+        />
       ) : (
         <QueryBoundary query={navs}>
           {(data) => (

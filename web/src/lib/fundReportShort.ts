@@ -4,7 +4,8 @@
  * (its type's words, fundTypes.ts); what ₹5,000 a month would have grown to
  * over the last 5 and 10 years; its deepest fall in rupees, with the dates and
  * when it was back; its yearly cost beside its peers'; and for a fund that copies
- * an index, how far it trailed or led that index.
+ * an index, how far it trailed or led that index. Compare shows the same
+ * figures as its first rows (compareInShort).
  *
  * Facts about the past only: no line rates the fund or tells anyone what to do.
  * mutualFunds.test.ts scans these words.
@@ -12,7 +13,15 @@
 
 import { formatInrWhole } from './format'
 import { FUND_TYPE_INFO, RISK_LABEL, plainTypeName } from './fundTypes'
-import { formatDay, planLabel, type MutualFundReport } from './mutualFunds'
+import {
+  drawdownMissing,
+  formatDay,
+  formatPoints,
+  planLabel,
+  type CompareCell,
+  type CompareSection,
+  type MutualFundReport,
+} from './mutualFunds'
 
 /** The monthly instalment the box speaks of. The report's worked examples use their own amount; a SIP's value scales with it. */
 export const SHORT_SIP = 5_000
@@ -20,10 +29,26 @@ export const SHORT_SIP = 5_000
 /** The sum the deepest fall is told in. */
 export const SHORT_FALL = 1_00_000
 
+/** The SIP periods the box gives, in years. */
+const SIP_YEARS = [5, 10] as const
+
 export interface ShortLine {
   key: 'type' | 'sip' | 'fall' | 'cost' | 'tracking'
   label: string
   text: string
+}
+
+/** The figures behind the lines, each null (or empty) when the report does not have it. */
+export interface ShortFigures {
+  type: { id: string; plain: string; risk: string; what: string } | null
+  /** ₹5,000 a month over 5 and 10 years: the worked SIP examples scaled. */
+  sips: { years: number; invested: number; value: number; valuedOn: string }[]
+  /** ₹1,00,000 at the deepest fall the report measures. */
+  fall: { peak: string; trough: string; recovery: string | null; value: number } | null
+  /** The TER, and the middle TER of the peers when 2 or more have one. */
+  cost: { own: number; median: number | null; funds: number; plan: string; sameIndex: boolean } | null
+  /** An index fund's return less its index's, a year, over 5 years (else 3, 1 or 10). */
+  tracking: { years: number; excessPct: number; benchmark: string } | null
 }
 
 /** Rupees to the nearest ₹100: the box gives sums to read at a glance; the tables below have them exactly. */
@@ -47,81 +72,173 @@ function monthsText(months: number): string {
   return rest === 0 ? y : `${y} ${rest === 1 ? '1 month' : `${rest} months`}`
 }
 
+export function shortFigures(r: MutualFundReport): ShortFigures {
+  const info = r.typeId ? FUND_TYPE_INFO[r.typeId] : undefined
+  const type = r.typeId && info ? { id: r.typeId, plain: plainTypeName(r.typeId), risk: RISK_LABEL[info.risk].toLowerCase(), what: info.what } : null
+
+  const sips = SIP_YEARS.flatMap((years) => {
+    const sip = r.examples.find((e) => e.years === years)?.sip
+    if (!sip || sip.instalment <= 0) return []
+    const k = SHORT_SIP / sip.instalment
+    return [{ years, invested: sip.invested * k, value: sip.value * k, valuedOn: sip.valuedOn }]
+  })
+
+  const deepest = [...r.risk.drawdowns].sort((a, b) => a.maxDrawdownPct - b.maxDrawdownPct)[0]
+  const fall =
+    deepest && deepest.maxDrawdownPct < 0
+      ? { peak: deepest.peak, trough: deepest.trough, recovery: deepest.recovery, value: SHORT_FALL * (1 + deepest.maxDrawdownPct / 100) }
+      : null
+
+  const own = r.cost.ter?.thisPlanPct
+  const n = r.cost.peerTerFunds ?? 0
+  const cost =
+    own == null
+      ? null
+      : {
+          own,
+          median: r.cost.peerTerMedianPct != null && n >= 2 ? r.cost.peerTerMedianPct : null,
+          funds: n,
+          plan: r.scheme.plan,
+          sameIndex: r.category.peerBasis === 'index',
+        }
+
+  let tracking: ShortFigures['tracking'] = null
+  if (r.benchmark.indexFund && r.benchmark.name) {
+    const p = [5, 3, 1, 10].map((y) => r.returns.find((x) => x.years === y)).find((x) => x?.excessPct != null)
+    if (p && p.excessPct != null) tracking = { years: p.years, excessPct: p.excessPct, benchmark: r.benchmark.name }
+  }
+
+  return { type, sips, fall, cost, tracking }
+}
+
 /**
  * The box's lines, in order; a line whose figures the report does not have is
  * left out. `today` is false for a report as of an earlier day (?asOf=), whose
  * sums are then dated instead.
  */
 export function inShort(r: MutualFundReport, { today }: { today: boolean }): ShortLine[] {
+  const f = shortFigures(r)
   const out: ShortLine[] = []
 
-  const info = r.typeId ? FUND_TYPE_INFO[r.typeId] : undefined
-  if (r.typeId && info) {
-    out.push({
-      key: 'type',
-      label: 'What it is',
-      text: `${plainTypeName(r.typeId)}, usual risk ${RISK_LABEL[info.risk].toLowerCase()}. ${info.what}`,
-    })
+  if (f.type) {
+    out.push({ key: 'type', label: 'What it is', text: `${f.type.plain}, usual risk ${f.type.risk}. ${f.type.what}` })
   }
 
-  const sips = [5, 10].flatMap((years) => {
-    const sip = r.examples.find((e) => e.years === years)?.sip
-    return sip && sip.instalment > 0 ? [{ years, sip, k: SHORT_SIP / sip.instalment }] : []
-  })
-  if (sips.length > 0) {
-    const when = today ? 'today' : `on ${formatDay(sips[0].sip.valuedOn)}`
-    const [first, ...rest] = sips.map(
-      ({ years, sip, k }) => ({ years, invested: formatInrWhole(sip.invested * k), value: about(sip.value * k) }),
-    )
-    const more = rest.map((s) => `; for the last ${s.years} years, ${s.invested} in all, about ${s.value}`).join('')
+  if (f.sips.length > 0) {
+    const when = today ? 'today' : `on ${formatDay(f.sips[0].valuedOn)}`
+    const [first, ...rest] = f.sips
+    const more = rest.map((s) => `; for the last ${s.years} years, ${formatInrWhole(s.invested)} in all, about ${about(s.value)}`).join('')
     out.push({
       key: 'sip',
       label: `${formatInrWhole(SHORT_SIP)} a month`,
-      text: `${formatInrWhole(SHORT_SIP)} a month for the last ${first.years} years, ${first.invested} in all, would be about ${first.value} ${when}${more}.`,
+      text: `${formatInrWhole(SHORT_SIP)} a month for the last ${first.years} years, ${formatInrWhole(first.invested)} in all, would be about ${about(first.value)} ${when}${more}.`,
     })
   }
 
-  const deepest = [...r.risk.drawdowns].sort((a, b) => a.maxDrawdownPct - b.maxDrawdownPct)[0]
-  if (deepest && deepest.maxDrawdownPct < 0) {
-    const back = deepest.recovery
-      ? `, and was back by ${formatDay(deepest.recovery)}, ${monthsText(monthsBetween(deepest.trough, deepest.recovery))} after the low`
+  if (f.fall) {
+    const back = f.fall.recovery
+      ? `, and was back by ${formatDay(f.fall.recovery)}, ${monthsText(monthsBetween(f.fall.trough, f.fall.recovery))} after the low`
       : `, and was not back by ${formatDay(r.asOf)}`
     out.push({
       key: 'fall',
       label: 'Deepest fall',
-      text: `${formatInrWhole(SHORT_FALL)} in it on ${formatDay(deepest.peak)} showed as ${about(SHORT_FALL * (1 + deepest.maxDrawdownPct / 100))} on ${formatDay(deepest.trough)}${back}.`,
+      text: `${formatInrWhole(SHORT_FALL)} in it on ${formatDay(f.fall.peak)} showed as ${about(f.fall.value)} on ${formatDay(f.fall.trough)}${back}.`,
     })
   }
 
-  const own = r.cost.ter?.thisPlanPct
-  if (own != null) {
-    const peers = r.cost.peerTerMedianPct
-    const n = r.cost.peerTerFunds ?? 0
-    const plan = r.scheme.plan === 'direct' || r.scheme.plan === 'regular' ? `${planLabel(r.scheme.plan).toLowerCase()}-plan ` : ''
-    const group = r.category.peerBasis === 'index' ? 'that copy the same index' : 'of its type'
-    const beside = peers != null && n >= 2 ? `, against ${pct2(peers)} for the middle of the ${n} ${plan}funds ${group}` : ''
+  if (f.cost) {
+    const c = f.cost
+    const plan = c.plan === 'direct' || c.plan === 'regular' ? `${planLabel(c.plan).toLowerCase()}-plan ` : ''
+    const group = c.sameIndex ? 'that copy the same index' : 'of its type'
+    const beside = c.median != null ? `, against ${pct2(c.median)} for the middle of the ${c.funds} ${plan}funds ${group}` : ''
+    out.push({ key: 'cost', label: 'Yearly cost', text: `${pct2(c.own)} of the money in it each year (TER)${beside}.` })
+  }
+
+  if (f.tracking) {
+    const t = f.tracking
+    const gap = Math.abs(t.excessPct)
+    const years = t.years === 1 ? 'year' : `${t.years} years`
     out.push({
-      key: 'cost',
-      label: 'Yearly cost',
-      text: `${pct2(own)} of the money in it each year (TER)${beside}.`,
+      key: 'tracking',
+      label: 'Against its index',
+      text:
+        gap < 0.005
+          ? `Over the last ${years} it grew as much as the ${t.benchmark} it copies.`
+          : `Over the last ${years} it grew ${gap.toFixed(2)} points a year ${t.excessPct < 0 ? 'less' : 'more'} than the ${t.benchmark} it copies (the tracking difference).`,
     })
-  }
-
-  if (r.benchmark.indexFund && r.benchmark.name) {
-    const p = [5, 3, 1, 10].map((y) => r.returns.find((x) => x.years === y)).find((x) => x?.excessPct != null)
-    if (p && p.excessPct != null) {
-      const gap = Math.abs(p.excessPct)
-      const years = p.years === 1 ? 'year' : `${p.years} years`
-      out.push({
-        key: 'tracking',
-        label: 'Against its index',
-        text:
-          gap < 0.005
-            ? `Over the last ${years} it grew as much as the ${r.benchmark.name} it copies.`
-            : `Over the last ${years} it grew ${gap.toFixed(2)} points a year ${p.excessPct < 0 ? 'less' : 'more'} than the ${r.benchmark.name} it copies (the tracking difference).`,
-      })
-    }
   }
 
   return out
+}
+
+const NOT_IN_REPORT = 'Not in this report.'
+
+/**
+ * Compare's first section: the In short figures, one cell per fund in the
+ * funds' order. The tracking row is there only when one of the funds copies an
+ * index. Sums are rounded to ₹100, as in the box.
+ */
+export function compareInShort(funds: readonly MutualFundReport[]): CompareSection {
+  const figures = funds.map(shortFigures)
+  const sip = formatInrWhole(SHORT_SIP)
+
+  const rows: CompareSection['rows'] = [
+    {
+      key: 'short-type',
+      label: 'What it is',
+      hint: 'The fund type in plain words, and its usual risk',
+      cells: funds.map((r, i): CompareCell => {
+        const t = figures[i].type
+        if (t) return { text: t.plain, sub: `usual risk ${t.risk}` }
+        return r.categoryName ? { text: r.categoryName, sub: 'AMFI category' } : { text: '—', missing: 'No fund type for its category.' }
+      }),
+    },
+    ...SIP_YEARS.map((years) => ({
+      key: `short-sip-${years}`,
+      label: `${sip} a month, ${years} years`,
+      hint: `What ${sip} on the first NAV day of each month over the last ${years} years was worth on the last day`,
+      cells: funds.map((r, i): CompareCell => {
+        const s = figures[i].sips.find((x) => x.years === years)
+        if (!s) return { text: '—', missing: r.examples.find((e) => e.years === years)?.missing ?? NOT_IN_REPORT }
+        return { text: about(s.value), sub: `${formatInrWhole(s.invested)} put in` }
+      }),
+    })),
+    {
+      key: 'short-fall',
+      label: `${formatInrWhole(SHORT_FALL)} at the deepest fall`,
+      hint: `What ${formatInrWhole(SHORT_FALL)} put in at the high before the deepest fall showed at its low`,
+      cells: funds.map((r, i): CompareCell => {
+        const d = figures[i].fall
+        if (!d) return { text: '—', missing: r.risk.drawdowns.length > 0 ? 'No fall in the stored NAVs.' : drawdownMissing(r.risk, null) }
+        const back = d.recovery ? `back by ${formatDay(d.recovery)}` : `not back by ${formatDay(r.asOf)}`
+        return { text: about(d.value), sub: `on ${formatDay(d.trough)}; ${back}` }
+      }),
+    },
+    {
+      key: 'short-cost',
+      label: 'Yearly cost (TER)',
+      hint: 'The TER of this plan, and the middle TER of the funds it is ranked with',
+      cells: funds.map((r, i): CompareCell => {
+        const c = figures[i].cost
+        if (!c) return { text: '—', missing: r.cost.terMissing ?? NOT_IN_REPORT }
+        return { text: pct2(c.own), sub: c.median != null ? `middle of its ${c.funds}: ${pct2(c.median)}` : undefined }
+      }),
+    },
+  ]
+
+  if (funds.some((r) => r.benchmark.indexFund)) {
+    rows.push({
+      key: 'short-tracking',
+      label: 'Tracking difference, a year',
+      hint: "An index fund's yearly return less its index's: what the copying cost",
+      cells: funds.map((r, i): CompareCell => {
+        if (!r.benchmark.indexFund) return { text: '—', missing: 'Not an index fund.' }
+        const t = figures[i].tracking
+        if (!t) return { text: '—', missing: 'Not known for any period.' }
+        return { text: formatPoints(t.excessPct), sub: `over ${t.years === 1 ? '1 year' : `${t.years} years`}, against ${t.benchmark}` }
+      }),
+    })
+  }
+
+  return { title: 'In short', rows }
 }

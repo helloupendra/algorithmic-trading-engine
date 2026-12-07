@@ -159,6 +159,8 @@ export interface MutualFundScheme {
   schemeName: string
   amc: string
   category: string
+  /** The fund type ("liquid", "index-nifty-50"; fundTypes.ts); null for a category no type covers, absent from older answers. */
+  typeId?: string | null
   /** "direct", "regular" or "unknown". */
   plan: string
   /** "growth", "idcw", "other" or "unknown". */
@@ -992,6 +994,24 @@ export function exploreQuery(s: ExploreState): string {
   return p.toString()
 }
 
+/**
+ * The explorer query for a fund type's `n` lowest-cost direct growth funds
+ * with figures, lowest TER first (a fund without one comes last): Compare's
+ * example starts from it.
+ */
+export function lowestCostQuery(type: string, n: number): string {
+  return new URLSearchParams({
+    type,
+    plan: 'direct',
+    option: 'growth',
+    fullHistory: 'true',
+    sort: 'ter',
+    dir: 'asc',
+    skip: '0',
+    take: String(n),
+  }).toString()
+}
+
 /** "Rows 51–100 of 3,123". */
 export function exploreRange(skip: number, shown: number, total: number): string {
   if (total === 0 || shown === 0) return `No rows of ${formatNumber(total)}`
@@ -1177,7 +1197,7 @@ export function compareSections(funds: readonly MutualFundReport[]): CompareSect
   const positions: CompareRow[] = periods.map((years) => ({
     key: `rank-${years}`,
     label: periodLabel(years),
-    hint: `Place by ${periodLabel(years)} return among schemes of the same category, plan and option (1st is the highest return)`,
+    hint: `Place by ${periodLabel(years)} return among funds of the same type and plan, an index fund among those copying the same index (1st is the highest return)`,
     cells: funds.map((f): CompareCell => {
       const c = categoryPosition(f.category, period(f, years), years)
       if (c.missing) return { text: '—', missing: c.missing }

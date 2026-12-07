@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest'
 
 import {
   exploreQuery,
+  lowestCostQuery,
   readExploreState,
   type MutualFundExplore,
   type MutualFundNavResponse,
@@ -21,6 +22,7 @@ import { FundsCalculatorsPage } from './FundsCalculatorsPage'
 import { FundsExplorerPage } from './FundsExplorerPage'
 import { FundsToolsPage } from './FundsToolsPage'
 import { FundTypesPage } from './FundTypesPage'
+import { MutualFundComparePage } from './MutualFundComparePage'
 import { MutualFundReportPage } from './MutualFundReportPage'
 import { StartHerePage } from './StartHerePage'
 import { PlanView } from './StartHerePlan'
@@ -238,6 +240,47 @@ describe('the Mutual funds pages', () => {
     const html = render('/funds/calculators', '/funds/calculators', <FundsCalculatorsPage />, () => {})
     expect(html).toContain('Type at least two characters')
     expect(html).toContain(MF_RISK_LINE)
+  })
+
+  it('offers Compare a search to add a fund and an example to start from, the lowest-cost funds with a TER', () => {
+    const cheapest: MutualFundExplore = {
+      ...explore,
+      rows: [
+        { ...explore.rows[0], schemeCode: 1001, typeId: 'index-nifty-50', terPct: 0.1 },
+        { ...explore.rows[0], schemeCode: 1002, typeId: 'index-nifty-50', terPct: 0.12 },
+        { ...explore.rows[0], schemeCode: 1003, typeId: 'index-nifty-50', terPct: null },
+      ],
+    }
+    const html = render('/funds/compare', '/funds/compare', <MutualFundComparePage />, (c) =>
+      c.setQueryData(['mutualFunds', 'explore', lowestCostQuery('index-nifty-50', 3)], cheapest),
+    )
+    expect(html).toContain('Add a fund')
+    expect(html).toContain('No schemes picked yet.')
+    expect(html).toContain('placeholder="Scheme name, AMC, scheme code or ISIN…"')
+    // A fund without a TER is not one of "the lowest-cost".
+    expect(html).toContain('<a href="/funds/compare?codes=1001,1002" data-discover="true">the 2 lowest-cost Nifty 50 index funds</a>')
+    expect(html).toContain(MF_NOT_ADVICE_LINE)
+
+    // Before the list answers, the example opens the explorer sorted the same way.
+    const waiting = render('/funds/compare?codes=120716', '/funds/compare', <MutualFundComparePage />, () => {})
+    expect(waiting).toContain('Scheme 120716 is picked; one more is needed.')
+    expect(waiting).toContain('href="/funds/explore?type=index-nifty-50&amp;sort=ter&amp;dir=asc"')
+  })
+
+  it('puts the In short rows first in Compare', () => {
+    const funds = [fundReport(120716, { typeId: 'large-cap' }), fundReport(100822, { typeId: 'large-cap' })]
+    const html = render('/funds/compare?codes=120716,100822', '/funds/compare', <MutualFundComparePage />, (c) =>
+      c.setQueryData(['mutualFunds', 'compare', '120716,100822'], { asOf: '2026-10-30', funds, notes: [], disclaimer: '' }),
+    )
+    const at = (text: string) => {
+      const i = html.indexOf(text)
+      expect(i, text).toBeGreaterThan(-1)
+      return i
+    }
+    expect(at('>In short<')).toBeLessThan(at('>CAGR<'))
+    expect(at('₹1,00,000 at the deepest fall')).toBeLessThan(at('>CAGR<'))
+    expect(html).toContain('₹61,800')
+    expect(html).not.toContain('Add a fund')
   })
 
   it('opens a fund report on its In short box, with the ratios folded away under Detailed figures', () => {

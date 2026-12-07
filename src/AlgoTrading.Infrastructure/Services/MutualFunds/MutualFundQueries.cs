@@ -277,20 +277,5 @@ public sealed class MutualFundQueries
     private static async Task<List<MutualFundCountDto>> CountsAsync(IQueryable<MutualFundCountDto> query, CancellationToken ct) =>
         (await query.ToListAsync(ct)).OrderByDescending(c => c.Schemes).ThenBy(c => c.Key).ToList();
 
-    private static MutualFundSchemeDto ToDto(MutualFundScheme s) => new()
-    {
-        SchemeCode = s.SchemeCode,
-        SchemeName = s.SchemeName,
-        Amc = s.Amc,
-        Category = s.Category,
-        Plan = s.Plan,
-        Option = s.Option,
-        OptionLabel = s.OptionLabel,
-        IsinGrowth = s.IsinGrowth,
-        IsinReinvest = s.IsinReinvest,
-        FirstNavDate = s.FirstNavDate,
-        LastNavDate = s.LastNavDate,
-        LastNav = s.LastNav,
-        IsActive = s.IsActive,
-    };
+    private static MutualFundSchemeDto ToDto(MutualFundScheme s) => MutualFundReports.ToDto(s);
 }

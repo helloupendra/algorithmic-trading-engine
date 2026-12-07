@@ -103,6 +103,10 @@ public class MutualFundSchemeDto
     public string SchemeName { get; set; } = string.Empty;
     public string Amc { get; set; } = string.Empty;
     public string Category { get; set; } = string.Empty;
+
+    /// <summary>The fund type ("liquid", "index-nifty-50"; FundTypes), for its plain name; null for a category no type covers.</summary>
+    public string? TypeId { get; set; }
+
     public string Plan { get; set; } = string.Empty;
     public string Option { get; set; } = string.Empty;
     public string? OptionLabel { get; set; }

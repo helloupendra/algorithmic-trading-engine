@@ -5,18 +5,26 @@
  * so each figure reads as the scheme's own report reads it, and every "—"
  * carries its reason in text. The address is the comparison: it can be shared.
  *
+ * The first rows are the report's In short figures (lib/fundReportShort.ts).
+ * With fewer than two schemes picked, the page offers a search to add one and
+ * an example to start from: the three lowest-cost direct Nifty 50 index funds
+ * with figures, as the explorer lists them tonight.
+ *
  * Facts only: the columns keep the order of the address, and nothing marks a
  * column as ahead of another.
  */
 
 import { Fragment } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useMutualFundCompare } from '../../lib/queries'
+import { useMutualFundCompare, useMutualFundExplore } from '../../lib/queries'
 import {
   MF_COMPARE_MAX,
   MF_COMPARE_MIN,
   compareAsOfLine,
+  compareHref,
   compareSections,
+  exploreParams,
+  lowestCostQuery,
   optionLabel,
   parseCompareCodes,
   planLabel,
@@ -27,10 +35,14 @@ import {
 import { Panel, QueryBoundary } from '../../components/ui'
 import { FundsDisclaimer } from './FundsDisclaimer'
 import { plainTypeName } from '../../lib/fundTypes'
+import { SHORT_SIP, compareInShort } from '../../lib/fundReportShort'
+import { formatInrWhole } from '../../lib/format'
+import { SchemeSearch } from './SchemeSearch'
 import '../data/data.css'
+import './funds.css'
 
 function CompareTable({ data }: { data: MutualFundCompare }) {
-  const sections = compareSections(data.funds)
+  const sections = [compareInShort(data.funds), ...compareSections(data.funds)]
   return (
     <>
       <p className="mf-asof" role="status">
@@ -94,9 +106,10 @@ function CompareTable({ data }: { data: MutualFundCompare }) {
           </table>
         </div>
         <p className="small-note">
-          CAGR is the compound annual growth of the NAV. Category position is the place by return among schemes of the
-          same category, plan and option with a return for the period, 1st being the highest. Against the benchmark is
-          the fund&rsquo;s CAGR minus the benchmark&rsquo;s, in percentage points (pp); for an index fund it is the
+          In short: {formatInrWhole(SHORT_SIP)} a month is the worked SIP scaled, and its sums are rounded to ₹100. CAGR
+          is the compound annual growth of the NAV. Category position is the place by return among funds of the same type
+          and plan (an index fund among those copying the same index) with a return for the period, 1st being the
+          highest. Against the benchmark is the fund&rsquo;s CAGR minus the benchmark&rsquo;s, in percentage points (pp); for an index fund it is the
           tracking difference. SIP and lump-sum values are on the last day, with no tax, exit load or stamp duty taken off.
           Each scheme&rsquo;s report has the dates and sources of every figure.
         </p>
@@ -111,13 +124,55 @@ function CompareTable({ data }: { data: MutualFundCompare }) {
   )
 }
 
+/** The example Compare offers: a type's lowest-cost direct growth funds with figures, as the explorer lists them. */
+const EXAMPLE = { type: 'index-nifty-50', funds: 3, text: 'Nifty 50 index funds' } as const
+
+function ExampleLink() {
+  const query = useMutualFundExplore(lowestCostQuery(EXAMPLE.type, EXAMPLE.funds))
+  const codes = (query.data?.rows ?? []).filter((r) => r.terPct != null).map((r) => r.schemeCode)
+  if (codes.length >= MF_COMPARE_MIN) {
+    return (
+      <Link to={compareHref(codes)}>
+        the {codes.length} lowest-cost {EXAMPLE.text}
+      </Link>
+    )
+  }
+  // Until the list answers (or if it cannot), the explorer sorted the same way.
+  const explore = exploreParams({ search: '', type: EXAMPLE.type, category: '', plan: 'direct', option: 'growth', allHistory: false, sort: 'ter', dir: 'asc', page: 1 })
+  return <Link to={`/funds/explore?${explore.toString()}`}>{EXAMPLE.text}, lowest cost first</Link>
+}
+
+function AddFund({ codes }: { codes: readonly number[] }) {
+  const [, setParams] = useSearchParams()
+  const add = (code: number) => setParams({ codes: [...codes, code].join(',') })
+  return (
+    <Panel title="Add a fund">
+      <p className="mf-lead">
+        {codes.length === 0 ? 'No schemes picked yet.' : `Scheme ${codes[0]} is picked; one more is needed.`} Search for a
+        fund below, or start from an example: <ExampleLink />.
+      </p>
+      <SchemeSearch
+        label="Add a fund"
+        onPick={add}
+        exclude={codes}
+        hint={
+          <>
+            Type at least two characters. Growth options only. You can also tick {MF_COMPARE_MIN} to {MF_COMPARE_MAX}{' '}
+            schemes in <Link to="/funds/explore">the list of all funds</Link> and press Compare.
+          </>
+        }
+      />
+    </Panel>
+  )
+}
+
 export function MutualFundComparePage() {
   const [params] = useSearchParams()
   const { codes, dropped } = parseCompareCodes(params.get('codes'))
   const compare = useMutualFundCompare(codes)
 
   return (
-    <div className="page data-page">
+    <div className="page data-page funds-page">
       <header className="page__header">
         <div>
           <p className="mf-crumb">
@@ -138,12 +193,7 @@ export function MutualFundComparePage() {
       )}
 
       {codes.length < MF_COMPARE_MIN ? (
-        <Panel>
-          <p className="empty">
-            {codes.length === 0 ? 'No schemes picked yet.' : `Scheme ${codes[0]} is picked; one more is needed.`} Tick{' '}
-            {MF_COMPARE_MIN} to {MF_COMPARE_MAX} schemes in <Link to="/funds/explore">the list of all funds</Link> and press Compare.
-          </p>
-        </Panel>
+        <AddFund codes={codes} />
       ) : (
         <QueryBoundary query={compare}>{(data) => <CompareTable data={data} />}</QueryBoundary>
       )}
