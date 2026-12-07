@@ -686,3 +686,20 @@ describe('the calculators', () => {
     expect(html).not.toContain('How much money comes into your bank each month?')
   })
 })
+
+// ---------- a phone ----------
+
+describe('the Mutual funds pages on a phone', () => {
+  const pages = import.meta.glob(['./*.tsx', '!./*.test.tsx'], { query: '?raw', import: 'default', eager: true }) as Record<string, string>
+
+  it('give every table a first column that stays while the rest scrolls, or one card a row', () => {
+    const tables = Object.entries(pages).flatMap(([file, text]) =>
+      [...text.matchAll(/<table className="([^"]*)"/g)].map((m) => ({ file, classes: m[1].split(' ') })),
+    )
+    // A scanner that found no tables would pass vacuously.
+    expect(tables.length).toBeGreaterThanOrEqual(12)
+    expect(tables.filter((t) => !t.classes.includes('table--sticky') && !t.classes.includes('sh-table'))).toEqual([])
+    // A table without a class would slip past the check above.
+    expect(Object.values(pages).join('\n')).not.toMatch(/<table(?! className=)/)
+  })
+})

@@ -184,7 +184,7 @@ export function GrowthChart({
       <details className="sh-chart__table">
         <summary>{t.chartTable}</summary>
         <div className="tablewrap">
-          <table className="table">
+          <table className="table table--sticky">
             <thead>
               <tr>
                 <th scope="col">{t.chartColYear}</th>

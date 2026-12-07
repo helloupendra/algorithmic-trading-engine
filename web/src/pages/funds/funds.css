@@ -32,6 +32,26 @@
 }
 .funds-page .funds-picks { list-style: none; padding-left: 0; }
 
+/* A phone (390px). Every table on these pages either keeps its first column
+   in place while the rest scrolls (.table--sticky, data.css) or becomes one
+   card a row (Start here's fund lists, .sh-table); funds.test.tsx holds
+   each page to it. */
+@media (max-width: 640px) {
+  /* A 200px name column left a phone one figure's width of the rest, and
+     that figure sat right-aligned under the fade; at 140px the first
+     figure is in view beside the name. */
+  .funds-page .table--sticky td.mf-wrap:first-child,
+  .funds-page .table--sticky th.mf-wrap:first-child { min-width: 140px; }
+  /* A budget line: what it is across the row, then the amount and Remove
+     under it, so "Bills, phone and transport" is not cut at 78px. */
+  .funds-page .funds-budget-line {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .funds-page .funds-budget-line > :first-child { grid-column: 1 / -1; }
+}
+
 /* Start here (/funds): one question a screen, big buttons and big type, for
    someone new to money; then the plan, which prints on its own. */
 .sh-card {
@@ -371,8 +391,6 @@
 span.mf-amfi { display: block; }
 @media (max-width: 640px) {
   .ft-grid { grid-template-columns: 1fr; }
-  .ft-table th:first-child,
-  .ft-table td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 }
 
 /* Explore: what plan and option mean, and the box for funds with too little history. */

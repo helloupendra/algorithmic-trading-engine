@@ -660,6 +660,14 @@ grant. A view-only account lands on its Start here when it signs in
 | Compare | `/funds/compare?codes=` | 2 to 4 reports side by side, in the order of the address. The first rows are the report's In short figures (`compareInShort`): the type and its usual risk, ₹5,000 a month over 5 and 10 years, ₹1,00,000 at the deepest fall with its low and recovery days, the TER beside the middle of its peers, and, when one of the funds copies an index, the tracking difference. With fewer than two picked: an "Add a fund" search (growth options, each answer with its plain type; the calculators use the same search) and an example, "the 3 lowest-cost Nifty 50 index funds": the explorer's direct growth Nifty 50 index funds with figures, lowest TER first (`lowestCostQuery`), so it follows the TER file; until that answers it opens the explorer sorted that way. |
 | Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. Without `code` it opens on an example, UTI Nifty 50 Index Fund direct growth (120716, `EXAMPLE_SCHEME`), and says so; "Change scheme" (`?code=` empty) opens the search, each answer with its plain type. A goal calculator: "How much money do you want?", "In how many years?" and "Growth a year, past", a choice of Liquid, Short duration, Balanced advantage and Nifty 50 index funds, each with its middle fund's past yearly growth (`pastRate`: over 10 years, or 5 when fewer than 3 funds are 10 years old; a type with neither cannot be picked), or "Custom: a rate you type"; it opens on Nifty 50 index funds. Beside the answer, the same target at the edges of the type's middle half of funds over the same years (4 or more funds), or 2 points either side of a typed rate. A budget helper: take-home pay less the month's expenses; when something is left, "Plan this ₹X → Start here" opens Start here with questions 1 and 2 answered. |
 
+On a phone (checked at 390px wide) nothing is cut: every table on these pages
+keeps its first column in place while the rest scrolls sideways
+(`.table--sticky`: the explorer, Fund types, a report's tables, Compare, the
+calculator's year-end table, Start here's "See the numbers"), or becomes one
+card a row (Start here's fund lists); `funds.test.tsx` fails on a table that
+does neither. A name column is 140px there, so the first figure shows beside
+it, and a budget line puts what it is on its own row above the amount.
+
 How Start here works it out, the same for every reader:
 - left = income − spending; nothing left, or under ₹500 (the smallest SIP most
   funds take), ends after the spending question on a kind screen with three

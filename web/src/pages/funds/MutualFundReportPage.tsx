@@ -390,7 +390,7 @@ function CalendarPanel({ r }: { r: MutualFundReport }) {
         <p className="empty">No calendar years in this report.</p>
       ) : (
         <div className="tablewrap tablewrap--rows8">
-          <table className="table">
+          <table className="table table--sticky">
             <thead>
               <tr>
                 <th>Year</th>
@@ -727,7 +727,7 @@ function SourcesPanel({ r }: { r: MutualFundReport }) {
         <p className="empty">No sources listed in this report.</p>
       ) : (
         <div className="tablewrap">
-          <table className="table">
+          <table className="table table--sticky">
             <thead>
               <tr>
                 <th>Figures</th>
@@ -814,7 +814,7 @@ export function MutualFundReportPage() {
 
   if (code == null) {
     return (
-      <div className="page data-page">
+      <div className="page data-page funds-page">
         <p className="mf-crumb">
           <Link to="/funds/explore">All funds</Link> / fund report
         </p>
@@ -826,7 +826,7 @@ export function MutualFundReportPage() {
   }
 
   return (
-    <div className="page data-page">
+    <div className="page data-page funds-page">
       {report.data ? null : (
         <header className="page__header">
           <div>

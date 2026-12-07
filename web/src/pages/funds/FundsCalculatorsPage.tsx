@@ -122,7 +122,7 @@ function ResultView({ r, scheme, amount }: { r: InvestResult; scheme: MutualFund
       )}
 
       <div className="tablewrap">
-        <table className="table">
+        <table className="table table--sticky">
           <caption className="small-note">At each year&rsquo;s last {r.kind === 'sip' ? 'instalment' : 'monthly reading'}, and on the last NAV day</caption>
           <thead>
             <tr>

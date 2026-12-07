@@ -71,7 +71,7 @@ function Comparison({ data }: { data: MutualFundTypes }) {
         </ul>
       )}
       <div className="tablewrap">
-        <table className="table ft-table">
+        <table className="table table--sticky ft-table">
           <thead>
             <tr>
               {COLUMNS.map((c) => {
