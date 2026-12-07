@@ -11,6 +11,16 @@ One page, **Markets → Option chain**, with a tab per reading, and one table be
 * **Straddle & IV** (`/markets/chain/straddle`) — the ATM straddle through a session
   with up to three other days laid over it by the time of day, the ATM IV through the
   day, and the ATM IV by day with the IV rank and percentile of the value now.
+* **Volatility** (`/markets/chain/vol`) — the smile of one expiry at one minute on the
+  platform's own IV (Black-76 on the parity forward), with the recorder's call and put
+  IV beside it; the term structure across the day's expiries; the ATM IV and the
+  25-delta skew through the session; the greeks by strike. Follows the **As of** clock.
+* **OI heat-map** (`/markets/chain/heatmap`) — open interest or its change by strike
+  and minute through a session, calls or puts, with the index's path and the day's
+  straddle band over it and a scrubber that is the **As of** clock.
+* **Alerts** (`/markets/chain/alerts`) — the day's chain alerts (straddle band break,
+  ATM IV jump, OI surge at a strike, recorder stall) and their rules; an admin
+  changes the rules there.
 
 ## Where open interest comes from
 

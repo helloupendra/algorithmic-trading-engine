@@ -16,6 +16,11 @@
  * The row of underlyings is the recorder's set (lib/optionChain.ts); a link
  * to any other F&O name the instrument master knows opens that chain and
  * joins the row while it is open, instead of silently opening NIFTY.
+ *
+ * Volatility, OI heat-map and Alerts read the chain as the platform prices
+ * it once a minute (lib/chainMetrics.ts). Above every tab, a line names the
+ * minutes the day's recording is missing (ChainGapBanner), and says nothing
+ * when the day is complete.
  */
 
 import { useEffect, useMemo, useRef } from 'react'
@@ -28,6 +33,10 @@ import { ChainView } from './ChainView'
 import { OiHistoryView } from './OiHistoryView'
 import { LevelsView } from './LevelsView'
 import { StraddleView } from './StraddleView'
+import { VolatilityView } from './VolatilityView'
+import { HeatmapView } from './HeatmapView'
+import { ChainAlertsView } from './ChainAlertsView'
+import { ChainGapBanner } from './ChainGapBanner'
 import './chain.css'
 
 export function OptionChainPage({ view }: { view: ChainViewKey }) {
@@ -76,12 +85,18 @@ export function OptionChainPage({ view }: { view: ChainViewKey }) {
         </div>
       </div>
 
+      <ChainGapBanner underlying={underlying} />
+
       {view === 'chain' && <ChainView underlying={underlying} />}
       {/* Keyed by the underlying: a strike picked on one chain means nothing on another. */}
       {view === 'oi' && <OiHistoryView key={underlying} underlying={underlying} />}
       {view === 'levels' && <LevelsView underlying={underlying} />}
       {/* Keyed too: the days laid over one underlying's straddle are its own. */}
       {view === 'straddle' && <StraddleView key={underlying} underlying={underlying} />}
+      {view === 'vol' && <VolatilityView key={underlying} underlying={underlying} />}
+      {/* Keyed: the scale and the hovered cell are one underlying's. */}
+      {view === 'heatmap' && <HeatmapView key={underlying} underlying={underlying} />}
+      {view === 'alerts' && <ChainAlertsView underlying={underlying} />}
     </div>
   )
 }

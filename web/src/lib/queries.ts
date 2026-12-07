@@ -3337,3 +3337,102 @@ export function useAiTraderDecision(id: number | null) {
     staleTime: Infinity,
   })
 }
+
+// --- the chain priced once a minute (option_chain_minutes) ------------------------
+
+/** "2026-12-07": the IST day of an instant. */
+const istDayOfMs = (ms: number) => new Date(ms + 330 * 60_000).toISOString().slice(0, 10)
+
+/**
+ * How often a chain-metrics read is asked again: never for a replay or a past
+ * day (they cannot change), twice a minute while the answer is today's (the
+ * table gains a row a minute), and every five minutes otherwise, so a page left
+ * open overnight picks up the next session.
+ */
+function chainMetricsPoll(replay: boolean, sessionDate: string | null | undefined, serverUtc: string | undefined): number | false {
+  if (replay) return false
+  if (sessionDate && serverUtc && sessionDate === istDayOfMs(Date.parse(serverUtc))) return 30_000
+  return 300_000
+}
+
+/** The smile at one minute, the term structure and the ATM IV through the day. `asOfUtc` is the replay clock. */
+export function useChainVolatility(underlying: string, expiry?: string, asOfUtc?: string) {
+  return useQuery({
+    queryKey: ['chainMetrics', 'volatility', underlying, expiry ?? null, asOfUtc ?? null],
+    queryFn: () => {
+      const params = new URLSearchParams({ underlying })
+      if (expiry) params.set('expiry', expiry)
+      if (asOfUtc) params.set('asOfUtc', asOfUtc)
+      return api.get<import('./chainMetrics').ChainVolatility>(`/api/OptionChain/volatility?${params}`)
+    },
+    enabled: Boolean(underlying),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) => chainMetricsPoll(Boolean(asOfUtc), q.state.data?.sessionDate, q.state.data?.serverUtc),
+  })
+}
+
+/** OI and its change by strike and minute through one session; no day is the newest priced one. */
+export function useChainHeatmap(underlying: string, expiry: string | undefined, day: string | undefined, margin = 10) {
+  return useQuery({
+    queryKey: ['chainMetrics', 'heatmap', underlying, expiry ?? null, day ?? null, margin],
+    queryFn: () => {
+      const params = new URLSearchParams({ underlying, margin: String(margin) })
+      if (expiry) params.set('expiry', expiry)
+      if (day) params.set('day', day)
+      return api.get<import('./chainMetrics').ChainHeatmap>(`/api/OptionChain/heatmap?${params}`)
+    },
+    enabled: Boolean(underlying),
+    placeholderData: keepPreviousData,
+    refetchInterval: (q) =>
+      chainMetricsPoll(day != null && day !== istDayOfMs(Date.now()), q.state.data?.sessionDate, q.state.data?.serverUtc),
+  })
+}
+
+/** The day's straddle band: pending before 09:30, then fixed except for the high, low and breaks since. */
+export function useStraddleBand(underlying: string | null, day: string | null | undefined) {
+  return useQuery({
+    queryKey: ['chainMetrics', 'band', underlying, day ?? null],
+    queryFn: () => {
+      const params = new URLSearchParams({ underlying: underlying ?? '' })
+      if (day) params.set('day', day)
+      return api.get<import('./chainMetrics').StraddleBand>(`/api/OptionChain/band?${params}`)
+    },
+    enabled: Boolean(underlying),
+    staleTime: 30_000,
+    refetchInterval: (q) => (q.state.data && q.state.data.date !== istDayOfMs(Date.now()) ? false : 60_000),
+  })
+}
+
+/** What a day's recorded chain is missing. A closed day is read once; today every minute. */
+export function useChainGaps(underlying: string, day: string | null | undefined) {
+  return useQuery({
+    queryKey: ['chainMetrics', 'gaps', underlying, day ?? null],
+    queryFn: () => {
+      const params = new URLSearchParams({ underlying })
+      if (day) params.set('day', day)
+      return api.get<import('./chainMetrics').ChainGaps>(`/api/OptionChain/gaps?${params}`)
+    },
+    enabled: Boolean(underlying),
+    staleTime: (q) => (q.state.data && q.state.data.date !== istDayOfMs(Date.now()) ? Infinity : 30_000),
+    refetchInterval: (q) => (q.state.data && q.state.data.date !== istDayOfMs(Date.now()) ? false : 60_000),
+  })
+}
+
+/** The option-chain alerts of a day (today when none), with their settings and how they are delivered. */
+export function useChainAlerts(day?: string | null) {
+  return useQuery({
+    queryKey: ['chainMetrics', 'alerts', day ?? null],
+    queryFn: () => api.get<import('./chainMetrics').ChainAlerts>(`/api/OptionChain/alerts${day ? `?day=${day}` : ''}`),
+    refetchInterval: day && day !== istDayOfMs(Date.now()) ? false : 30_000,
+  })
+}
+
+/** Replaces the chain alerts' settings (an admin's); answers with what was stored. */
+export function useSaveChainAlertSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (settings: import('./chainMetrics').ChainAlertSettings) =>
+      api.put<import('./chainMetrics').ChainAlertSettings>('/api/OptionChain/alerts/settings', settings),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['chainMetrics', 'alerts'] }),
+  })
+}

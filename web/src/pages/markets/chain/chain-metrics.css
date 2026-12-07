@@ -1,0 +1,149 @@
+/* Markets → Option chain: the Volatility, OI heat-map and Alerts tabs and the
+   gap banner over every tab. The toolbar, freshness line, chart strokes and
+   tooltip are the chain page's own (.oc-*, .oi-* in styles.css); the tiles are
+   Market factors' (.mf-metric). */
+
+/* The two poles of OI change on the heat-map: build-up and unwinding, a blue
+   and an orange that stay apart for every reader (checked against both
+   surfaces); no change is the panel itself. OI alone is the brand, faint to
+   full. */
+.cm {
+  --heat-build: #6f97ff;
+  --heat-unwind: #cf7f30;
+}
+:root[data-theme='light'] .cm {
+  --heat-build: #2f5fd8;
+  --heat-unwind: #9e5817;
+}
+.cm > * + * { margin-top: 12px; }
+
+/* Six readings in one row on a desk screen, three at a laptop's width, two on a phone. */
+.cm .cm-metrics { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@media (max-width: 1200px) {
+  .cm .cm-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 760px) {
+  .cm .cm-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.cm-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.cm-grid > * { min-width: 0; margin: 0; }
+@media (max-width: 900px) {
+  .cm-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.cm-linekey { display: inline-block; vertical-align: middle; flex: 0 0 auto; }
+
+.cm-table summary { cursor: pointer; color: var(--text-2); }
+.cm-table .table { margin-top: 8px; }
+.cm-table tr.cm-atm td { background: var(--brand-soft); }
+
+/* --- the gap banner ----------------------------------------------------------- */
+
+.cm-gaps {
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--warn);
+  border-radius: var(--radius-sm);
+  background: var(--warn-soft);
+  color: var(--text);
+  font-size: var(--fs-s);
+}
+.cm-gaps--stalled { border-left-color: var(--neg); background: var(--neg-soft); }
+.cm-gaps--error { border-left-color: var(--line-strong); background: var(--surface); color: var(--text-2); }
+.cm-gaps__head { margin: 0; font-weight: 600; }
+.cm-gaps__dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 7px;
+  border-radius: 50%;
+  background: var(--warn);
+  vertical-align: 1px;
+}
+.cm-gaps--stalled .cm-gaps__dot { background: var(--neg); }
+.cm-gaps__list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 18px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-2);
+}
+.cm-gaps__more summary { cursor: pointer; color: var(--text-2); margin-top: 4px; }
+.cm-gaps__history { margin: 4px 0 0; color: var(--text-2); }
+
+/* --- the heat-map ------------------------------------------------------------- */
+
+.cm-heat { position: relative; width: 100%; }
+.cm-heat__stage { position: relative; }
+.cm-heat__cells { position: absolute; display: block; }
+.cm-heat__over { position: absolute; inset: 0; display: block; cursor: crosshair; }
+.cm-heat__spot { fill: none; stroke: var(--text); stroke-width: 1.5; stroke-linejoin: round; opacity: 0.85; }
+.cm-heat__selected { fill: none; stroke: var(--text); stroke-width: 1; }
+.cm-heat__hover { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.cm-heat__hist { fill: var(--warn); opacity: 0.6; }
+.cm-heat__tip { top: 8px; }
+.cm-band { stroke: var(--text-2); stroke-width: 1; stroke-dasharray: 5 3; }
+.cm-band--wide { stroke-dasharray: 1.5 3; }
+
+.cm-scrub { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.cm-scrub input[type='range'] { flex: 1 1 auto; accent-color: var(--brand); }
+
+.cm-readout { margin: 8px 0 0; color: var(--text-2); line-height: 1.6; }
+
+.cm-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 18px;
+  margin-top: 8px;
+  color: var(--text-2);
+}
+.cm-legend__item { display: inline-flex; align-items: center; gap: 6px; }
+.cm-ramp { display: inline-block; width: 96px; height: 8px; border-radius: 2px; }
+.cm-ramp--diverging {
+  background: linear-gradient(90deg, var(--heat-unwind), color-mix(in srgb, var(--heat-unwind) 8%, transparent) 46%, transparent 50%, color-mix(in srgb, var(--heat-build) 8%, transparent) 54%, var(--heat-build));
+}
+.cm-ramp--sequential { background: linear-gradient(90deg, transparent, var(--brand)); border: 1px solid var(--line-soft); }
+.cm-key { display: inline-block; width: 16px; height: 0; }
+.cm-key--spot { border-top: 1.5px solid var(--text); }
+.cm-key--band { border-top: 1px dashed var(--text-2); }
+.cm-key--wide { border-top: 1px dotted var(--text-2); }
+.cm-key--hist { height: 5px; background: var(--warn); opacity: 0.6; border-radius: 1px; }
+
+/* --- the alerts --------------------------------------------------------------- */
+
+.cm-status p { margin: 0; color: var(--text-2); }
+.cm-status p + p { margin-top: 4px; }
+
+.cm-alerts td { vertical-align: top; }
+.cm-kind {
+  display: inline-block;
+  padding: 1px 7px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 11px;
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.cm-kind--recorder-stall { border-color: var(--neg); color: var(--neg); }
+
+.cm-rules { display: flex; flex-direction: column; gap: 10px; }
+.cm-rule { display: grid; grid-template-columns: 210px minmax(0, 1fr); align-items: baseline; gap: 6px 14px; }
+.cm-rule .oc-toggle { justify-self: start; }
+.cm-rule__detail { color: var(--text-2); line-height: 2; }
+@media (max-width: 760px) {
+  .cm-rule { grid-template-columns: minmax(0, 1fr); }
+}
+.cm-field { display: inline-flex; align-items: center; gap: 5px; }
+.cm-field input { width: 72px; }
+.cm-field--wide input { width: 260px; }
+.cm-field--wide > span:first-child { color: var(--text-2); font-size: var(--fs-s); margin-right: 6px; }
+.cm-save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }

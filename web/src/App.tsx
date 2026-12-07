@@ -149,6 +149,9 @@ export default function App() {
                   <Route path="/markets/chain/oi" element={<OptionChainPage view="oi" />} />
                   <Route path="/markets/chain/levels" element={<OptionChainPage view="levels" />} />
                   <Route path="/markets/chain/straddle" element={<OptionChainPage view="straddle" />} />
+                  <Route path="/markets/chain/vol" element={<OptionChainPage view="vol" />} />
+                  <Route path="/markets/chain/heatmap" element={<OptionChainPage view="heatmap" />} />
+                  <Route path="/markets/chain/alerts" element={<OptionChainPage view="alerts" />} />
                   {/* A position checked against the chain before it is entered: analysis only, no orders. */}
                   <Route path="/markets/builder" element={<StrategyBuilderPage />} />
                   <Route path="/markets/movers" element={<MoversPage />} />

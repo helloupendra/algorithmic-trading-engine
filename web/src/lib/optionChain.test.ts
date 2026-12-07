@@ -370,7 +370,22 @@ describe('the chain page views', () => {
   })
 
   it('has one path per view, all under the chain tab', () => {
-    expect(CHAIN_VIEWS.map((v) => v.path)).toEqual(['/markets/chain', '/markets/chain/oi', '/markets/chain/levels', '/markets/chain/straddle'])
+    expect(CHAIN_VIEWS.map((v) => v.path)).toEqual([
+      '/markets/chain',
+      '/markets/chain/oi',
+      '/markets/chain/levels',
+      '/markets/chain/straddle',
+      '/markets/chain/vol',
+      '/markets/chain/heatmap',
+      '/markets/chain/alerts',
+    ])
+  })
+
+  it('carries the replay clock to the Volatility and heat-map tabs, which stop at the same minute', () => {
+    expect(chainViewUrl('vol', '?u=NIFTY&expiry=2026-12-08&d=2026-12-07&at=12:59')).toBe(
+      '/markets/chain/vol?u=NIFTY&expiry=2026-12-08&d=2026-12-07&at=12%3A59',
+    )
+    expect(chainViewUrl('heatmap', '?u=SENSEX&d=2026-12-07')).toBe('/markets/chain/heatmap?u=SENSEX&d=2026-12-07')
   })
 })
 
