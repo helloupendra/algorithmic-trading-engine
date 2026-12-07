@@ -27,7 +27,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Live feed (binary websocket): price, 5-level depth, volume, OI | **Working**: verified on MCX, 2026-09-14; first NSE session 2026-09-15 |
 | Instrument import (canonical symbol → Dhan security id) | **Working**: 104,114 of 104,355 live instruments matched |
 | Token and data-plan status | **Working** |
-| Expired options history import (into `option_history_bars`) | **Working**: NIFTY, BANKNIFTY and SENSEX from August 2020 (BANKNIFTY 2021, SENSEX 2023) to 4 Dec 2026, ATM±10, 1-minute. One day per request since Dhan's change (re-checked 6 Dec 2026). From 7 Dec 2026 the evening import keeps it current, off until `DHAN_OPTION_HISTORY_DAILY_ENABLED=true`. See [The evening import](#the-evening-import). |
+| Expired options history import (into `option_history_bars`) | **Working**: NIFTY, BANKNIFTY and SENSEX from August 2020 (BANKNIFTY 2021, SENSEX 2023) to 4 Dec 2026, ATM±10, 1-minute. Dhan answers at most two calendar days per request since its change (re-checked 7 Dec 2026); the importer asks one day at a time. From 7 Dec 2026 the evening import keeps it current, off until `DHAN_OPTION_HISTORY_DAILY_ENABLED=true`. See [The evening import](#the-evening-import). |
 | Daily sign-in with the API key (Connect, like FYERS) | **Working** |
 | Unattended daily sign-in (PIN + TOTP) | **Built** 2026-09-27: runs once `DHAN_PIN` and `DHAN_TOTP_SECRET` are set on the server |
 | News headlines with sentiment, and market movers (₹999 plan) | **Built** 2026-12-02, off until `DHAN_NEWS_ENABLED` / `DHAN_MOVERS_ENABLED`. Parsing tested against Dhan's own sample answers; no live call made yet. See [News and market movers](#news-and-market-movers). |
@@ -36,6 +36,7 @@ holiday, with an active data plan) unless it says otherwise.
 | 200-level depth recorder (Full Market Depth, ₹999 plan): the NIFTY near-month future all session | **Built** 2026-12-03, off until `DHAN_DEPTH200_ENABLED=true`. Subscribe and packet layout checked on the socket on 3 Dec 2026 (market closed); the session's update rate not seen yet. See [200-level depth](#200-level-depth-full-market-depth). |
 | Trades recorder for the footprint (live market feed, Full mode): every trade-bearing packet of the NIFTY near-month future, unconflated, all session | **Built** 2026-12-07, off until `DHAN_TRADES_ENABLED=true`. Packets read with the live feed's own decoders; tested against built packets only, no session recorded yet, so the trade rate and how often Dhan merges several trades into one packet are not known. Markets → Footprint draws it (`GET /api/Dhan/trades/footprint`, built 2026-12-07). See [NIFTY future trades for the footprint](#nifty-future-trades-for-the-footprint) and [Footprint chart](#footprint-chart). |
 | F&O stock option chains (near month, ATM±10), and their contracts' 1-minute bars with OI after the close | **Built** 2026-12-03, off until `DHAN_STOCK_CHAINS_ENABLED=true`. The request and answer shapes were checked against the live API on 3 Dec 2026 (market closed); no session recorded yet. See [F&O stock option chains](#fo-stock-option-chains). |
+| Five-year backfill of the F&O stocks: their 1-minute candles, and their expired options' 1-minute bars with OI (nearest and next monthly expiry, ATM±3, CE and PE) | **Built** 2026-12-07, off until `DHAN_STOCK_BACKFILL_ENABLED=true`. Request rules read on the live API on 7 Dec 2026. Runs outside market hours only, behind the desk's own calls. See [Five-year stock backfill](#five-year-stock-backfill). |
 | US stocks at night (Global Stocks Live Feed): about twenty US listings as minute bars, and the morning's overnight line | **Built** 2026-12-04, off until `DHAN_GLOBAL_ENABLED=true`. Subscribe, packet layout and trade-time encoding read on the socket on 4 Dec 2026 during the US session. Dhan lists none of the five Indian ADRs. See [US stocks at night](#us-stocks-at-night-global-stocks-live-feed). |
 | Orders | Not built |
 
@@ -2257,9 +2258,10 @@ POST /api/Dhan/option-history/import
    request per year. This gives the exchange's own calendar, including years
    the holiday table does not cover. If that read fails, every weekday counts
    as a trading day.
-2. **Windows.** The range is cut into windows of one day, the most Dhan
-   answers in one request since about December 2026. Each window is asked for
-   once per series, where a series is one offset and one option type.
+2. **Windows.** The range is cut into windows of one day, each asked from that
+   day to the next. Since about December 2026 Dhan answers at most two calendar
+   days per request, `toDate` included. Each window is asked for once per
+   series, where a series is one offset and one option type.
 3. **Skipping.** A window is skipped if the series already has bars on every
    trading day in it, or if the window has no trading days at all. So posting
    the same import again resumes it. Jobs live in memory, so an API restart
@@ -2318,7 +2320,7 @@ Where Dhan's answers differ from its documentation, the answers win.
 | --- | --- |
 | Timestamps | Epoch seconds, **bar start**. The first bar is 09:15 IST. The 1-minute `spot` equals the NIFTY index's 1-minute **close** for the same stamp, and the 5-minute `spot` equals the index's 5-minute close. |
 | `toDate` | **Inclusive** in practice, though documented as exclusive: from 2025-09-01 to 2025-09-01 returned that day's 75 bars. The importer asks for one day past the window and trims, which is correct either way. |
-| Range per call | **One day** (re-checked 6 Dec 2026). In September 2026 it was documented as 30 days, a 44-day request answered, and 60 days was refused with `DH-905`. On 6 Dec 2026, NIFTY ATM CE for 17 Sep alone answered 385 one-minute bars, while 18–19 Sep, 21–22 Sep and 17–23 Sep were each refused with `DH-905`. The importer now asks one day per request. |
+| Range per call | **Two calendar days at most, `toDate` included** (re-checked 7 Dec 2026). In September 2026 it was documented as 30 days, a 44-day request answered, and 60 days was refused with `DH-905`. On 6 Dec 2026, NIFTY ATM CE for 17 Sep alone answered 385 one-minute bars and longer ranges were refused. On 7 Dec 2026, NIFTY 17 to 18 Sep answered 770 bars (both days), TCS 3 to 4 Nov 2025 answered 750, and 3 to 5 Nov 2025, 7 to 10 Nov 2025 and a whole month were refused with `DH-905`. The index importer asks one day per request (that day to the next); the stock backfill asks two. |
 | History depth | Data starts in **August 2020**: 2020-08-03 answers, July 2020 is empty. Recent weeks are served too, including today's session after the close. |
 | `expiryCode` | **1 is the nearest**, 2 the next, 3 the far. `0` is refused ("expiryCode is required"), although the annexure lists 0 as current. On expiry day, code 1 is still the contract expiring that day: it closed at 0.05 at 15:27 on 2025-09-02. |
 | `WEEK` without weeklies | BANKNIFTY and BANKEX `WEEK` answer with the **monthly** series (identical bars to `MONTH`), with no error. |
@@ -2341,11 +2343,162 @@ Where Dhan's answers differ from its documentation, the answers win.
   historical expiry calendar (its holiday table starts in 2026), so
   `ExpiryDate` is left null rather than guessed.
 
+## Five-year stock backfill
+
+`DhanStockBackfillWorker` (`DhanStockBackfill.cs`, built 7 Dec 2026) loads five
+years of history for every current F&O stock, for backtests:
+- **the stock's own 1-minute candles**, into `candles` as `NSE:<STOCK>-EQ`, resolution `1`;
+- **its expired options' 1-minute bars with OI**, into `option_contract_bars`
+  under the contract's own symbol (`NSE:TCS25DEC3140CE`).
+
+Before it, the platform had no stock minutes older than a few weeks, and stock
+options only from the chain recorder's first day (7 Dec 2026). The only older
+copy was 5-minute files on Drive (`archive/research/equities`), so nothing was
+loaded from files.
+
+### What Dhan serves (checked 7 Dec 2026)
+
+| Fact | Detail |
+| --- | --- |
+| Request | `POST /charts/rollingoption`, `exchangeSegment` `NSE_FNO`, `instrument` `OPTSTK`, `securityId` the stock's **NSE cash** id, `expiryFlag` `MONTH`, interval `1` |
+| Range per call | Two calendar days at most, `toDate` included. A trading week costs three requests: Mon+Tue, Wed+Thu, Fri. |
+| Strikes | ATM−3 to ATM+3. ATM+4, ATM+5, ATM+10 and ATM−6 answer 200 with empty arrays, on an ordinary day and in expiry week. |
+| Expiry codes | 1 is the nearest monthly expiry (on its expiry day still the expiring contract), 2 the next, 3 the one after (thin: 18 of 750 bars with OI for RELIANCE). Code 2 is close to empty before late 2025. |
+| Depth | Five years back from today, rolling: on 7 Dec 2026, 9 Dec 2021 answered whole days (TCS, HDFCBANK, SBIN) and 7 Dec 2021 nothing. Each day the oldest day is lost, so the backfill goes oldest first. |
+| Accuracy | TCS ATM CE on 7 Dec 2026 matched the Dec 2660 CE contract's own `/charts/intraday` bars in OI at all 167 shared minutes, and in close at 153 of them (the rest by 0.05 to 0.45). |
+| Splits and bonuses | A stock whose shares were split or given a bonus inside the five years is served badly before the event: RELIANCE (1:1 bonus, Oct 2024) answers strikes near the old price against a spot near the adjusted one, and most days not at all. Bars are stored as Dhan sends them. |
+| Not listed yet | A stock before its F&O listing answers every series empty (JIOFIN). |
+| Stock candles | `POST /charts/intraday`, `NSE_EQ`, interval 1, at most 89 days per request. Bars outside 09:15–15:29 IST are dropped. |
+
+Dhan does not send the expiry date. The backfill names each bar's contract from
+the monthly expiry rule:
+- the last Thursday of the month before September 2025, the last Tuesday from then on;
+- moved back to the trading day before when that day is a holiday (30 Mar 2023
+  became the 29th; 24 Nov 2026 became the 23rd);
+- months past the exchange calendar's last known day take the listed contracts'
+  own date.
+
+On an expiry day, code 1 is still the expiring contract; from the next day it is
+the next month's. The rule matched NSE's monthly NIFTY expiry in all 57 months
+from December 2021 to August 2026.
+
+### How it runs
+
+1. **Plan, once per IST day.** It reads:
+   - the F&O stocks (`DhanFnoStocks`) and their Dhan cash ids;
+   - the exchange's trading days from NIFTY's daily bars;
+   - the range, from today less five years plus one day, to yesterday.
+
+   Stocks without a Dhan cash id are listed under `stocksWithoutDhanId` and skipped.
+2. **Candles first.** For each stock, every 89-day window that still lacks a
+   trading day is asked for. Candles already stored (the live feed's, FYERS's)
+   are kept: inserts are `ON CONFLICT DO NOTHING`.
+3. **Then the options, window by window, oldest first.** A window is one or two
+   trading days. For each stock and expiry code, a *unit*:
+   - asks for ATM CE and ATM PE first;
+   - asks for the twelve wing series only if either ATM call answered bars;
+   - stores the unit's rows in one statement, so a unit is stored whole or not at all.
+
+   So a stock with no options that day costs two requests, not fourteen. Two
+   units run side by side (`Lanes`).
+4. **Skipping.** A unit is skipped when its stock already has bars for that
+   expiry on every trading day of the window: the recorder's own days, and
+   anything a stopped run stored.
+5. **Compression.** After each window more than four days old, its
+   `option_contract_bars` chunks are compressed at once. The compression policy
+   would otherwise pack them at its next run, which can fall in market hours.
+   The rows and bytes this measures give `bytesPerRowCompressed`.
+6. **Cursor.** After each window, `dhan.stock-backfill.cursor` in
+   `system_settings` records:
+   - the last window done;
+   - how far the candles have got;
+   - the requests used that IST day.
+
+   A restart or a deploy goes on from there.
+
+### When it runs, and how much of the quota it takes
+
+- **Never in market hours.** On a trading day no request goes out from 08:30
+  IST (or 45 minutes before the session opens, if earlier) until 16:00 IST (or
+  15 minutes after the session closes, if later). Weekends and holidays run all
+  day; a muhurat session is kept clear the same way. A unit in flight at 08:30
+  finishes, and nothing new starts.
+- **Behind the desk.** Every request goes through the process-wide
+  `DhanRateGate` (one data request per 220 ms) in a background lane. A backfill
+  call takes a free slot only when no other caller is waiting. So:
+  - the evening's bar pull, the index option import and a console history read
+    go first;
+  - the backfill fills the gaps between them.
+- **A daily share.** At most `RequestsPerDay` (60,000) of its own requests per
+  IST day, and none once the whole process has used 85% of Dhan's 100,000. The
+  desk's own day is about 20,000 requests.
+- **Retries.** Throttling, 5xx and network failures are retried after 2, 5, 15,
+  30 and 60 s. A refused unit is listed under `errors` and asked for again on
+  the next pass over its window. A refused token or a lapsed plan stops
+  everything for 30 minutes.
+
+### Size (estimates, 7 Dec 2026; the endpoint shows the measured numbers)
+
+| | Requests | Rows | Space |
+| --- | --- | --- | --- |
+| Candles | about 4,600 (220 stocks × 21 windows of 89 days) | about 100 million (220 × 1,241 days × 375) | about 24 GB: `candles` is a plain table at about 240 bytes a row |
+| Options, code 1 | at most about 2.3 million (220 stocks × about 750 windows × 14); 2 a unit where a stock had no options | at most about 1.4 billion (14 series × 375 bars a stock-day) | measured once the first windows compress; at the 40 bytes a row `option_history_bars` compresses to, at most about 56 GB |
+| Options, code 2 | about 2 a unit before late 2025 (empty), 14 after: about 0.6 million | far fewer: thin before late 2025 | a fraction of code 1 |
+
+- **Time.** Roughly 2.9 million requests in all, about 50 days at 60,000 a
+  day. Raising `DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY` to 75,000 shortens that
+  to about 40 days.
+- **Disk.** The server had about 189 GB free on 7 Dec 2026. A window's chunk
+  before compression is about 250 MB.
+- **The real numbers.** `estimate.requestsPerWindow` is measured from the
+  windows done, and `estimate.finishesAroundIst` follows from it.
+- **Drive.** The 06:00 archive copies every day of `option_contract_bars` not
+  yet on Drive, so it also takes the backfilled days: about 28 a night at the
+  default share, roughly 20–30 MB of gzipped CSV each. The candles stay in the
+  database backup.
+
+### Endpoints (admin only)
+
+| Call | What it does |
+| --- | --- |
+| `GET /api/Dhan/stock-backfill` | Status and what it is waiting for, the range, the cursor, candle and option progress (windows done of total, the window in hand and its units), rows inserted, units stored, empty and failed, requests today against the share, the measured bytes per compressed row, the days left and the expected finish, and the last 50 errors |
+| `POST /api/Dhan/stock-backfill/pause` | Stops after the units in flight. Kept in `system_settings`, so it holds across restarts. |
+| `POST /api/Dhan/stock-backfill/resume` | Goes on at the next check, within a minute, outside market hours |
+
+On the desk: `cd /home/ubuntu/algorithmic-trading-engine && . scripts/lib/desk-common.sh && api_get /api/Dhan/stock-backfill`.
+
+### Settings
+
+| Setting | Default | |
+| --- | --- | --- |
+| `Dhan:StockBackfill:Enabled` | false | `DHAN_STOCK_BACKFILL_ENABLED` in `.env`. Read every minute. |
+| `Dhan:StockBackfill:RequestsPerDay` | 60,000 | `DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY` in `.env`. The backfill's own requests per IST day. |
+| `Dhan:StockBackfill:ExpiryCodes` | `1,2` | 1 the nearest monthly expiry, 2 the next. Changing it starts the options over from the first window; stored units are skipped. |
+| `Dhan:StockBackfill:StrikesEachSide` | 3 | Dhan serves no more for stocks. |
+| `Dhan:StockBackfill:Candles` | true | The stocks' own minutes, before the options. |
+| `Dhan:StockBackfill:Years` | 5 | Dhan keeps five. |
+| `Dhan:StockBackfill:QuietFromIst`, `QuietUntilIst` | 08:30, 16:00 | No requests between them on a trading day. |
+| `Dhan:StockBackfill:Lanes` | 2 | Units side by side; each request still waits its turn at the gate. |
+
+### What the API log says
+
+- `Dhan stock backfill planned: 2xx F&O stocks (n without a Dhan id), 2021-12-08..2026-12-06, 1,241 trading days, 7xx option windows.` once a day.
+- `Dhan stock backfill: candles of 2xx stocks stored through ...` when the candles are done.
+- `Dhan stock backfill TCS code 1 2021-12-09..2021-12-09: ...` for a unit that failed.
+
+### Turning it on (server)
+
+Set `DHAN_STOCK_BACKFILL_ENABLED=true` in the server's `.env`. The settings
+generator writes it into `Dhan:StockBackfill`, and the API reads it at its next
+check. To check the first windows, query `option_contract_bars` for a known day:
+TCS on 9 Dec 2021, code 1, should show the December contract's ATM call with
+about 375 bars, its strike near the spot of about 3,610.
+
 ## Limits Dhan enforces
 
 | Kind | Limit | How the connector keeps to it |
 | --- | --- | --- |
-| Data APIs (history) | 5 requests/s, 100,000/day | paced to one call per 220 ms |
+| Data APIs (history) | 5 requests/s, 100,000/day | paced to one call per 220 ms; the stock backfill takes a slot only when no other caller waits, and at most its daily share ([Five-year stock backfill](#five-year-stock-backfill)) |
 | Market quote | 1 request/s, 1,000 instruments per call | paced to one per 1.1 s |
 | Option chain | documented: one request per 3 s per underlying and expiry, ten unique scrips in any 8 s; measured: about ten chain calls a minute per account ([F&O stock option chains](#how-it-shares-dhans-chain-limit)) | paced to one per 3.1 s; at most `ChainCallsPerRound` (10) a round, front-loaded; stock chains only in what the index chains leave, and only while the last `ChainWindowSeconds` (60) leave room |
 | Live feed | 5 connections, 5,000 instruments each, 100 per subscribe message; a sixth socket disconnects the oldest with 805 | enforced in the Python adapter; the closing-auction recorder adds one socket for 14 minutes, the trades recorder one all session (at most 10 connects a process); neither reconnects after 805 |
@@ -2394,7 +2547,10 @@ is.
 | `Providers/Dhan/DhanOptionChain.cs`, `DhanOptionChainClient.cs` | Chain model and client |
 | `Providers/Dhan/DhanChainPoller.cs` | Chain recorder: rows mapping, the strikes around the money, per-underlying rounds, a stock's chain, the hosted loop (index chains, later expiries, then stocks), its state and the saved on/off switch |
 | `Providers/Dhan/DhanStockChains.cs` | F&O stock chains: the day's stocks (`DhanStockUniverseBuilder`), how many and which in a round and the pause after a refusal (`DhanStockChainSchedule`), the sweep's state, the round's stock part |
-| `Providers/Dhan/DhanStockOptionBars.cs` | The after-close bar pull: request and answer rules (`DhanContractBars`), when it runs (`DhanStockBarSchedule`), the puller and the hosted worker |
+| `Providers/Dhan/DhanStockOptionBars.cs` | The after-close bar pull: request and answer rules (`DhanContractBars`), when it runs (`DhanStockBarSchedule`), the puller and the hosted worker; the `option_contract_bars` insert (`OptionContractBarWriter`) |
+| `Providers/Dhan/DhanStockOptionHistory.cs` | The five-year backfill's rules: two-day windows, the monthly expiry, the request and the bar mapping, the series order (`DhanStockOptionHistory`); the units and the resume rule (`DhanStockBackfillPlan`); quiet hours and the daily share (`DhanStockBackfillClock`) |
+| `Providers/Dhan/DhanStockBackfill.cs` | The backfill's cursor, live state, database work (stocks, stored days, inserts, compression) and the hosted worker |
+| `tests/AlgoTrading.UnitTests/DhanStockBackfillTests.cs` | Windows, expiries, the request and its limits, the mapping, the empty-ATM rule, resume, quiet hours, the share, the gate's background lane |
 | `Providers/Dhan/DhanApiClient.cs` (`DhanCallWindow`, `DhanRequestCounter`) | The chain calls of the last window, and the day's requests by class |
 | `tests/AlgoTrading.UnitTests/DhanStockChainTests.cs` | The chain window under the documented and the measured rule, the day's request count, the stocks' share of a round and their order, the pause after a refusal, the strike window, a stock's chain end to end, whole rounds against a fake Dhan, the bar pull's request, answer, schedule, resume, retry and stops, the wiring and the `.env` switch |
 | `Providers/Dhan/DhanRollingOptions.cs` | Expired options request and response rules: strike strings, windows, mapping, offsets, coverage runs |
@@ -2445,3 +2601,8 @@ conservatively includes response time as well as the gap; a delayed send, wall-c
 failed request or concurrent recorder cannot consume a slot early. Data, quote and option-chain
 classes have independent gates. This budget is per API process; separate hosts sharing one Dhan
 account still need coordinated operation.
+
+A caller can ask for a slot in the background (`DhanApiClient.PostInBackgroundAsync`, used only
+by the [five-year stock backfill](#five-year-stock-backfill)). A background call that gets the
+slot while any ordinary caller of the same class is waiting gives it back and tries again 50 ms
+later, so the desk's own calls wait at most for one exchange already in flight.
