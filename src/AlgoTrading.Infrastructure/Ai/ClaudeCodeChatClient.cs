@@ -376,7 +376,10 @@ public sealed class ClaudeCodeChatClient : IAiChatProvider
             throw Failed(Scrub(Tail(message), token), status);
         }
 
-        var answer = root["structured_output"] as JsonObject;
+        // The schema's object, or, when a model wrote that object as text instead (Haiku did on 7 Dec 2026, in the
+        // structured output's "text" or in the plain result), the object read out of that text.
+        var answer = Wrapped(Str((root["structured_output"] as JsonObject)?["text"])) ?? root["structured_output"] as JsonObject
+            ?? Wrapped(Str(root["result"]));
         string text = Str(answer?["text"]) ?? (answer is null ? Str(root["result"]) ?? string.Empty : string.Empty);
         var calls = new List<AiToolCall>();
         if (!toolsClosed && answer?["tool_calls"] is JsonArray asked)
@@ -392,6 +395,32 @@ public sealed class ClaudeCodeChatClient : IAiChatProvider
 
         if (text.Trim().Length == 0 && calls.Count == 0) throw new AiAttemptFailedException("empty answer");
         return (text.Trim(), calls, Usage(root["usage"] as JsonObject));
+    }
+
+    /// <summary>
+    /// The answer object when <paramref name="text"/> is nothing but that object written out (in a code fence or not):
+    /// a JSON object whose only keys are <c>text</c> and <c>tool_calls</c>. Any other text, an agent's own JSON
+    /// answer included, is left as it is (null).
+    /// </summary>
+    private static JsonObject? Wrapped(string? text)
+    {
+        string t = (text ?? string.Empty).Trim();
+        if (t.StartsWith("```", StringComparison.Ordinal))
+        {
+            int open = t.IndexOf('\n');
+            int close = t.LastIndexOf("```", StringComparison.Ordinal);
+            t = open > 0 && close > open ? t[(open + 1)..close].Trim() : t;
+        }
+
+        if (!t.StartsWith('{') || !t.EndsWith('}')) return null;
+        try
+        {
+            return JsonNode.Parse(t) is JsonObject o && o.ContainsKey("text") && o.All(p => p.Key is "text" or "tool_calls") ? o : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static AiUsage? Usage(JsonObject? usage)

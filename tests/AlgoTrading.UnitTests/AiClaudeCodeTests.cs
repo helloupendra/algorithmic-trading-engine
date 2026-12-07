@@ -235,6 +235,25 @@ public sealed class AiClaudeCodeTests : IDisposable
         Assert.Empty(calls);
     }
 
+    [Fact]
+    public void An_answer_object_written_out_as_text_is_read_as_the_object_and_an_agent_s_own_json_is_left_alone()
+    {
+        // Haiku on 7 Dec 2026: the whole object inside "text".
+        var (text, calls, _) = ClaudeCodeChatClient.ReadResult(Ok("""{"text": "OK", "tool_calls": []}"""), Token);
+        Assert.Equal("OK", text);
+        Assert.Empty(calls);
+
+        // In the plain result, in a code fence, with a tool asked for.
+        string fenced = "```json\n{\"text\": \"\", \"tool_calls\": [{\"name\": \"get_runs\", \"arguments\": {}}]}\n```";
+        var plain = new ClaudeCodeRun(0, new JsonObject { ["type"] = "result", ["subtype"] = "success", ["is_error"] = false, ["result"] = fenced }.ToJsonString(), "", false);
+        var (_, asked, _) = ClaudeCodeChatClient.ReadResult(plain, Token);
+        Assert.Equal(AiToolNames.Runs, Assert.Single(asked).Name);
+
+        // The News Analyst's own JSON answer is its text, unchanged.
+        string own = """{"events":[{"headline":"RBI holds rates","impact":"low"}]}""";
+        Assert.Equal(own, ClaudeCodeChatClient.ReadResult(Ok(own), Token).Text);
+    }
+
     // ---------- failures ----------
 
     [Fact]
