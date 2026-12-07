@@ -253,6 +253,13 @@ public static class DependencyInjection
         // The ATM straddle and IV history, read off the same chain; its caches are the shared IMemoryCache.
         services.AddScoped<StraddleService>();
 
+        // The chain priced once a minute (option_chain_minutes): our own IV and
+        // greeks on the parity forward, filled as captures land and backfilled
+        // from the recorded days a little at a time outside market hours.
+        services.AddScoped<Services.ChainMetrics.OptionChainMinuteWriter>();
+        services.AddSingleton<Services.ChainMetrics.OptionChainMetricsState>();
+        services.AddHostedService<Services.ChainMetrics.OptionChainMetricsService>();
+
         // Raw ticks are a debugging aid, not the record — and nothing was ever
         // deleting them. A full disk stops ingestion, the API and every runner
         // at once, so the cheapest table gets a ceiling.

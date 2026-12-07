@@ -4818,6 +4818,201 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("news_items", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.OptionChainMinute", b =>
+                {
+                    b.Property<string>("Underlying")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateOnly>("ExpiryDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("MinuteUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<float?>("AtmCallIv")
+                        .HasColumnType("real");
+
+                    b.Property<float?>("AtmIv")
+                        .HasColumnType("real");
+
+                    b.Property<float?>("AtmPutIv")
+                        .HasColumnType("real");
+
+                    b.Property<decimal?>("AtmStrike")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.PrimitiveCollection<float?[]>("CallDelta")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.PrimitiveCollection<float?[]>("CallIv")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.PrimitiveCollection<long?[]>("CallOi")
+                        .IsRequired()
+                        .HasColumnType("bigint[]");
+
+                    b.PrimitiveCollection<long?[]>("CallOiChange")
+                        .IsRequired()
+                        .HasColumnType("bigint[]");
+
+                    b.PrimitiveCollection<float?[]>("CallPrice")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.PrimitiveCollection<float?[]>("CallVendorIv")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.Property<decimal?>("CallWall")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<long?>("CallWallOi")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CapturedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<decimal>("Forward")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<string>("ForwardBasis")
+                        .IsRequired()
+                        .HasMaxLength(12)
+                        .HasColumnType("character varying(12)");
+
+                    b.Property<short>("ForwardStrikes")
+                        .HasColumnType("smallint");
+
+                    b.PrimitiveCollection<float?[]>("Gamma")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.PrimitiveCollection<float?[]>("Iv")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.Property<decimal?>("MaxPain")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<float?>("Pcr")
+                        .HasColumnType("real");
+
+                    b.Property<float?>("PcrVolume")
+                        .HasColumnType("real");
+
+                    b.Property<short>("PricedStrikeCount")
+                        .HasColumnType("smallint");
+
+                    b.PrimitiveCollection<float?[]>("PutDelta")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.PrimitiveCollection<float?[]>("PutIv")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.PrimitiveCollection<long?[]>("PutOi")
+                        .IsRequired()
+                        .HasColumnType("bigint[]");
+
+                    b.PrimitiveCollection<long?[]>("PutOiChange")
+                        .IsRequired()
+                        .HasColumnType("bigint[]");
+
+                    b.PrimitiveCollection<float?[]>("PutPrice")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.PrimitiveCollection<float?[]>("PutVendorIv")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.Property<decimal?>("PutWall")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<long?>("PutWallOi")
+                        .HasColumnType("bigint");
+
+                    b.Property<float?>("Skew25")
+                        .HasColumnType("real");
+
+                    b.Property<string>("Source")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<decimal?>("SpotAtmStrike")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<decimal>("SpotPrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<decimal?>("SpotStraddleLtp")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<string>("StraddleBasis")
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)");
+
+                    b.Property<decimal?>("StraddlePrice")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<short>("StrikeCount")
+                        .HasColumnType("smallint");
+
+                    b.PrimitiveCollection<double[]>("Strikes")
+                        .IsRequired()
+                        .HasColumnType("double precision[]");
+
+                    b.PrimitiveCollection<float?[]>("Theta")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.Property<long?>("TotalCallOi")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TotalCallOiChange")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TotalCallVolume")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TotalPutOi")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TotalPutOiChange")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TotalPutVolume")
+                        .HasColumnType("bigint");
+
+                    b.PrimitiveCollection<float?[]>("Vega")
+                        .IsRequired()
+                        .HasColumnType("real[]");
+
+                    b.Property<float?>("VendorAtmIv")
+                        .HasColumnType("real");
+
+                    b.Property<double>("YearsToExpiry")
+                        .HasColumnType("double precision");
+
+                    b.HasKey("Underlying", "ExpiryDate", "MinuteUtc");
+
+                    b.ToTable("option_chain_minutes", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.OptionChainSnapshot", b =>
                 {
                     b.Property<long>("Id")

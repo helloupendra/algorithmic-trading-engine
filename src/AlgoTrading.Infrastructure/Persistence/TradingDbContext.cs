@@ -42,6 +42,9 @@ public class TradingDbContext : DbContext
     /// <summary>Per-strike option chain history — the only place open interest is recorded.</summary>
     public DbSet<OptionChainSnapshot> OptionChainSnapshots => Set<OptionChainSnapshot>();
 
+    /// <summary>Each recorded minute of an expiry, priced: forward, our IV and greeks, totals. See <see cref="OptionChainMinute"/>.</summary>
+    public DbSet<OptionChainMinute> OptionChainMinutes => Set<OptionChainMinute>();
+
     /// <summary>Past option bars by distance from the money, imported from Dhan's expired options endpoint.</summary>
     public DbSet<OptionHistoryBar> OptionHistoryBars => Set<OptionHistoryBar>();
 
