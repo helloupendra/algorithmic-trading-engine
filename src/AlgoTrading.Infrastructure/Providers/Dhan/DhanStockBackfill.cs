@@ -547,6 +547,12 @@ public sealed class DhanStockBackfillWorker : BackgroundService
 {
     private static readonly TimeSpan CheckEvery = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// A window's failed units are asked once more this long after its other units:
+    /// Dhan's throttling (DH-904) comes in bursts that can outlast a unit's retries.
+    /// </summary>
+    internal static readonly TimeSpan RetryFailedAfter = TimeSpan.FromMinutes(1);
+
     /// <summary>Chunks newer than this are left to the compression policy: the evening's bar pull still writes them.</summary>
     private static readonly TimeSpan CompressOlderThan = TimeSpan.FromDays(4);
 
@@ -819,6 +825,7 @@ public sealed class DhanStockBackfillWorker : BackgroundService
             _state.OptionProgress(windowsDone, window, units.Count);
             long requestsBefore = Interlocked.Read(ref _sent);
             bool stopped = false;
+            var failed = new ConcurrentQueue<DhanStockOptionUnit>();
             using var halt = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
 
             try
@@ -835,14 +842,9 @@ public sealed class DhanStockBackfillWorker : BackgroundService
                             return;
                         }
 
-                        await using var scope = _scopes.CreateAsyncScope();
-                        var api = scope.ServiceProvider.GetRequiredService<DhanApiClient>();
-                        var store = scope.ServiceProvider.GetRequiredService<DhanStockBackfillStore>();
                         try
                         {
-                            var rows = await FetchUnitAsync(api, unit, series, plan.ExpiryOn, cursor, token);
-                            int inserted = rows.Count == 0 ? 0 : await store.InsertOptionBarsAsync(rows, CancellationToken.None);
-                            _state.UnitDone(inserted, rows.Count == 0);
+                            await StoreUnitAsync(unit, series, plan.ExpiryOn, cursor, token);
                         }
                         catch (DhanApiException ex) when (ex.StopsEverything)
                         {
@@ -851,13 +853,10 @@ public sealed class DhanStockBackfillWorker : BackgroundService
                             halt.Cancel();
                             throw;
                         }
-                        catch (Exception ex) when (!token.IsCancellationRequested)
+                        catch (Exception) when (!token.IsCancellationRequested)
                         {
-                            // The window is finished without it, and the next pass over this
-                            // window (a restart, a changed cursor) asks for it again.
-                            _state.UnitFailed(unit, ex.Message);
-                            _logger.LogWarning("Dhan stock backfill {Stock} code {Code} {From:yyyy-MM-dd}..{To:yyyy-MM-dd}: {Message}",
-                                unit.Stock.Name, unit.ExpiryCode, unit.From, unit.To, ex.Message);
+                            // Asked once more after the window's other units.
+                            failed.Enqueue(unit);
                         }
                     });
             }
@@ -874,6 +873,14 @@ public sealed class DhanStockBackfillWorker : BackgroundService
 
             if (stopped || stoppingToken.IsCancellationRequested)
             {
+                if (Stop(cursor) is { } why) _state.Set("waiting", why.Why, why.Until);
+                return;
+            }
+
+            if (!failed.IsEmpty && !await RetryFailedAsync(window, failed, series, plan.ExpiryOn, cursor, stoppingToken))
+            {
+                // Stopped before the retries were done: the window is not marked done, so
+                // the next run asks again for what it lacks and skips what it has.
                 if (Stop(cursor) is { } why) _state.Set("waiting", why.Why, why.Until);
                 return;
             }
@@ -912,6 +919,62 @@ public sealed class DhanStockBackfillWorker : BackgroundService
 
     // Every request this process's backfill sent: a window's cost is the difference across it.
     private long _sent;
+
+    /// <summary>One unit fetched and stored in one statement.</summary>
+    private async Task StoreUnitAsync(
+        DhanStockOptionUnit unit,
+        IReadOnlyList<(int Offset, string OptionType)> series,
+        Func<DateOnly, int, DateOnly> expiryOn,
+        DhanStockBackfillCursor cursor,
+        CancellationToken cancellationToken)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var api = scope.ServiceProvider.GetRequiredService<DhanApiClient>();
+        var store = scope.ServiceProvider.GetRequiredService<DhanStockBackfillStore>();
+        var rows = await FetchUnitAsync(api, unit, series, expiryOn, cursor, cancellationToken);
+        int inserted = rows.Count == 0 ? 0 : await store.InsertOptionBarsAsync(rows, CancellationToken.None);
+        _state.UnitDone(inserted, rows.Count == 0);
+    }
+
+    /// <summary>
+    /// The window's failed units once more, one at a time, a minute after the rest.
+    /// A unit that fails again is listed under errors and the window is done
+    /// without it. False when market hours, the day's share or shutdown stopped it first.
+    /// </summary>
+    private async Task<bool> RetryFailedAsync(
+        (DateOnly From, DateOnly To) window,
+        IReadOnlyCollection<DhanStockOptionUnit> failed,
+        IReadOnlyList<(int Offset, string OptionType)> series,
+        Func<DateOnly, int, DateOnly> expiryOn,
+        DhanStockBackfillCursor cursor,
+        CancellationToken stoppingToken)
+    {
+        _state.Set("options", $"Expired options of {window.From:yyyy-MM-dd}..{window.To:yyyy-MM-dd}: {failed.Count} unit(s) asked once more.");
+        try { await Task.Delay(RetryFailedAfter, _time, stoppingToken); }
+        catch (OperationCanceledException) { return false; }
+
+        foreach (var unit in failed)
+        {
+            if (Stop(cursor) is not null || stoppingToken.IsCancellationRequested) return false;
+            try
+            {
+                await StoreUnitAsync(unit, series, expiryOn, cursor, stoppingToken);
+            }
+            catch (DhanApiException ex) when (ex.StopsEverything)
+            {
+                _state.UnitFailed(unit, ex.Message);
+                throw;
+            }
+            catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
+            {
+                _state.UnitFailed(unit, ex.Message);
+                _logger.LogWarning("Dhan stock backfill {Stock} code {Code} {From:yyyy-MM-dd}..{To:yyyy-MM-dd} failed twice: {Message}",
+                    unit.Stock.Name, unit.ExpiryCode, unit.From, unit.To, ex.Message);
+            }
+        }
+
+        return true;
+    }
 
     private Task<List<OptionContractBar>> FetchUnitAsync(
         DhanApiClient api,
