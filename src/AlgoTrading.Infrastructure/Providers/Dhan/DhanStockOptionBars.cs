@@ -401,31 +401,42 @@ public sealed class DhanStockOptionBarPuller
     }
 
     /// <summary>Inserts rows, skipping any already stored (same contract, resolution and bar). Returns the rows inserted.</summary>
-    public async Task<int> InsertAsync(IReadOnlyList<OptionContractBar> rows, CancellationToken cancellationToken)
+    public Task<int> InsertAsync(IReadOnlyList<OptionContractBar> rows, CancellationToken cancellationToken) =>
+        OptionContractBarWriter.InsertAsync(_db, rows, MaxRowsPerStatement, cancellationToken);
+}
+
+/// <summary>Writes option_contract_bars, for the evening's bar pull and the five-year backfill.</summary>
+public static class OptionContractBarWriter
+{
+    /// <summary>
+    /// Inserts rows, skipping any already stored (same contract, resolution and bar),
+    /// at most <paramref name="maxRowsPerStatement"/> to a statement. Returns the rows inserted.
+    /// </summary>
+    public static async Task<int> InsertAsync(TradingDbContext db, IReadOnlyList<OptionContractBar> rows, int maxRowsPerStatement, CancellationToken cancellationToken)
     {
         if (rows.Count == 0) return 0;
 
-        if (!_db.Database.IsNpgsql())
+        if (!db.Database.IsNpgsql())
         {
             // The in-memory provider the unit tests use: the same rule, without SQL.
             var symbols = rows.Select(r => r.Symbol).Distinct().ToList();
-            var existing = (await _db.OptionContractBars.AsNoTracking()
+            var existing = (await db.OptionContractBars.AsNoTracking()
                     .Where(b => symbols.Contains(b.Symbol))
                     .Select(b => new { b.Symbol, b.Resolution, b.BarStartUtc })
                     .ToListAsync(cancellationToken))
                 .Select(b => (b.Symbol, b.Resolution, b.BarStartUtc))
                 .ToHashSet();
             var fresh = rows.Where(r => existing.Add((r.Symbol, r.Resolution, r.BarStartUtc))).ToList();
-            _db.OptionContractBars.AddRange(fresh);
-            await _db.SaveChangesAsync(cancellationToken);
-            _db.ChangeTracker.Clear();
+            db.OptionContractBars.AddRange(fresh);
+            await db.SaveChangesAsync(cancellationToken);
+            db.ChangeTracker.Clear();
             return fresh.Count;
         }
 
         int inserted = 0;
-        foreach (var batch in rows.Chunk(MaxRowsPerStatement))
+        foreach (var batch in rows.Chunk(Math.Max(1, maxRowsPerStatement)))
         {
-            inserted += await _db.Database.ExecuteIntoCompressedAsync(
+            inserted += await db.Database.ExecuteIntoCompressedAsync(
                 """
                 INSERT INTO option_contract_bars
                     ("Symbol", "Underlying", "ExpiryDate", "Strike", "OptionType", "Resolution", "BarStartUtc",
