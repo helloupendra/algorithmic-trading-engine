@@ -2599,7 +2599,6 @@ import type {
   MutualFundJobResponse,
   MutualFundReport,
   MutualFundScheme,
-  MutualFundSummaryResponse,
   MutualFundTypeFunds,
   MutualFundTypes,
 } from './mutualFunds'
@@ -2662,26 +2661,6 @@ export function useMutualFundCompare(codes: readonly number[]) {
     enabled: codes.length >= 2 && codes.length <= 4,
     staleTime: 10 * 60_000,
     retry: retryUnlessRefused,
-  })
-}
-
-/**
- * The written summary of a report, to the same `asOf` as the report (yyyy-MM-dd;
- * none for the latest NAV day): slow (10–30 s while a model writes it) and
- * allowed to fail, so it is asked for once, only after the report itself is
- * on screen (`enabled`), and kept for an hour.
- */
-export function useMutualFundSummary(code: number | null, asOf?: string | null, enabled = true) {
-  return useQuery({
-    queryKey: ['mutualFunds', 'summary', code, asOf ?? null],
-    queryFn: () =>
-      api.get<MutualFundSummaryResponse>(
-        `/api/MutualFunds/${code}/report/summary${asOf ? `?asOf=${encodeURIComponent(asOf)}` : ''}`,
-      ),
-    enabled: enabled && code != null && code > 0,
-    retry: false,
-    staleTime: 60 * 60_000,
-    refetchOnWindowFocus: false,
   })
 }
 

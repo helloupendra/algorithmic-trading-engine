@@ -337,6 +337,14 @@ public class MutualFundCostDto
     /// <summary>Why no TER is shown, when none is.</summary>
     public string? TerMissing { get; set; }
 
+    /// <summary>
+    /// The middle TER of the scheme's peers in the nightly ranking (its fund type, or for an index fund the funds that copy
+    /// the same index; same plan), the scheme included, and how many peers have a TER. Null with no ranking or no TER.
+    /// </summary>
+    public double? PeerTerMedianPct { get; set; }
+
+    public int PeerTerFunds { get; set; }
+
     public int? DirectCode { get; set; }
     public int? RegularCode { get; set; }
     public List<MutualFundPlanGapDto> PlanGap { get; set; } = new();

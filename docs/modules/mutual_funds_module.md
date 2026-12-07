@@ -210,7 +210,7 @@ are admin-only.
 | `DELETE api/MutualFunds/backfill` | Pauses it before its next request. Admin-only. |
 | `GET api/MutualFunds/{code}/check` | Our NAVs against mfapi.in's, day by day. Admin-only. |
 | `GET api/MutualFunds/{code}/report?asOf=` | The fund report (below), to the scheme's last NAV on or before `asOf` (its last NAV when left out). 404 `{message}` for an unknown scheme or one with no NAV by then. |
-| `GET api/MutualFunds/{code}/report/summary?asOf=` | The report's written summary, or the reason there is none. Slow the first time (a model call); the page loads it after the report. A Viewer gets only a kept one. |
+| `GET api/MutualFunds/{code}/report/summary?asOf=` | The report's written summary, or the reason there is none. Slow the first time (a model call). The console no longer calls it (see The written summary). A Viewer gets only a kept one. |
 | `GET api/MutualFunds/compare?codes=a,b,c,d` | 2 to 4 schemes' reports, all ending on the newest NAV day every one of them has. 400 for a bad list, 404 for an unknown code. |
 | `GET api/MutualFunds/types` | Every fund type (id, plain name, family, whether it is for a beginner) with its past figures from `mf_type_stats` (null until the stats job has run), and notes on what the figures are. See [Fund types](#fund-types). |
 | `GET api/MutualFunds/types/{id}/funds?take=3` | A type's funds by one fixed rule, the same for every type: direct plan, growth, at least 5 years of NAVs, lowest TER first (unknown TER last), then name and code. With the rule in words, the type's direct growth funds and how many meet the rule. `take` 1 to 5 (400 otherwise); 404 for an unknown type. |
@@ -345,15 +345,37 @@ For one scheme, as of its last NAV (or a day asked for):
   downside capture, and for an index fund or ETF the tracking error.
 - **Category**: the scheme's rank by 1, 3 and 5-year return among its peers (its fund type, or the funds that copy the same index),
   with the peers' median, highest and lowest, from the nightly ranking.
-- **Cost**: the TER in effect (both plans, and this plan's), and the
-  direct-versus-regular gap in ₹ on the same SIP and lump sum, from the two
-  plans' own NAVs.
+- **Cost**: the TER in effect (both plans, and this plan's), the middle TER of
+  the peers in the nightly ranking that have one (`PeerTerMedianPct`, with
+  their count), and the direct-versus-regular gap in ₹ on the same SIP and
+  lump sum, from the two plans' own NAVs.
 - **Sources** (each with its as-of day), **notes** for every gap, and the
   disclaimer: information about past NAVs, not investment advice.
 
 An IDCW option's report says that its NAV falls by each payout, so its returns
 leave the payouts out. A figure that cannot be computed is null with its reason;
 "not known yet" is never shown as a number.
+
+### In short, and Detailed figures (console)
+
+The console's report opens on an **In short** box (`lib/fundReportShort.ts`,
+`inShort`): up to five lines worked out from the report's own figures by fixed
+rules, with no model asked. What the fund is (its type in plain words, usual
+risk and what it holds, linked to its card on Fund types); what ₹5,000 a month
+would have grown to over the last 5 and 10 years (the worked SIP examples
+scaled from ₹10,000, rounded to ₹100); its deepest fall told in rupees
+("₹1,00,000 in it on 17 Jan 2020 showed as ₹61,800 on 23 Mar 2020, and was
+back by 24 Nov 2020, 8 months after the low"); its yearly cost beside the
+middle cost of its peers (given only when 2 or more peers have a TER); and for
+an index fund, how many points a year it trailed or led its index over 5
+years (else 3, 1 or 10), the tracking difference. A line whose figures the
+report lacks is left out. On a report as of an earlier day the sums are dated
+instead of "today".
+
+Sharpe and Sortino, the benchmark panel (beta, capture, tracking error) and
+the rolling returns sit below the cost under a folded **Detailed figures**
+section; the trailing returns, worked examples, calendar years, volatility
+and falls stay open.
 
 ### How each figure is computed
 
@@ -471,6 +493,10 @@ The direct-versus-regular gap does not use the TER: it comes from the two plans'
 own NAVs, so it holds whatever the expense ratio was over the years.
 
 ### The written summary
+
+The console does not show it: the report page's In short box, worked out by
+fixed rules, took its place, so the page never waits on a model or shows an
+empty section. The endpoint and the writer remain.
 
 A pseudo-agent, **Fund Analyst** (`fund-analyst`), describes the report in one
 paragraph, through the analyst tier's Amazon Bedrock models only (NVIDIA's free
@@ -623,7 +649,7 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 | Fund types | `/funds/types` | Every type in plain words. "How each fund type did": a table of the types for a beginner (close-ended, interval, life cycle and pre-2017 types left out), sortable by any column, 5-year growth highest first: avg yearly growth over 5 and 10 years, worst year (with its months) and usual risk; above it three or four sentences written from the figures (`typeSentences`: the fastest and slowest 5-year growth, the deepest and the mildest worst year, share funds against debt funds; a type with fewer than 3 funds over the period is left out of them; in the table such a figure is greyed with its count and sorted after the others). Then a card a type in four families (debt "Safe-ish, for money needed soon", hybrid, equity, other "Copies of an index, and other wrappers"): what it is, who it is for, usual risk, how long money usually stays, and its figures (median 1/3/5/10-year growth, the middle half over 5 years, the biggest fall since 2016, the worst year, volatility), with a link to its direct growth funds in the explorer. `/funds/types#liquid` lands on a card; Start here links each type in a plan there ("Why this type? See how it did"). Sources listed at the foot. |
 | More tools | `/funds/tools` | One link each to the explorer, compare, the calculators, the goal and the budget. |
 | Explore | `/funds/explore` | The explorer: search, fund type (in `<optgroup>` families, the plain name with the count; the AMFI names it covers in a tooltip and in grey under the filters, and the type's card above the list), plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Opens on direct plans, growth options, sorted by name, without the funds with too little history (a box, "Show funds with too little history", says how many and lists them; the address writes `plan=all`, `option=all`, `history=all` for the other choices). A line each says what direct and regular, growth and IDCW mean. Each row: "Avg yearly growth" over the past 1, 3, 5 and 10 years with the place among peers, "Ups and downs (volatility)", "Yearly cost (TER)" and "Price of 1 unit (NAV)", the term in brackets and in the header's tooltip. Ticks pick 2 to 4 schemes to compare. |
-| A scheme's report | `/funds/{code}` | The fund report (above); a growth option links to the calculators with the scheme picked. Lit as More tools in the tab strip, like Explore, Compare and the calculators. |
+| A scheme's report | `/funds/{code}` | The fund report (above), opening on its In short box, with Sharpe, Sortino, the benchmark panel and rolling returns folded under Detailed figures; a growth option links to the calculators with the scheme picked. Lit as More tools in the tab strip, like Explore, Compare and the calculators. |
 | Compare | `/funds/compare?codes=` | 2 to 4 reports side by side, in the order of the address. |
 | Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. A goal calculator: the monthly SIP a target needs in so many years at a yearly rate the reader assumes, with the same at 2 points either side. A budget helper: take-home pay less the month's expenses. |
 

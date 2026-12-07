@@ -435,6 +435,8 @@ public static class MutualFundReportBuilder
     private static MutualFundCostDto Cost(MutualFundReportInputs input, NavSeries navs, DateOnly asOf)
     {
         var cost = new MutualFundCostDto { TerMissing = input.TerMissing };
+        var peerTers = input.Stats is null ? [] : input.Peers.Where(p => p.TerPct is not null).Select(p => p.TerPct!.Value).Order().ToList();
+        if (peerTers.Count > 0) (cost.PeerTerMedianPct, cost.PeerTerFunds) = (Median(peerTers), peerTers.Count);
         if (input.Ter is { } ter)
         {
             cost.Ter = new MutualFundTerDto

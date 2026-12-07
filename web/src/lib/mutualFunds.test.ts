@@ -40,15 +40,13 @@ import {
   searchScope,
   sipSentence,
   splitCategory,
-  summaryView,
   type MutualFundAnalyticsCoverage,
   type MutualFundBackfill,
-  type MutualFundCategory,
   type MutualFundNavCoverage,
-  type MutualFundPeriod,
-  type MutualFundReport,
   type MutualFundRolling,
 } from './mutualFunds'
+import { inShort, SHORT_SIP } from './fundReportShort'
+import { category, period, report } from './mutualFunds.fixture'
 
 const nav = (over: Partial<MutualFundNavCoverage> = {}): MutualFundNavCoverage => ({
   rows: 14200,
@@ -171,137 +169,6 @@ describe('backfillSummary', () => {
 })
 
 // ---------- Phase 2: the fund report ----------
-
-const period = (years: number, over: Partial<MutualFundPeriod> = {}): MutualFundPeriod => ({
-  years,
-  start: '2025-10-30',
-  end: '2026-10-30',
-  cagrPct: 7.38,
-  absolutePct: 7.38,
-  missing: null,
-  benchmarkCagrPct: 6.1,
-  excessPct: 1.28,
-  benchmarkMissing: null,
-  ...over,
-})
-
-const category = (over: Partial<MutualFundCategory> = {}): MutualFundCategory => ({
-  peerGroup: 'Equity Scheme - Large Cap Fund (open-ended)',
-  plan: 'direct',
-  asOf: '2026-10-30',
-  computedUtc: '2026-10-30T18:40:00Z',
-  periods: [
-    { years: 1, rank: 4, peers: 31, returnPct: 7.38, medianPct: 5.2, highestPct: 12.1, lowestPct: -1.4 },
-    { years: 3, rank: null, peers: 28, returnPct: null, medianPct: 14.02, highestPct: 19.3, lowestPct: 9.8 },
-  ],
-  note: 'Peers: direct plans, growth option, of the same AMFI category.',
-  missing: null,
-  ...over,
-})
-
-function report(code: number, over: Partial<MutualFundReport> = {}): MutualFundReport {
-  return {
-    scheme: {
-      schemeCode: code,
-      schemeName: `Fund ${code} - Direct Plan - Growth`,
-      amc: 'Some AMC',
-      category: 'Open Ended Schemes(Equity Scheme - Large Cap Fund)',
-      plan: 'direct',
-      option: 'growth',
-      optionLabel: null,
-      isinGrowth: 'INF000000001',
-      isinReinvest: null,
-      firstNavDate: '2018-01-03',
-      lastNavDate: '2026-10-30',
-      lastNav: 45.1234,
-      isActive: true,
-    },
-    categoryName: 'Equity Scheme - Large Cap Fund',
-    schemeType: 'Open Ended',
-    asOf: '2026-10-30',
-    nav: 45.1234,
-    history: { firstDate: '2018-01-03', lastDate: '2026-10-30', navs: 2163, complete: true, note: '' },
-    sources: [],
-    returns: [
-      period(1),
-      period(3, { cagrPct: null, absolutePct: null, excessPct: null, benchmarkCagrPct: null, missing: 'History starts 3 Jan 2024.' }),
-    ],
-    calendarYears: [],
-    rolling: null,
-    rollingMissing: 'Fewer than 3 years stored.',
-    examples: [
-      {
-        years: 1,
-        sip: {
-          instalment: 10000,
-          instalments: 12,
-          firstDate: '2025-11-03',
-          lastDate: '2026-10-01',
-          valuedOn: '2026-10-30',
-          invested: 120000,
-          units: 2700,
-          value: 124500,
-          gain: 4500,
-          xirrPct: 7.1,
-        },
-        lumpSum: {
-          amount: 200000,
-          start: '2025-10-30',
-          startNav: 42,
-          valuedOn: '2026-10-30',
-          endNav: 45.1234,
-          value: 214876,
-          gain: 14876,
-          cagrPct: 7.44,
-        },
-        missing: null,
-      },
-      { years: 3, sip: null, lumpSum: null, missing: 'History starts 3 Jan 2024.' },
-    ],
-    risk: {
-      volatility: { years: 3, start: '2023-10-30', end: '2026-10-30', returns: 740, returnsPerYear: 247, annualisedPct: 15.8, sharpe: null, sortino: null },
-      volatilityMissing: null,
-      riskFree: null,
-      sharpeMissing: 'No risk-free rate stored.',
-      drawdownsMissing: ['10 years: not enough history (the NAVs start on 3 Jan 2018, after 30 Oct 2016)'],
-      drawdowns: [
-        { years: 5, start: '2021-10-29', end: '2026-10-30', maxDrawdownPct: -15.91, peak: '2024-09-26', peakNav: 50, trough: '2025-03-03', troughNav: 42.05, recovery: null },
-        { years: null, start: '2018-01-03', end: '2026-10-30', maxDrawdownPct: -38.2, peak: '2020-01-17', peakNav: 30, trough: '2020-03-23', troughNav: 18.54, recovery: '2020-11-24' },
-      ],
-      currentDrawdownPct: -9.75,
-      highestNavDate: '2024-09-26',
-      highestNav: 50,
-    },
-    benchmark: {
-      index: 'NIFTY 50',
-      name: 'NIFTY 50 TRI',
-      basis: 'index-name',
-      note: 'The scheme name says NIFTY 50.',
-      collected: true,
-      firstDate: '2006-04-03',
-      lastDate: '2026-10-30',
-      lastCommonDate: '2026-10-30',
-      indexFund: false,
-      beta: null,
-      trackingError: null,
-      capture: null,
-      missing: [],
-    },
-    category: category(),
-    cost: {
-      ter: { date: '2026-10-31', terSchemeName: 'Fund', regularPct: 1.62, directPct: 0.58, thisPlanPct: 0.58 },
-      terMissing: null,
-      directCode: code,
-      regularCode: code + 1,
-      planGap: [],
-      planGapMissing: null,
-    },
-    notes: [],
-    disclaimer: 'Past returns are figures about the past.',
-    generatedUtc: '2026-10-31T00:10:00Z',
-    ...over,
-  }
-}
 
 describe('number formats', () => {
   it('signs a return with a true minus and says nothing for a null', () => {
@@ -641,28 +508,7 @@ describe('jobs', () => {
   })
 })
 
-describe('the written summary', () => {
-  const ok = { schemeCode: 1, asOf: '2026-10-30', summary: { text: 'Over 3 years the NAV grew 14.0% a year.', model: 'claude', writtenUtc: '2026-10-31T00:00:00Z' }, note: null }
-
-  it('shows a summary for the same as-of day', () => {
-    expect(summaryView(ok, '2026-10-30')).toEqual({ kind: 'summary', summary: ok.summary })
-  })
-
-  it("shows the API's reason when there is none", () => {
-    expect(summaryView({ ...ok, summary: null, note: 'No model is switched on.' }, '2026-10-30')).toEqual({ kind: 'note', text: 'No model is switched on.' })
-    expect(summaryView({ ...ok, summary: null }, '2026-10-30').kind).toBe('note')
-  })
-
-  it('does not put a summary of other dates next to these figures', () => {
-    const v = summaryView(ok, '2026-06-30')
-    expect(v.kind).toBe('note')
-  })
-
-  it('keeps back a summary that ranks or advises', () => {
-    const v = summaryView({ ...ok, summary: { ...ok.summary, text: 'One of the best large-cap funds; investors should hold it.' } }, '2026-10-30')
-    expect(v).toEqual({ kind: 'note', text: 'A written summary came back but is not shown: it uses “best”, “should” and “hold”, which this report does not.' })
-  })
-
+describe('the report words', () => {
   it('leaves the words of fact alone', () => {
     expect(reportWords('The highest 3-year return was above the benchmark; the lowest below it. Holdings, threshold, stopped, starts.')).toEqual([])
     expect(reportWords('A top pick with a 5-star rating that will outperform; consider it, avoid the rest.')).toEqual([
@@ -673,6 +519,89 @@ describe('the written summary', () => {
       'consider',
       'avoid',
     ])
+  })
+})
+
+describe('the report’s In short box', () => {
+  const sip = (years: number, instalment: number, invested: number, value: number) => ({
+    years,
+    sip: {
+      instalment,
+      instalments: years * 12,
+      firstDate: '2016-11-01',
+      lastDate: '2026-10-01',
+      valuedOn: '2026-10-30',
+      invested,
+      units: 1,
+      value,
+      gain: value - invested,
+      xirrPct: 12,
+    },
+    lumpSum: null,
+    missing: null,
+  })
+
+  it('says what the fund is, what ₹5,000 a month became, its deepest fall in rupees and its cost beside its type', () => {
+    const r = report(101, {
+      typeId: 'large-cap',
+      examples: [sip(5, 10000, 600000, 824600), sip(10, 10000, 1200000, 2211200)],
+      cost: { ...report(101).cost, peerTerMedianPct: 0.21, peerTerFunds: 4 },
+    })
+    expect(inShort(r, { today: true })).toEqual([
+      {
+        key: 'type',
+        label: 'What it is',
+        text: 'Large cap fund, usual risk very high. Puts at least 80% in shares of India’s 100 biggest listed companies by market value.',
+      },
+      {
+        key: 'sip',
+        label: '₹5,000 a month',
+        text: '₹5,000 a month for the last 5 years, ₹3,00,000 in all, would be about ₹4,12,300 today; for the last 10 years, ₹6,00,000 in all, about ₹11,05,600.',
+      },
+      {
+        key: 'fall',
+        label: 'Deepest fall',
+        text: '₹1,00,000 in it on 17 Jan 2020 showed as ₹61,800 on 23 Mar 2020, and was back by 24 Nov 2020, 8 months after the low.',
+      },
+      {
+        key: 'cost',
+        label: 'Yearly cost',
+        text: '0.58% of the money in it each year (TER), against 0.21% for the middle of the 4 direct-plan funds of its type.',
+      },
+    ])
+    expect(SHORT_SIP).toBe(5000)
+  })
+
+  it('for an index fund, compares with funds of the same index and gives the tracking difference', () => {
+    const r = report(102, {
+      typeId: 'index-nifty-50',
+      examples: [sip(5, 5000, 300000, 401234)],
+      returns: [period(1, { excessPct: -0.2 }), period(5, { excessPct: -0.418 })],
+      benchmark: { ...report(102).benchmark, indexFund: true },
+      category: category({ peerBasis: 'index' }),
+      cost: { ...report(102).cost, ter: { ...report(102).cost.ter!, thisPlanPct: 0.18 }, peerTerMedianPct: 0.2, peerTerFunds: 27 },
+      risk: { ...report(102).risk, drawdowns: [report(102).risk.drawdowns[0]] },
+    })
+    const lines = inShort(r, { today: false })
+    expect(lines.map((l) => l.key)).toEqual(['type', 'sip', 'fall', 'cost', 'tracking'])
+    expect(lines[1].text).toBe('₹5,000 a month for the last 5 years, ₹3,00,000 in all, would be about ₹4,01,200 on 30 Oct 2026.')
+    expect(lines[2].text).toBe('₹1,00,000 in it on 26 Sep 2024 showed as ₹84,100 on 3 Mar 2025, and was not back by 30 Oct 2026.')
+    expect(lines[3].text).toBe('0.18% of the money in it each year (TER), against 0.20% for the middle of the 27 direct-plan funds that copy the same index.')
+    expect(lines[4].text).toBe('Over the last 5 years it grew 0.42 points a year less than the NIFTY 50 TRI it copies (the tracking difference).')
+  })
+
+  it('leaves out a line it has no figures for, and gives no comparison against a single peer', () => {
+    const r = report(103, {
+      returns: [period(1, { excessPct: 0.001 })],
+      benchmark: { ...report(103).benchmark, indexFund: true },
+      cost: { ...report(103).cost, peerTerMedianPct: 0.5, peerTerFunds: 1 },
+      risk: { ...report(103).risk, drawdowns: [] },
+    })
+    const lines = inShort(r, { today: true })
+    expect(lines.map((l) => l.key)).toEqual(['cost', 'tracking'])
+    expect(lines[0].text).toBe('0.58% of the money in it each year (TER).')
+    expect(lines[1].text).toBe('Over the last year it grew as much as the NIFTY 50 TRI it copies.')
+    expect(inShort(report(104, { typeId: 'no-such-type', cost: { ...report(104).cost, ter: null } }), { today: true }).map((l) => l.key)).toEqual(['fall'])
   })
 })
 
@@ -687,6 +616,7 @@ describe("the mutual fund pages' own words", () => {
       './startHere.ts',
       './startHereText.ts',
       './fundTypes.ts',
+      './fundReportShort.ts',
     ],
     {
       query: '?raw',

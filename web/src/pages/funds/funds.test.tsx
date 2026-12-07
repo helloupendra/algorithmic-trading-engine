@@ -14,12 +14,14 @@ import {
   type MutualFundTypeStats,
   type MutualFundTypes,
 } from '../../lib/mutualFunds'
+import { report as fundReport } from '../../lib/mutualFunds.fixture'
 import { planFor, planInputOf, type Answers } from '../../lib/startHere'
 import { START_TEXT } from '../../lib/startHereText'
 import { FundsCalculatorsPage } from './FundsCalculatorsPage'
 import { FundsExplorerPage } from './FundsExplorerPage'
 import { FundsToolsPage } from './FundsToolsPage'
 import { FundTypesPage } from './FundTypesPage'
+import { MutualFundReportPage } from './MutualFundReportPage'
 import { StartHerePage } from './StartHerePage'
 import { PlanView } from './StartHerePlan'
 import { MF_NOT_ADVICE_LINE, MF_RISK_LINE } from './FundsDisclaimer'
@@ -236,6 +238,27 @@ describe('the Mutual funds pages', () => {
     const html = render('/funds/calculators', '/funds/calculators', <FundsCalculatorsPage />, () => {})
     expect(html).toContain('Type at least two characters')
     expect(html).toContain(MF_RISK_LINE)
+  })
+
+  it('opens a fund report on its In short box, with the ratios folded away under Detailed figures', () => {
+    const html = render('/funds/120716', '/funds/:code', <MutualFundReportPage />, (c) =>
+      c.setQueryData(['mutualFunds', 'report', 120716, null], fundReport(120716, { typeId: 'large-cap' })),
+    )
+    const at = (text: string) => {
+      const i = html.indexOf(text)
+      expect(i, text).toBeGreaterThan(-1)
+      return i
+    }
+    expect(at('In short')).toBeLessThan(at('Trailing returns'))
+    expect(html).toContain('Large cap fund, usual risk very high.')
+    expect(html).toContain('₹1,00,000 in it on 17 Jan 2020 showed as ₹61,800 on 23 Mar 2020')
+    expect(html).toContain('href="/funds/types#large-cap"')
+    // Folded: a details element without the open attribute, holding the ratios.
+    expect(html).toMatch(/<details class="mf-details"><summary>Detailed figures/)
+    expect(at('<details class="mf-details">')).toBeLessThan(at('Return for the ups and downs'))
+    expect(at('Return for the ups and downs')).toBeLessThan(at('</details>'))
+    expect(html).not.toContain('In plain words')
+    expect(html).toContain(MF_NOT_ADVICE_LINE)
   })
 })
 

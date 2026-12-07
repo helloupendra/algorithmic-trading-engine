@@ -245,6 +245,31 @@ public class MutualFundReportTests
         Assert.Equal(AsOf, report.Sources.Single(s => s.Key == "category").AsOf);
     }
 
+    [Fact]
+    public void The_cost_gives_the_peers_middle_yearly_cost_beside_the_fund_s_own()
+    {
+        var mine = new MutualFundSchemeStats { SchemeCode = 120716, AsOfDate = AsOf, PeerKey = "index-fund:nifty 50", Plan = "direct", TerPct = 0.25, ComputedUtc = DateTime.UtcNow };
+        var peers = new List<MutualFundSchemeStats>
+        {
+            mine,
+            new() { SchemeCode = 1, PeerKey = mine.PeerKey, Plan = "direct", TerPct = 0.10 },
+            new() { SchemeCode = 2, PeerKey = mine.PeerKey, Plan = "direct", TerPct = 0.20 },
+            new() { SchemeCode = 3, PeerKey = mine.PeerKey, Plan = "direct", TerPct = 0.40 },
+            new() { SchemeCode = 4, PeerKey = mine.PeerKey, Plan = "direct" },                 // no TER matched: not counted
+        };
+
+        var report = MutualFundReportBuilder.Build(UtiDirect(b =>
+        {
+            b.Stats = mine;
+            b.Peers = peers;
+            b.StatsComputedUtc = DateTime.UtcNow;
+        }))!;
+
+        Assert.Equal(0.225, report.Cost.PeerTerMedianPct!.Value, 9);
+        Assert.Equal(4, report.Cost.PeerTerFunds);
+        Assert.Null(MutualFundReportBuilder.Build(UtiDirect())!.Cost.PeerTerMedianPct);
+    }
+
     [Theory]
     [InlineData("idcw", "direct", "Open Ended Schemes(Other Scheme - Index Funds)", "Only growth options are ranked")]
     [InlineData("growth", "unknown", "Open Ended Schemes(Other Scheme - Index Funds)", "The scheme's plan is not stated")]

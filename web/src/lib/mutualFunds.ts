@@ -412,6 +412,10 @@ export interface MutualFundPlanGap {
 export interface MutualFundCost {
   ter: MutualFundTer | null
   terMissing: string | null
+  /** The middle TER of the peers in the nightly ranking (same plan), the fund included; null without a ranking or a TER. */
+  peerTerMedianPct?: number | null
+  /** How many peers have a TER. */
+  peerTerFunds?: number
   directCode: number | null
   regularCode: number | null
   planGap: MutualFundPlanGap[]
@@ -450,20 +454,6 @@ export interface MutualFundCompare {
   funds: MutualFundReport[]
   notes: string[]
   disclaimer: string
-}
-
-export interface MutualFundSummary {
-  text: string
-  model: string
-  writtenUtc: string
-}
-
-/** GET api/MutualFunds/{code}/report/summary: a summary, or the plain reason there is none. */
-export interface MutualFundSummaryResponse {
-  schemeCode: number
-  asOf: string
-  summary: MutualFundSummary | null
-  note: string | null
 }
 
 export interface MutualFundBenchmarkCoverage {
@@ -1329,13 +1319,12 @@ export function jobRequested(a: MutualFundAnalyticsCoverage, job: MutualFundJob)
   return a.requested.some((r) => r.trim().toLowerCase() === job)
 }
 
-// ---------- the written summary ----------
+// ---------- the words the pages never use ----------
 
 /**
  * Words the fund report never uses: they rank, rate or tell someone what to
- * do. The pages' own text is scanned for them (mutualFunds.test.ts), and a
- * written summary that carries one is not shown: the server checks it first,
- * and this is the second lock. "Highest", "lowest", "above" and "below" are
+ * do. The pages' own text is scanned for them (mutualFunds.test.ts), the In
+ * short box's included. "Highest", "lowest", "above" and "below" are
  * the words of fact the report uses instead. "Worst year" and "worst 12
  * months" name a measured figure (a fund type's lowest change over 12 months
  * in a row), not a verdict, so they pass where "the worst fund" does not.
@@ -1348,25 +1337,4 @@ const REPORT_WORD_PATTERN =
 /** The ranking or advice words in a text, lower-cased, each once. */
 export function reportWords(text: string): string[] {
   return [...new Set([...text.matchAll(REPORT_WORD_PATTERN)].map((m) => m[0].toLowerCase()))]
-}
-
-/** What the summary panel shows: the summary, or the plain reason there is none. */
-export type SummaryView = { kind: 'summary'; summary: MutualFundSummary } | { kind: 'note'; text: string }
-
-export function summaryView(r: MutualFundSummaryResponse, reportAsOf: string): SummaryView {
-  if (!r.summary) return { kind: 'note', text: r.note?.trim() || 'No written summary for this scheme.' }
-  if (r.asOf !== reportAsOf) {
-    return {
-      kind: 'note',
-      text: `The written summary covers the figures to ${formatDay(r.asOf)}, not to ${formatDay(reportAsOf)}, so it is not shown here.`,
-    }
-  }
-  const words = reportWords(r.summary.text)
-  if (words.length > 0) {
-    return {
-      kind: 'note',
-      text: `A written summary came back but is not shown: it uses ${joinAnd(words.map((w) => `“${w}”`))}, which this report does not.`,
-    }
-  }
-  return { kind: 'summary', summary: r.summary }
 }

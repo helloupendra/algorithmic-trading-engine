@@ -1,10 +1,12 @@
 /**
  * Mutual funds → one scheme's fund report (/funds/:code, optionally
  * ?asOf=yyyy-MM-dd), open to every signed-in account. Facts only, each with its as-of day and its
- * source: the NAV history the report rests on, trailing returns against the
- * benchmark and the category, worked ₹ examples, calendar years, rolling
- * returns, risk, the benchmark figures, cost, a written summary (lazy, and the
- * page is complete without it), the sources, the notes and the disclaimer.
+ * source: an "In short" box worked out from the figures by fixed rules
+ * (lib/fundReportShort.ts), the NAV history the report rests on, trailing
+ * returns against the benchmark and the category, worked ₹ examples, calendar
+ * years, risk and cost; then, folded under Detailed figures, Sharpe and
+ * Sortino, the benchmark figures and rolling returns; the sources, the notes
+ * and the disclaimer.
  *
  * A figure the API does not know is "—" with its reason in text under the
  * table, never a zero, and never only in a tooltip: a phone has no hover.
@@ -13,7 +15,7 @@
 
 import type { ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { useMutualFundReport, useMutualFundSummary } from '../../lib/queries'
+import { useMutualFundReport } from '../../lib/queries'
 import { formatDateTime, formatInrWhole, formatNumber } from '../../lib/format'
 import {
   calculatorHref,
@@ -43,13 +45,13 @@ import {
   rollingAboveText,
   sipSentence,
   splitCategory,
-  summaryView,
   type MissingNote,
   type MutualFundReport,
 } from '../../lib/mutualFunds'
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { FundsDisclaimer } from './FundsDisclaimer'
 import { plainTypeName } from '../../lib/fundTypes'
+import { SHORT_SIP, inShort } from '../../lib/fundReportShort'
 import '../data/data.css'
 import './funds.css'
 
@@ -167,6 +169,36 @@ function Header({ r }: { r: MutualFundReport }) {
         <p className="small-note">{reportAsOfLine(r.asOf, r.nav)}</p>
       </Panel>
     </>
+  )
+}
+
+/** The box at the top: a few plain lines worked out from the report's own figures by fixed rules (lib/fundReportShort.ts). */
+function InShortPanel({ r, today }: { r: MutualFundReport; today: boolean }) {
+  const lines = inShort(r, { today })
+  if (lines.length === 0) return null
+  return (
+    <Panel title="In short">
+      <dl className="mf-short">
+        {lines.map((l) => (
+          <div key={l.key}>
+            <dt>{l.label}</dt>
+            <dd>
+              {l.text}
+              {l.key === 'type' && r.typeId && (
+                <>
+                  {' '}
+                  <Link to={`/funds/types#${r.typeId}`}>How its type did</Link>
+                </>
+              )}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <p className="small-note">
+        Worked out from the figures below by fixed rules: {formatInrWhole(SHORT_SIP)} a month is the worked examples scaled, and sums are
+        rounded to ₹100. Past, not promised.
+      </p>
+    </Panel>
   )
 }
 
@@ -437,29 +469,18 @@ function RollingPanel({ r }: { r: MutualFundReport }) {
 
 function RiskPanel({ r }: { r: MutualFundReport }) {
   const v = r.risk.volatility
-  const rf = r.risk.riskFree
-  const sharpeShown = v != null && (v.sharpe != null || v.sortino != null)
   return (
     <Panel title="Risk">
       <div className="kv-grid">
-        <Pair label="Volatility">{v ? `${formatPct(v.annualisedPct)} a year` : '—'}</Pair>
+        <Pair label="Ups and downs (volatility)">{v ? `${formatPct(v.annualisedPct)} a year` : '—'}</Pair>
         {v && (
           <Pair label="Over">
             {periodLabel(v.years)}: {dayRange(v.start, v.end)}
           </Pair>
         )}
         {v && <Pair label="Daily returns">{`${formatNumber(v.returns)} (about ${Math.round(v.returnsPerYear)} a year)`}</Pair>}
-        {sharpeShown && v.sharpe != null && <Pair label="Sharpe">{formatRatio(v.sharpe)}</Pair>}
-        {sharpeShown && v.sortino != null && <Pair label="Sortino">{formatRatio(v.sortino)}</Pair>}
-        {sharpeShown && rf && (
-          <Pair label="Risk-free rate">
-            {formatPct(rf.ratePct)}, {rf.source}
-            {rf.asOf ? `, ${formatDay(rf.asOf)}` : ''}
-          </Pair>
-        )}
       </div>
       {!v && <p className="small-note">Volatility: {r.risk.volatilityMissing ?? 'not in this report.'}</p>}
-      {!sharpeShown && <p className="small-note">Sharpe and Sortino: {r.risk.sharpeMissing ?? 'not in this report.'}</p>}
       <p className="small-note">Now: {currentDrawdownText(r.risk)}</p>
 
       <h3 className="section-title mf-gap">Drawdowns</h3>
@@ -512,6 +533,34 @@ function RiskPanel({ r }: { r: MutualFundReport }) {
       <p className="small-note">
         Volatility is the standard deviation of daily NAV returns, annualised. A drawdown is the fall of the NAV from its
         highest point so far; recovery is the first day it was back at that peak.
+      </p>
+    </Panel>
+  )
+}
+
+/** Sharpe and Sortino, with the risk-free rate they use: under Detailed figures. */
+function RatiosPanel({ r }: { r: MutualFundReport }) {
+  const v = r.risk.volatility
+  const rf = r.risk.riskFree
+  const shown = v != null && (v.sharpe != null || v.sortino != null)
+  return (
+    <Panel title="Return for the ups and downs">
+      {shown ? (
+        <div className="kv-grid">
+          {v.sharpe != null && <Pair label="Sharpe">{formatRatio(v.sharpe)}</Pair>}
+          {v.sortino != null && <Pair label="Sortino">{formatRatio(v.sortino)}</Pair>}
+          {rf && (
+            <Pair label="Risk-free rate">
+              {formatPct(rf.ratePct)}, {rf.source}
+              {rf.asOf ? `, ${formatDay(rf.asOf)}` : ''}
+            </Pair>
+          )}
+        </div>
+      ) : (
+        <p className="small-note">Sharpe and Sortino: {r.risk.sharpeMissing ?? 'not in this report.'}</p>
+      )}
+      <p className="small-note">
+        Sharpe is the yearly return above the risk-free rate for each unit of volatility; Sortino counts only the falls.
       </p>
     </Panel>
   )
@@ -603,6 +652,9 @@ function CostPanel({ r }: { r: MutualFundReport }) {
         <div className="kv-grid">
           <Pair label="As of">{formatDay(t.date)}</Pair>
           <Pair label="This plan">{formatPct(t.thisPlanPct)}</Pair>
+          {c.peerTerMedianPct != null && (c.peerTerFunds ?? 0) >= 2 && (
+            <Pair label={`Middle of the ${formatNumber(c.peerTerFunds ?? 0)} in its group`}>{formatPct(c.peerTerMedianPct)}</Pair>
+          )}
           <Pair label="Regular plan">{formatPct(t.regularPct)}</Pair>
           <Pair label="Direct plan">{formatPct(t.directPct)}</Pair>
           <Pair label="Name in AMFI's TER file">
@@ -664,44 +716,6 @@ function CostPanel({ r }: { r: MutualFundReport }) {
   )
 }
 
-// ---------- the written summary (lazy) ----------
-
-/** Asked for with the page's own ?asOf (none for the latest NAV day), so it covers the same figures as the report. */
-function SummaryPanel({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | null }) {
-  const summary = useMutualFundSummary(r.scheme.schemeCode, asOfQuery)
-  let body: ReactNode
-  if (summary.isPending) {
-    body = (
-      <p className="empty" role="status">
-        Asking for the written summary; writing one from the figures above can take up to half a minute. The rest of the
-        report does not depend on it.
-      </p>
-    )
-  } else if (summary.isError) {
-    body = (
-      <p className="empty">
-        No summary this time: {summary.error instanceof Error ? summary.error.message : 'the request failed'}. The figures
-        above do not depend on it.
-      </p>
-    )
-  } else {
-    const view = summaryView(summary.data, r.asOf)
-    body =
-      view.kind === 'note' ? (
-        <p className="empty">{view.text}</p>
-      ) : (
-        <div className="mf-summary">
-          <p className="mf-summary__text">{view.summary.text}</p>
-          <p className="mf-summary__meta">
-            Written by {view.summary.model || 'a model'}, checked against the figures above ·{' '}
-            {formatDateTime(view.summary.writtenUtc)} IST
-          </p>
-        </div>
-      )
-  }
-  return <Panel title="In plain words">{body}</Panel>
-}
-
 // ---------- sources, notes, disclaimer ----------
 
 function SourcesPanel({ r }: { r: MutualFundReport }) {
@@ -760,17 +774,19 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
         )}
       </header>
 
+      <InShortPanel r={r} today={asOfQuery == null} />
       <Header r={r} />
       <ReturnsPanel r={r} />
       <ExamplesPanel r={r} />
-      <div className="two-col">
-        <CalendarPanel r={r} />
-        <RollingPanel r={r} />
-      </div>
+      <CalendarPanel r={r} />
       <RiskPanel r={r} />
-      <BenchmarkPanel r={r} />
       <CostPanel r={r} />
-      <SummaryPanel r={r} asOfQuery={asOfQuery} />
+      <details className="mf-details">
+        <summary>Detailed figures: Sharpe and Sortino, beta and capture against the benchmark, rolling returns</summary>
+        <RatiosPanel r={r} />
+        <BenchmarkPanel r={r} />
+        <RollingPanel r={r} />
+      </details>
       <SourcesPanel r={r} />
       {r.notes.length > 0 && (
         <Panel title="Notes">
