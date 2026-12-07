@@ -876,6 +876,160 @@ public class DhanController : ControllerBase
     }
 
     /// <summary>
+    /// A footprint chart of one instrument's session, built from the trades
+    /// recorder's rows on the server (<see cref="DhanFootprint"/>): for each bar
+    /// its OHLC, the volume at each price row split into buyer- and
+    /// seller-initiated, its delta and point of control; with how each side was
+    /// decided, how much came several trades to a packet, how much has no price,
+    /// the sessions that have rows, and whether today's recording is running.
+    /// </summary>
+    /// <param name="securityId">Dhan's id of the instrument; the one recorded last on the session when left out.</param>
+    /// <param name="date">The IST session; today when neither it nor <paramref name="from"/> or <paramref name="to"/> is given.</param>
+    /// <param name="from">Instead of a whole session, from this instant (ISO 8601 with a zone); its session's start when only <paramref name="to"/> is given.</param>
+    /// <param name="to">Up to this instant; the end of the session when only <paramref name="from"/> is given. Both inside one IST day.</param>
+    /// <param name="barMinutes">1, 3, 5 or 15.</param>
+    /// <param name="step">The price row in rupees (0.05 to 100, whole paise); by bar size when left out (₹0.50 for 1 minute, ₹1 for 3 and 5, ₹2 for 15).</param>
+    [HttpGet("trades/footprint")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> TradesFootprint(
+        [FromServices] DhanTradesStore store,
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromServices] IMarketSessionService sessions,
+        [FromServices] DhanDepth200Contracts contracts,
+        [FromQuery] long? securityId,
+        [FromQuery] DateOnly? date,
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
+        [FromQuery] int barMinutes = 5,
+        [FromQuery] decimal? step = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!DhanFootprint.BarSizes.Contains(barMinutes))
+            return BadRequest(new { message = $"barMinutes is one of {string.Join(", ", DhanFootprint.BarSizes)}." });
+        int stepPaise;
+        if (step is { } rupees)
+        {
+            var paise = rupees * 100m;
+            if (paise != decimal.Truncate(paise) || paise < 1 || paise > DhanFootprint.MaxStepPaise)
+                return BadRequest(new { message = "step is a price in rupees from 0.01 to 100, in whole paise." });
+            stepPaise = (int)paise;
+        }
+        else
+        {
+            stepPaise = DhanFootprint.DefaultStepPaise(barMinutes);
+        }
+
+        var nowUtc = DateTime.UtcNow;
+        var today = AlgoTrading.Infrastructure.Services.IstTime.DateOf(nowUtc);
+        DateOnly session;
+        DateTime fromUtc, toUtc;
+        if (from is not null || to is not null)
+        {
+            if (date is not null) return BadRequest(new { message = "Give date, or from and to, not both." });
+            session = AlgoTrading.Infrastructure.Services.IstTime.DateOf((from ?? to)!.Value.UtcDateTime);
+            fromUtc = from?.UtcDateTime ?? AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(session);
+            toUtc = to?.UtcDateTime ?? AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(session.AddDays(1));
+            if (fromUtc >= toUtc) return BadRequest(new { message = "from is not before to." });
+            if (toUtc > AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(session.AddDays(1))) return BadRequest(new { message = "from and to fall inside one IST day." });
+        }
+        else
+        {
+            session = date ?? today;
+            fromUtc = AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(session);
+            toUtc = AlgoTrading.Infrastructure.Services.IstTime.StartOfDayUtc(session.AddDays(1));
+        }
+
+        var onDay = await store.ContractsOnAsync(session, cancellationToken);
+        var id = securityId ?? onDay.FirstOrDefault()?.SecurityId;
+        var symbol = onDay.FirstOrDefault(c => c.SecurityId == id)?.Symbol;
+
+        var fo = sessions.GetSessionInfo(AlgoTrading.Infrastructure.Services.IstTime.MiddayUtc(session), "NSE", "FO");
+        var options = new DhanFootprintOptions(barMinutes, stepPaise, fromUtc, toUtc, fo.IsTradingDay ? fo.SessionOpenUtc : null);
+        var (rows, truncated) = id is { } instrument
+            ? await store.FootprintRowsAsync(instrument, session, toUtc, cancellationToken)
+            : ([], false);
+        var footprint = DhanFootprint.Build(rows, options);
+        var t = footprint.Totals;
+
+        // Today's plan says whether the recorder is on now (the page refreshes
+        // while it is) and, before it starts, when it will.
+        var trades = settings.CurrentValue.Trades;
+        var plan = session == today
+            ? await AlgoTrading.Api.Services.DhanTradesScheduler.PlanForAsync(sessions, contracts, trades.Underlying, today, cancellationToken)
+            : null;
+        bool recordingNow = trades.Enabled && plan is not null && plan.Legs.Any(l => l.FromUtc <= nowUtc && nowUtc < l.UntilUtc);
+        var days = await store.SessionsAsync(cancellationToken: cancellationToken);
+
+        static string Ist(DateTime utc) => AlgoTrading.Infrastructure.Services.IstTime.ToIst(utc).ToString("HH:mm", CultureInfo.InvariantCulture);
+        return Ok(new
+        {
+            securityId = id,
+            symbol,
+            session,
+            fromUtc,
+            toUtc,
+            barMinutes,
+            step = stepPaise / 100m,
+            tick = Rupees(t.TickPaise),
+            asOfUtc = t.LastUtc,
+            truncated,
+            recorder = new
+            {
+                enabled = trades.Enabled,
+                recordingNow,
+                tradingDay = session == today ? plan is not null : (bool?)null,
+                legs = plan?.Legs.Select(l => new { symbol = l.Contract.Symbol, securityId = l.Contract.SecurityId, fromIst = Ist(l.FromUtc), untilIst = Ist(l.UntilUtc) }),
+            },
+            sessions = days,
+            contracts = onDay.Select(c => new { securityId = c.SecurityId, symbol = c.Symbol, firstUtc = c.FirstUtc, lastUtc = c.LastUtc, rows = c.Rows }),
+            totals = new
+            {
+                volume = t.Placed + t.Unplaced,
+                placed = t.Placed,
+                placedShare = Share(t.Placed, t.Placed + t.Unplaced),
+                unplaced = t.Unplaced,
+                unplacedAtStart = t.UnplacedAtStart,
+                buy = t.Buy,
+                sell = t.Sell,
+                unknown = t.Unknown,
+                delta = t.Buy - t.Sell,
+                byQuote = t.ByQuote,
+                byTick = t.ByTick,
+                auction = t.Auction,
+                undecided = t.Undecided,
+                packets = t.Packets,
+                mergedPackets = t.MergedPackets,
+                mergedVolume = t.MergedVolume,
+                mergedShare = Share(t.MergedVolume, t.Placed),
+                dayVolume = t.DayVolume,
+                firstUtc = t.FirstUtc,
+                lastUtc = t.LastUtc,
+            },
+            bars = footprint.Bars.Select(b => new
+            {
+                startUtc = b.StartUtc,
+                open = b.OpenPaise / 100m,
+                high = b.HighPaise / 100m,
+                low = b.LowPaise / 100m,
+                close = b.ClosePaise / 100m,
+                volume = b.Volume,
+                buy = b.Buy,
+                sell = b.Sell,
+                unknown = b.Unknown,
+                delta = b.Delta,
+                poc = b.PocPaise / 100m,
+                packets = b.Packets,
+                mergedPackets = b.MergedPackets,
+                mergedVolume = b.MergedVolume,
+                levels = b.Levels.Select(l => new { price = l.PricePaise / 100m, buy = l.Buy, sell = l.Sell, unknown = l.Unknown }),
+            }),
+        });
+
+        static decimal? Rupees(int? paise) => paise is { } p ? p / 100m : null;
+        static double? Share(long part, long whole) => whole > 0 ? Math.Round((double)part / whole, 4) : null;
+    }
+
+    /// <summary>
     /// The trades recorder's rows, a couple of seconds' worth at a time. A batch
     /// that does not validate is refused whole; one posted again stores nothing new.
     /// </summary>

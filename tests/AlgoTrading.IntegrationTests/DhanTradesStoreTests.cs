@@ -1,6 +1,7 @@
 using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Providers.Dhan;
+using AlgoTrading.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
@@ -110,6 +111,18 @@ public sealed class DhanTradesStoreTests
         Assert.Equal((Open, Open.AddSeconds(31), (long?)1575), (day.FirstUtc, day.LastUtc, day.LastVolume));
         Assert.Equal((475L, 1, 325L, 0), (day.VolumePlaced, day.MergedPackets, day.MergedVolume, day.UnplacedTrades));
         Assert.Equal("NIFTY-Dec2026-FUT", day.Symbol);
+
+        // The footprint's reads: the session's snapshot and trade rows with only its
+        // columns, the days with rows from the hypertable's chunks, the day's contracts.
+        var (rows, truncated) = await store.FootprintRowsAsync(Future, Session, Open.AddMinutes(1));
+        Assert.False(truncated);
+        Assert.Equal([1L, 2, 3, 5, 6], rows.Select(r => r.Seq));
+        Assert.Equal((2601240, 75L, 2601220, 2601240), (rows[1].PricePaise!.Value, rows[1].VolumeDelta!.Value, rows[1].PriorBidPaise!.Value, rows[1].PriorAskPaise!.Value));
+        Assert.Equal([Session], await store.SessionsAsync());
+        var contract = Assert.Single(await store.ContractsOnAsync(Session));
+        Assert.Equal((Future, "NIFTY-Dec2026-FUT", 6), (contract.SecurityId, contract.Symbol, contract.Rows));
+        var footprint = DhanFootprint.Build(rows, new DhanFootprintOptions(1, 100, IstTime.StartOfDayUtc(Session), IstTime.StartOfDayUtc(Session.AddDays(1)), Open));
+        Assert.Equal((475L, 1_100L, 1_000L), (footprint.Totals.Placed, footprint.Totals.Unplaced, footprint.Totals.UnplacedAtStart));
     }
 
     private static Task<string> Scalar(TradingDbContext db, string sql) => db.Database.SqlQueryRaw<string>(sql).SingleAsync();

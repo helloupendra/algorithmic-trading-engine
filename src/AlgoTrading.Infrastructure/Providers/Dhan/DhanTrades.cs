@@ -137,6 +137,9 @@ public sealed record DhanTradesContractDay(
     long MergedVolume,
     int UnplacedTrades);
 
+/// <summary>One instrument recorded on a session: its rows, and when the first and last arrived.</summary>
+public sealed record DhanTradesContractOnDay(long SecurityId, string Symbol, DateTime FirstUtc, DateTime LastUtc, int Rows);
+
 /// <summary>One chunk (one UTC day) of the table on disk, from TimescaleDB.</summary>
 public sealed record DhanTradesChunkSize(DateTime DayStartUtc, bool Compressed, long? TotalBytes, long? BeforeCompressionBytes, long? AfterCompressionBytes);
 
@@ -394,6 +397,82 @@ public sealed class DhanTradesStore
             if (rows.Any(r => r.ReceivedUtc != cut)) rows.RemoveAll(r => r.ReceivedUtc == cut);
         }
         return new DhanTradesRange(securityId, rows.FirstOrDefault()?.Symbol, fromUtc, toUtc, rows, truncated);
+    }
+
+    /// <summary>The most rows one footprint reads: a session at ten trade packets a second is about 234 thousand.</summary>
+    public const int MaxFootprintRows = 500_000;
+
+    /// <summary>
+    /// One instrument's snapshot and trade rows of a session up to
+    /// <paramref name="toUtc"/>, in arrival order, with only the columns a
+    /// footprint reads (<see cref="DhanFootprint"/>). From the session's start,
+    /// whatever window is drawn: the tick rule and the volume counter need what
+    /// came before it. <c>Truncated</c> when the session holds more than
+    /// <see cref="MaxFootprintRows"/>.
+    /// </summary>
+    public async Task<(IReadOnlyList<DhanFootprintRow> Rows, bool Truncated)> FootprintRowsAsync(
+        long securityId, DateOnly session, DateTime toUtc, CancellationToken cancellationToken = default)
+    {
+        var from = IstTime.StartOfDayUtc(session);
+        var end = IstTime.StartOfDayUtc(session.AddDays(1));
+        if (toUtc > end) toUtc = end;
+        var rows = await _db.DhanTradePackets.AsNoTracking()
+            .Where(p => p.SecurityId == securityId && p.ReceivedUtc >= from && p.ReceivedUtc < toUtc && p.SessionDate == session
+                        && (p.Kind == DhanTradePacketKinds.Trade || p.Kind == DhanTradePacketKinds.Snapshot))
+            .OrderBy(p => p.ReceivedUtc).ThenBy(p => p.Seq)
+            .Take(MaxFootprintRows + 1)
+            .Select(p => new DhanFootprintRow(p.ReceivedUtc, p.Seq, p.Kind, p.LastPricePaise, p.LastQuantity, p.TradeTimeUtc,
+                p.Volume, p.VolumeDelta, p.PriorBidPaise, p.PriorAskPaise))
+            .ToListAsync(cancellationToken);
+        bool truncated = rows.Count > MaxFootprintRows;
+        if (truncated) rows.RemoveAt(rows.Count - 1);
+        return (rows, truncated);
+    }
+
+    /// <summary>The instruments recorded on a session, the one recorded last first (two on the near month's expiry day).</summary>
+    public async Task<IReadOnlyList<DhanTradesContractOnDay>> ContractsOnAsync(DateOnly session, CancellationToken cancellationToken = default)
+    {
+        var from = IstTime.StartOfDayUtc(session);
+        var to = IstTime.StartOfDayUtc(session.AddDays(1));
+        var groups = await _db.DhanTradePackets.AsNoTracking()
+            .Where(p => p.SessionDate == session && p.ReceivedUtc >= from && p.ReceivedUtc < to)
+            .GroupBy(p => new { p.SecurityId, p.Symbol })
+            .Select(g => new { g.Key.SecurityId, g.Key.Symbol, First = g.Min(p => p.ReceivedUtc), Last = g.Max(p => p.ReceivedUtc), Rows = g.Count() })
+            .ToListAsync(cancellationToken);
+        return groups
+            .GroupBy(g => g.SecurityId)
+            .Select(c =>
+            {
+                var latest = c.MaxBy(g => g.Last)!;
+                return new DhanTradesContractOnDay(c.Key, latest.Symbol, c.Min(g => g.First), latest.Last, c.Sum(g => g.Rows));
+            })
+            .OrderByDescending(c => c.LastUtc)
+            .ToList();
+    }
+
+    /// <summary>
+    /// The IST sessions with rows, newest first, at most <paramref name="max"/>.
+    /// On TimescaleDB from the hypertable's chunks (one a UTC day, and a session's
+    /// 09:00–15:47 IST lies inside the UTC day of the same date), so listing them
+    /// never decompresses a day; elsewhere from the rows.
+    /// </summary>
+    public async Task<IReadOnlyList<DateOnly>> SessionsAsync(int max = 62, CancellationToken cancellationToken = default)
+    {
+        if (!_db.Database.IsRelational())
+        {
+            return await _db.DhanTradePackets.AsNoTracking()
+                .Select(p => p.SessionDate).Distinct()
+                .OrderByDescending(d => d).Take(max)
+                .ToListAsync(cancellationToken);
+        }
+        const string sql = """
+            SELECT (c.range_start AT TIME ZONE 'UTC')::date AS "Value"
+            FROM timescaledb_information.chunks c
+            WHERE c.hypertable_schema = 'public' AND c.hypertable_name = 'dhan_trade_packets'
+            ORDER BY c.range_start DESC
+            LIMIT {0}
+            """;
+        return await _db.Database.SqlQueryRaw<DateOnly>(sql, Math.Clamp(max, 1, 400)).ToListAsync(cancellationToken);
     }
 
     /// <summary>
