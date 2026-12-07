@@ -31,3 +31,125 @@
   align-items: center;
 }
 .funds-page .funds-picks { list-style: none; padding-left: 0; }
+
+/* Start here (/funds): one question a screen, big buttons and big type, for
+   someone new to money; then the plan, which prints on its own. */
+.sh-card {
+  display: grid;
+  gap: 16px;
+  max-width: 760px;
+  padding: 22px 24px;
+  margin-bottom: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.sh-step { margin: 0; font-size: 13px; color: var(--text-3); }
+.sh-q { margin: 0; font-size: 22px; line-height: 1.35; font-weight: 650; color: var(--text); }
+.sh-help { margin: 0; font-size: 15px; line-height: 1.5; color: var(--text-2); }
+.sh-warn { color: var(--warn); }
+.sh-text { margin: 0; font-size: 15px; line-height: 1.6; color: var(--text); }
+.sh-line { margin: 0; font-size: 17px; line-height: 1.55; font-weight: 600; color: var(--text); }
+.sh-muted { margin: 0; font-size: 13px; line-height: 1.5; color: var(--text-3); }
+.sh-saves { margin: 0; font-size: 18px; font-weight: 600; color: var(--pos); }
+.sh-form { display: grid; gap: 14px; }
+.sh-amount-field { display: flex; align-items: center; gap: 8px; max-width: 340px; }
+.sh-rupee { font-size: 22px; color: var(--text-2); }
+.sh-amount { font-size: 22px; height: 54px; padding: 0 14px; flex: 1; min-width: 0; }
+.sh-choices { display: grid; gap: 10px; }
+.sh-choice {
+  display: grid;
+  gap: 3px;
+  min-height: 60px;
+  padding: 14px 18px;
+  text-align: left;
+  font: inherit;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+  background: var(--surface2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.sh-choice:hover { border-color: var(--line-hover); background: var(--surface3); }
+.sh-choice:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.sh-choice[aria-pressed='true'] { border-color: var(--brand); background: var(--brand-soft); }
+.sh-choice small { font-size: 14px; font-weight: 400; color: var(--text-2); }
+.sh-nav { display: flex; flex-wrap: wrap; gap: 10px; }
+.sh-btn { min-height: 48px; padding: 8px 22px; font-size: 16px; white-space: normal; }
+
+.sh-plan { gap: 18px; }
+.sh-plan h3 { margin: 6px 0 0; font-size: 18px; font-weight: 650; color: var(--text); }
+.sh-plan h4 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); }
+.sh-lines {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 14px 16px 14px 34px;
+  font-size: 17px;
+  line-height: 1.5;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface2);
+  border-radius: var(--radius);
+}
+.sh-list { display: grid; gap: 6px; margin: 0; padding-left: 22px; font-size: 15px; line-height: 1.55; color: var(--text); }
+.sh-type { display: grid; gap: 14px; padding-top: 16px; border-top: 1px solid var(--line); }
+.sh-block { display: grid; gap: 8px; }
+.sh-rule { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-2); }
+.sh-table td, .sh-table th { font-size: 14px; }
+.sh-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--pos);
+  background: var(--pos-soft);
+  border-radius: 999px;
+}
+.sh-foot { margin: 0; font-size: 12.5px; color: var(--text-3); }
+
+@media (max-width: 640px) {
+  .sh-card { padding: 16px; }
+  .sh-q { font-size: 19px; }
+  .sh-lines { font-size: 16px; padding-left: 28px; }
+  .sh-nav .sh-btn { flex: 1 1 auto; }
+}
+
+/* Printing the plan prints the plan alone, dark on white. */
+@media print {
+  body * { visibility: hidden; }
+  .sh-print, .sh-print * { visibility: visible; }
+  .sh-print { position: absolute; left: 0; top: 0; width: 100%; }
+  .sh-print .sh-noprint { display: none !important; }
+  .sh-print, .sh-print * {
+    color: #111 !important;
+    background: transparent !important;
+    border-color: #bbb !important;
+    box-shadow: none !important;
+  }
+  .sh-print .sh-card { max-width: none; border: none; padding: 0; }
+  .sh-print .sh-lines { border: 1px solid #bbb; }
+  .sh-print a { text-decoration: none; }
+  .sh-type { break-inside: avoid-page; }
+}
+
+/* More tools (/funds/tools): one big link a tool. */
+.funds-tools { display: grid; gap: 10px; max-width: 760px; margin: 0 0 16px; padding: 0; list-style: none; }
+.funds-tool {
+  display: grid;
+  gap: 4px;
+  padding: 16px 18px;
+  color: var(--text);
+  text-decoration: none;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.funds-tool:hover { border-color: var(--line-hover); background: var(--surface2); }
+.funds-tool b { font-size: 16px; font-weight: 650; }
+.funds-tool span { font-size: 14px; line-height: 1.5; color: var(--text-2); }

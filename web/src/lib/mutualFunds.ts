@@ -952,6 +952,64 @@ export interface NavJump {
   note: string
 }
 
+/** GET api/MutualFunds/types: every fund type and its median direct growth fund's past figures. */
+export interface MutualFundTypes {
+  asOf: string | null
+  computedUtc: string | null
+  types: MutualFundType[]
+  notes: string[]
+}
+
+/** One SEBI category however AMFI spells it, or the index funds by the index they track (FundTypes.cs). */
+export interface MutualFundType {
+  id: string
+  name: string
+  family: 'debt' | 'hybrid' | 'equity' | 'other'
+  forBeginners: boolean
+  stats: MutualFundTypeStats | null
+}
+
+/** Percents; null when not known. The worst fall is negative. */
+export interface MutualFundTypeStats {
+  funds: number
+  median1yPct: number | null
+  funds1y: number
+  median3yPct: number | null
+  funds3y: number
+  median5yPct: number | null
+  funds5y: number
+  median10yPct: number | null
+  funds10y: number
+  quartile1_5yPct: number | null
+  quartile3_5yPct: number | null
+  medianVolatilityPct: number | null
+  worstFallPct: number | null
+  worstFallFunds: number
+  worstFallFrom: string
+  worstFallAliveBefore: string
+}
+
+/** GET api/MutualFunds/types/{id}/funds: a type's funds by the one fixed rule the answer states. */
+export interface MutualFundTypeFunds {
+  typeId: string
+  asOf: string | null
+  rule: string
+  funds: number
+  matching: number
+  rows: MutualFundTypeFund[]
+}
+
+export interface MutualFundTypeFund {
+  schemeCode: number
+  schemeName: string
+  amc: string
+  terPct: number | null
+  terDate: string | null
+  return5yPct: number | null
+  firstNavDate: string
+  ageYears: number
+}
+
 export interface MutualFundNavResponse {
   scheme: MutualFundScheme
   from: string | null

@@ -2600,6 +2600,8 @@ import type {
   MutualFundReport,
   MutualFundScheme,
   MutualFundSummaryResponse,
+  MutualFundTypeFunds,
+  MutualFundTypes,
 } from './mutualFunds'
 
 /** A 400 or 404 is the API's answer about the request itself (an unknown scheme, a bad list): asking again changes nothing. */
@@ -2694,6 +2696,30 @@ export function useMutualFundExplore(query: string) {
     queryFn: () => api.get<MutualFundExplore>(`/api/MutualFunds/explore?${query}`),
     placeholderData: keepPreviousData,
     staleTime: 5 * 60_000,
+    retry: retryUnlessRefused,
+  })
+}
+
+/**
+ * Every fund type with its median direct growth fund's past figures (the
+ * nightly ranking's): what Start here and Fund types read. Once a night.
+ */
+export function useMutualFundTypes() {
+  return useQuery({
+    queryKey: ['mutualFunds', 'types'],
+    queryFn: () => api.get<MutualFundTypes>('/api/MutualFunds/types'),
+    staleTime: 10 * 60_000,
+    retry: retryUnlessRefused,
+  })
+}
+
+/** A fund type's funds by the API's one fixed rule (direct, growth, 5 years old, lowest yearly cost first). */
+export function useMutualFundTypeFunds(typeId: string | null, take = 3) {
+  return useQuery({
+    queryKey: ['mutualFunds', 'typeFunds', typeId, take],
+    queryFn: () => api.get<MutualFundTypeFunds>(`/api/MutualFunds/types/${encodeURIComponent(typeId ?? '')}/funds?take=${take}`),
+    enabled: !!typeId,
+    staleTime: 10 * 60_000,
     retry: retryUnlessRefused,
   })
 }

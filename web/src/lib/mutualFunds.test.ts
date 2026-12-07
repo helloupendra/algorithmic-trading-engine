@@ -628,7 +628,7 @@ describe('the written summary', () => {
 
 describe("the mutual fund pages' own words", () => {
   const sources = import.meta.glob(
-    ['../pages/data/MutualFund*.tsx', '../pages/funds/*.tsx', '!../pages/funds/*.test.tsx', './mutualFunds.ts', './fundCalc.ts'],
+    ['../pages/data/MutualFund*.tsx', '../pages/funds/*.tsx', '!../pages/funds/*.test.tsx', './mutualFunds.ts', './fundCalc.ts', './startHere.ts', './startHereText.ts'],
     {
       query: '?raw',
       import: 'default',
@@ -656,7 +656,8 @@ describe("the mutual fund pages' own words", () => {
   it('reads the files it means to', () => {
     const files = Object.keys(sources)
     expect(files.filter((f) => f.includes('pages/data/MutualFund')).length).toBe(1)
-    expect(files.filter((f) => f.includes('pages/funds/')).length).toBe(5)
+    expect(files.filter((f) => f.includes('pages/funds/')).length).toBe(7)
+    expect(files.filter((f) => f.includes('startHere')).length).toBe(2)
     const all = Object.values(sources).flatMap(uiText).join('\n')
     // A scanner that stopped finding text would pass vacuously.
     expect(all).toContain('Trailing returns')
@@ -666,6 +667,7 @@ describe("the mutual fund pages' own words", () => {
     expect(all).toContain('Past 10-year return')
     expect(all).toContain('Assumed rate, % a year')
     expect(all).toContain('subject to market risks')
+    expect(all).toContain('What can go wrong')
   })
 
   it('catches a planted word, so the scan is not vacuous', () => {

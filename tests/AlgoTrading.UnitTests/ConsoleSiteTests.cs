@@ -77,6 +77,8 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
     [InlineData("/portfolio")]
     [InlineData("/funds")]
     [InlineData("/funds/calculators")]
+    [InlineData("/funds/explore")]
+    [InlineData("/funds/tools")]
     [InlineData("/ai/assistant")]
     [InlineData("/today")]
     [InlineData("/admin/users")]

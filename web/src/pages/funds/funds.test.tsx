@@ -7,6 +7,8 @@ import { describe, expect, it } from 'vitest'
 import { exploreQuery, readExploreState, type MutualFundExplore, type MutualFundNavResponse } from '../../lib/mutualFunds'
 import { FundsCalculatorsPage } from './FundsCalculatorsPage'
 import { FundsExplorerPage } from './FundsExplorerPage'
+import { FundsToolsPage } from './FundsToolsPage'
+import { StartHerePage } from './StartHerePage'
 import { MF_NOT_ADVICE_LINE, MF_RISK_LINE } from './FundsDisclaimer'
 
 /** The page as the server renders it, with the API's answers already in the cache. */
@@ -157,6 +159,33 @@ describe('the Mutual funds pages', () => {
     expect(html).toContain('Budget: what a month leaves')
     expect(html).toContain(MF_RISK_LINE)
     expect(html).toContain(MF_NOT_ADVICE_LINE)
+  })
+
+  it('opens Start here on its first question, in English, with both legal lines', () => {
+    const html = render('/funds', '/funds', <StartHerePage />, () => {})
+    expect(html).toContain('Start here')
+    expect(html).toContain('Question 1 of 5')
+    expect(html).toContain('How much money comes into your bank each month?')
+    expect(html).toContain('aria-pressed="true">English</button>')
+    expect(html).toContain('Hinglish')
+    expect(html).toContain('Next</button>')
+    expect(html).not.toContain('Back</button>')
+    expect(html).toContain(MF_RISK_LINE)
+    expect(html).toContain(MF_NOT_ADVICE_LINE)
+  })
+
+  it('does not ask its questions at an old explorer address', () => {
+    expect(render('/funds?search=nifty', '/funds', <StartHerePage />, () => {})).not.toContain('Question 1 of 5')
+  })
+
+  it('lists the other tools, each one a link', () => {
+    const html = render('/funds/tools', '/funds/tools', <FundsToolsPage />, () => {})
+    expect(html).toContain('href="/funds"')
+    expect(html).toContain('href="/funds/explore"')
+    expect(html).toContain('href="/funds/calculators"')
+    expect(html).toContain('href="/funds/calculators#goal"')
+    expect(html).toContain('href="/funds/calculators#budget"')
+    expect(html).toContain(MF_RISK_LINE)
   })
 
   it('asks for a scheme before anything is worked out', () => {

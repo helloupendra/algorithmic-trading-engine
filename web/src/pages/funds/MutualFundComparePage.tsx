@@ -118,7 +118,7 @@ export function MutualFundComparePage() {
       <header className="page__header">
         <div>
           <p className="mf-crumb">
-            <Link to="/funds">Mutual funds</Link> / compare
+            <Link to="/funds/tools">More tools</Link> / compare
           </p>
           <h1 className="page__title">Compare funds</h1>
           <p className="page__subtitle">
@@ -138,7 +138,7 @@ export function MutualFundComparePage() {
         <Panel>
           <p className="empty">
             {codes.length === 0 ? 'No schemes picked yet.' : `Scheme ${codes[0]} is picked; one more is needed.`} Tick{' '}
-            {MF_COMPARE_MIN} to {MF_COMPARE_MAX} schemes in <Link to="/funds">Explore</Link> and press Compare.
+            {MF_COMPARE_MIN} to {MF_COMPARE_MAX} schemes in <Link to="/funds/explore">the list of all funds</Link> and press Compare.
           </p>
         </Panel>
       ) : (

@@ -64,6 +64,8 @@ const MutualFundReportPage = lazy(() => import('./pages/funds/MutualFundReportPa
 const MutualFundComparePage = lazy(() => import('./pages/funds/MutualFundComparePage').then((m) => ({ default: m.MutualFundComparePage })))
 const FundsExplorerPage = lazy(() => import('./pages/funds/FundsExplorerPage').then((m) => ({ default: m.FundsExplorerPage })))
 const FundsCalculatorsPage = lazy(() => import('./pages/funds/FundsCalculatorsPage').then((m) => ({ default: m.FundsCalculatorsPage })))
+const StartHerePage = lazy(() => import('./pages/funds/StartHerePage').then((m) => ({ default: m.StartHerePage })))
+const FundsToolsPage = lazy(() => import('./pages/funds/FundsToolsPage').then((m) => ({ default: m.FundsToolsPage })))
 const ReplayPage = lazy(() => import('./pages/data/ReplayPage').then((m) => ({ default: m.ReplayPage })))
 const NotebookPage = lazy(() => import('./pages/notebook/NotebookPage').then((m) => ({ default: m.NotebookPage })))
 const WhiteboardPage = lazy(() => import('./pages/notebook/WhiteboardPage').then((m) => ({ default: m.WhiteboardPage })))
@@ -189,10 +191,13 @@ export default function App() {
                   {/* Every user's own demat and broker accounts, read-only; the API answers for the caller alone. */}
                   <Route path="/portfolio" element={<PortfolioPage />} />
 
-                  {/* Mutual funds, for every account: AMFI's schemes, a scheme's report, a comparison and the
-                      calculators; facts only (docs/modules/mutual_funds_module.md). Compare and calculators come
-                      before :code so neither is read as a scheme code. */}
-                  <Route path="/funds" element={<FundsExplorerPage />} />
+                  {/* Mutual funds, for every account: Start here first (five questions and a plan for someone
+                      new to money), then the tools: AMFI's schemes, a scheme's report, a comparison and the
+                      calculators; facts and education only (docs/modules/mutual_funds_module.md). The named pages
+                      come before :code so none is read as a scheme code. */}
+                  <Route path="/funds" element={<StartHerePage />} />
+                  <Route path="/funds/tools" element={<FundsToolsPage />} />
+                  <Route path="/funds/explore" element={<FundsExplorerPage />} />
                   <Route path="/funds/compare" element={<MutualFundComparePage />} />
                   <Route path="/funds/calculators" element={<FundsCalculatorsPage />} />
                   <Route path="/funds/:code" element={<MutualFundReportPage />} />

@@ -36,9 +36,13 @@ Phase 2 (the fund report):
 - `MutualFundReports` (reads) and `MutualFundReportBuilder` (builds);
 - `src/AlgoTrading.Api/Services/MutualFunds/MutualFundSummaryWriter.cs`: the
   written summary;
+- `FundTypes.cs` and `FundTypeFigures.cs`: the fund types (SEBI's categories
+  however AMFI spells them, the index funds by what they track) and each
+  type's past figures; `MutualFundTypesService`: their reads;
 - console: the **Mutual funds** workspace for every signed-in person (below):
-  the explorer at `/funds`, the report at `/funds/{code}`, the comparison at
-  `/funds/compare?codes=` and the calculators at `/funds/calculators`.
+  Start here at `/funds`, the explorer at `/funds/explore`, the report at
+  `/funds/{code}`, the comparison at `/funds/compare?codes=` and the
+  calculators at `/funds/calculators`.
 
 ## Sources
 
@@ -157,6 +161,18 @@ the parser finds the totals by their headers in either layout.
 `Return1y/3y/5y` (fractions), `Rank1y/3y/5y`, `Peers1y/3y/5y`, `ComputedUtc`.
 Replaced by each run; not a time series.
 
+`mf_type_stats` (since 8 Dec 2026): one row per fund type with figures, the
+median direct growth fund of the type: `TypeId`, `AsOfDate`, `Funds`,
+`Median1y/3y/5y/10y` with the funds behind each, `Quartile1_5y` and
+`Quartile3_5y` (the 25th and 75th percentile of the 5-year return),
+`MedianVolatility`, `WorstFall` (the median of each fund's largest fall from a
+high since `WorstFallFrom`, 1 Jan 2016, counting only the `WorstFallFunds`
+funds with a NAV before `WorstFallAliveBefore`, 1 Jul 2019, so that every one
+went through March 2020), `ComputedUtc`. Fractions. Written by the stats job in
+the same run and transaction as `mf_scheme_stats`, from the same checked NAVs
+(NAV jumps taken out); replaced each run. A percentile is Excel's
+PERCENTILE.INC (linear between the two nearest funds).
+
 The jobs' state is in `system_settings`, one small key each
 (`mutualfunds.analytics.benchmarks`, `.benchmarks.history`, `.ter`, `.stats`,
 `.requested`), since a value may not exceed 2,000 characters.
@@ -181,6 +197,8 @@ are admin-only.
 | `GET api/MutualFunds/{code}/report?asOf=` | The fund report (below), to the scheme's last NAV on or before `asOf` (its last NAV when left out). 404 `{message}` for an unknown scheme or one with no NAV by then. |
 | `GET api/MutualFunds/{code}/report/summary?asOf=` | The report's written summary, or the reason there is none. Slow the first time (a model call); the page loads it after the report. A Viewer gets only a kept one. |
 | `GET api/MutualFunds/compare?codes=a,b,c,d` | 2 to 4 schemes' reports, all ending on the newest NAV day every one of them has. 400 for a bad list, 404 for an unknown code. |
+| `GET api/MutualFunds/types` | Every fund type (id, plain name, family, whether it is for a beginner) with its past figures from `mf_type_stats` (null until the stats job has run), and notes on what the figures are. See [Fund types](#fund-types). |
+| `GET api/MutualFunds/types/{id}/funds?take=3` | A type's funds by one fixed rule, the same for every type: direct plan, growth, at least 5 years of NAVs, lowest TER first (unknown TER last), then name and code. With the rule in words, the type's direct growth funds and how many meet the rule. `take` 1 to 5 (400 otherwise); 404 for an unknown type. |
 | `POST api/MutualFunds/analytics/{job}` | `benchmarks`, `ter` or `stats`: run that job at the service's next look outside market hours. Admin-only. |
 
 `coverage` also carries `analytics`: the benchmarks stored (rows, range,
@@ -519,6 +537,28 @@ table; the calculators say it above the result.
   all 2,518 days; the TER sync read 62,774 rows; a warm report took 50–90 ms and
   four compared 0.4–0.65 s.
 
+### Fund types
+
+AMFI writes a scheme's category as its section line, and the words changed:
+SEBI's 2017 categorisation ("Income/Debt Oriented Schemes - Short Term Fund"
+before, "Debt Scheme - Short Duration Fund" after) and AMFI's 2026 sections
+("Index Funds - Equity Funds", "Exchange Traded Funds (ETFs) - Other ETF").
+`FundTypes.Of(category, schemeName)` reads either spelling to one type with a
+plain name, in four families (debt, hybrid, equity, other). Index funds and the
+"other" ETFs are split by what the scheme's name says it tracks: the Nifty 50
+itself (a name with "Nifty 50" and none of next, equal, value, quality, alpha,
+low (volatility), momentum, enhanced, shariah or arbitrage), another share
+index, or a bond index (gilt, SDL, G-Sec, CRISIL-IBX, bond, AAA, T-bill and so
+on). "SBI Nifty Index Fund" says no "50", so it is an other-index fund. Close
+ended, interval and life-cycle schemes, and the pre-2017 categories nobody can
+buy into any more, are kept but marked not for a beginner. Every category in
+`mf_schemes` on 7 Dec 2026 (118 section lines) has a type;
+`MutualFundTypesTests` holds the list.
+
+The type's figures are the median of its direct growth funds; a fund counts for
+a period when it has the whole period, so the 10-year median rests on fewer
+funds than the 1-year one and says how many.
+
 ## The Mutual funds workspace (console)
 
 Since 7 Dec 2026 the console has a **Mutual funds** workspace for every
@@ -529,10 +569,42 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 
 | Page | URL | What it shows |
 | --- | --- | --- |
-| Explore | `/funds` | The explorer: search, category, plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Each row: past 1, 3, 5 and 10-year returns with the place among peers, volatility, TER and the latest NAV. Opens sorted by name. Ticks pick 2 to 4 schemes to compare. |
-| A scheme's report | `/funds/{code}` | The fund report (above); a growth option links to the calculators with the scheme picked. Lit as Explore in the tab strip. |
+| Start here | `/funds` | The first screen, for someone new to money: five questions, one a screen, with big buttons and a Back button (income, spending, emergency money, when the money is needed, what the reader would do if ₹1,00,000 showed ₹70,000), then a printable plan. English or Hinglish (the words in `web/src/lib/startHereText.ts`; the choice kept in the browser). The rule and the table are in `web/src/lib/startHere.ts` (below). |
+| More tools | `/funds/tools` | One link each to the explorer, compare, the calculators, the goal and the budget. |
+| Explore | `/funds/explore` | The explorer: search, category, plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Each row: past 1, 3, 5 and 10-year returns with the place among peers, volatility, TER and the latest NAV. Opens sorted by name. Ticks pick 2 to 4 schemes to compare. |
+| A scheme's report | `/funds/{code}` | The fund report (above); a growth option links to the calculators with the scheme picked. Lit as More tools in the tab strip, like Explore, Compare and the calculators. |
 | Compare | `/funds/compare?codes=` | 2 to 4 reports side by side, in the order of the address. |
 | Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. A goal calculator: the monthly SIP a target needs in so many years at a yearly rate the reader assumes, with the same at 2 points either side. A budget helper: take-home pay less the month's expenses. |
+
+How Start here works it out, the same for every reader:
+- left = income − spending, to ₹100; nothing left, or under ₹100 to put in,
+  ends on a kind screen with four first steps;
+- 20% of it stays in the bank, 80% goes into funds;
+- emergency money is 6 months of spending: "none" counts as ₹0 kept aside,
+  "some" as 3 months, "6 months or more" as there already. Until it is there,
+  half goes to a liquid fund for it (with the months it takes) and half to the
+  goal's type, then the full amount to the goal's type; once there, all of it;
+- a goal within a year: everything in one liquid fund line;
+- the type: within a year, liquid; 1 to 3 years, short duration; 3 to 5 years,
+  conservative hybrid for a reader who would take the money out after a fall,
+  balanced advantage otherwise; 5 years or more, balanced advantage for that
+  reader, a Nifty 50 index fund otherwise. Built on AMFI's investor education
+  (mutualfundssahihai.com) and SEBI's categorisation circular of 6 Oct 2017;
+- under each type: three funds by the fixed rule of
+  `GET api/MutualFunds/types/{id}/funds`, why the type fits, what can go wrong
+  with its median fund's largest fall in rupees (₹1,00,000 → ₹62,100 for a
+  fall of 37.9%), and how the type did (median 5 and 10 years, largest fall);
+- what the goal's money could grow to in 1, 2, 4 or 10 years (one per answer
+  to question 4), at the type's median 10-year return for 10 years and 5-year
+  return otherwise, compounded monthly as the goal calculator does, counting
+  the half amount until the emergency money is there and the full one after;
+  rounded to ₹1,000 and called past, not promised;
+- every amount rounded to ₹100. The strongest wording is "fits you";
+  `startHere.test.ts` runs all 36 answers and the 12 type combinations, and
+  `startHereText.test.ts` checks the two languages have the same keys.
+
+An old explorer address (`/funds?search=…`, `category`, `plan`, `option`,
+`sort`, `dir`, `page`) opens `/funds/explore` with the same words.
 
 How the calculators count: the NAVs are first checked for jumps that are not
 market moves, as every return is ([NAV jumps](#nav-jumps-that-are-not-market-moves)).
@@ -545,8 +617,9 @@ start day is worked out in the browser. The goal calculator compounds the
 assumed yearly rate monthly as (1 + rate)^(1/12) − 1, each instalment at the
 start of its month. The budget helper stores nothing.
 
-The legal line, held on every page that shows a fund (`FundsDisclaimer`: the
-explorer, a report, a comparison, the calculators and Data → Fund data):
+The legal line, held on every page that shows a fund (`FundsDisclaimer`:
+Start here, More tools, the explorer, a report, a comparison, the calculators
+and Data → Fund data):
 
 > Mutual fund investments are subject to market risks, read all scheme related
 > documents carefully.
@@ -559,8 +632,8 @@ or allocation; a return is always labelled past; a place among peers is a fact
 about a stated past return; the goal's rate is the reader's assumption, never
 a forecast; the budget says what is left, never what to do with it.
 `mutualFunds.test.ts` scans every page's visible words for ranking and advice
-words, and `funds.test.tsx` renders the explorer and the calculators with both
-legal lines.
+words, and `funds.test.tsx` renders Start here, More tools, the explorer and
+the calculators with both legal lines.
 
 The old addresses `/data/mutual-funds/{code}` and
 `/data/mutual-funds/compare` redirect to `/funds/...`.

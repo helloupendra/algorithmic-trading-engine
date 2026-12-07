@@ -369,47 +369,47 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
     ],
   },
   {
-    // Mutual funds for every signed-in person (owner, 7 Dec 2026): AMFI's
-    // schemes to explore and compare, each scheme's report, and calculators
-    // on real NAVs. Facts and arithmetic only, never advice: nothing here
-    // picks, rates or recommends a fund. No grant: the reads are open to
-    // every account; collecting the NAVs stays an admin's (Data tab).
+    // Mutual funds for every signed-in person (owner, 7 Dec 2026). Start here
+    // first (8 Dec): five questions and a plan for someone new to money, by
+    // fixed rules built on AMFI's and SEBI's investor education. The tools
+    // behind it (the explorer, a scheme's report, compare, the calculators)
+    // are one tab, More tools, so the first thing anyone sees is the simple
+    // one. Facts and education only, never advice: nothing here picks, rates
+    // or recommends a fund. No grant: the reads are open to every account;
+    // collecting the NAVs stays an admin's (Data tab).
     key: 'funds',
     label: 'Mutual funds',
     home: '/funds',
-    description: "AMFI's schemes: explore, compare, read a scheme's report and work out a SIP on past NAVs.",
+    description: 'Start here: which kind of mutual fund fits your money and how much to put in, then the tools to explore funds.',
     icon: IconLayers,
     tabs: [
       {
-        key: 'explore',
-        label: 'Explore',
+        key: 'start',
+        label: 'Start here',
         home: '/funds',
         pages: [
           {
-            label: 'Explore',
+            label: 'Start here',
             to: '/funds',
             exact: true,
-            // A scheme's report (/funds/120716) belongs to the explorer it is opened from.
-            owns: ['/funds/'],
-            keywords: ['mutual funds', 'mf', 'schemes', 'nav', 'amfi', 'fund report', 'category', 'direct', 'regular', 'ter'],
+            keywords: ['mutual funds', 'mf', 'beginner', 'which fund', 'plan', 'sip', 'how much', 'emergency fund', 'hinglish'],
           },
         ],
       },
       {
-        key: 'compare',
-        label: 'Compare',
-        home: '/funds/compare',
-        pages: [{ label: 'Compare', to: '/funds/compare', keywords: ['compare funds', 'side by side', 'mutual funds'] }],
-      },
-      {
-        key: 'calculators',
-        label: 'Calculators',
-        home: '/funds/calculators',
+        key: 'tools',
+        label: 'More tools',
+        home: '/funds/tools',
         pages: [
           {
-            label: 'Calculators',
-            to: '/funds/calculators',
-            keywords: ['sip calculator', 'lump sum', 'goal', 'budget', 'xirr', 'mutual funds'],
+            label: 'More tools',
+            to: '/funds/tools',
+            // The tools it opens, and a scheme's report (/funds/120716), are under this tab.
+            owns: ['/funds/explore', '/funds/compare', '/funds/calculators', '/funds/'],
+            keywords: [
+              'explore', 'schemes', 'nav', 'amfi', 'fund report', 'category', 'direct', 'regular', 'ter', 'compare funds', 'side by side',
+              'sip calculator', 'lump sum', 'goal', 'budget', 'xirr', 'mutual funds',
+            ],
           },
         ],
       },

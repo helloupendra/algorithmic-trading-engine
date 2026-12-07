@@ -12,8 +12,8 @@
  * mutualFunds.test.ts scans this page's words.
  */
 
-import { useMemo, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { useEffect, useMemo, useState } from 'react'
+import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useMutualFundNavs, useMutualFundSchemes } from '../../lib/queries'
 import { formatInrSigned, formatInrWhole, formatNumber } from '../../lib/format'
 import { useDebounced } from '../../lib/useDebounced'
@@ -483,12 +483,18 @@ function BudgetHelper() {
 }
 
 export function FundsCalculatorsPage() {
+  // More tools links to a panel (#goal, #budget): the router does not scroll to it, so this does once the page is drawn.
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
+  }, [hash])
+
   return (
     <div className="page data-page funds-page">
       <header className="page__header">
         <div>
           <p className="mf-crumb">
-            <Link to="/funds">Mutual funds</Link> / calculators
+            <Link to="/funds/tools">More tools</Link> / calculators
           </p>
           <h1 className="page__title">Calculators</h1>
           <p className="page__subtitle">
@@ -499,8 +505,12 @@ export function FundsCalculatorsPage() {
       </header>
 
       <PastNavCalculator />
-      <GoalCalculator />
-      <BudgetHelper />
+      <div id="goal">
+        <GoalCalculator />
+      </div>
+      <div id="budget">
+        <BudgetHelper />
+      </div>
 
       <FundsDisclaimer />
     </div>

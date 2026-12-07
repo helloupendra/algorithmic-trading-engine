@@ -1,5 +1,5 @@
 /**
- * Mutual funds → Explore (/funds): every active growth and IDCW scheme AMFI
+ * Mutual funds → More tools → Explore (/funds/explore): every active growth and IDCW scheme AMFI
  * lists, with its past returns, its place in its category, its volatility,
  * its TER and its latest NAV, from the nightly ranking
  * (GET api/MutualFunds/explore). Search, filters, sort and page live in the

@@ -729,7 +729,7 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
       <header className="page__header">
         <div>
           <p className="mf-crumb">
-            <Link to="/funds">Mutual funds</Link> / fund report
+            <Link to="/funds/explore">All funds</Link> / fund report
           </p>
           <h1 className="page__title">{s.schemeName}</h1>
           <p className="page__subtitle">
@@ -787,10 +787,10 @@ export function MutualFundReportPage() {
     return (
       <div className="page data-page">
         <p className="mf-crumb">
-          <Link to="/funds">Mutual funds</Link> / fund report
+          <Link to="/funds/explore">All funds</Link> / fund report
         </p>
         <p className="empty">
-          &ldquo;{raw}&rdquo; is not a scheme code. Search a scheme in <Link to="/funds">Mutual funds</Link> to open its report.
+          &ldquo;{raw}&rdquo; is not a scheme code. Search a scheme in <Link to="/funds/explore">the list of all funds</Link> to open its report.
         </p>
       </div>
     )
@@ -802,7 +802,7 @@ export function MutualFundReportPage() {
         <header className="page__header">
           <div>
             <p className="mf-crumb">
-              <Link to="/funds">Mutual funds</Link> / fund report
+              <Link to="/funds/explore">All funds</Link> / fund report
             </p>
             <h1 className="page__title">Scheme {code}</h1>
           </div>
