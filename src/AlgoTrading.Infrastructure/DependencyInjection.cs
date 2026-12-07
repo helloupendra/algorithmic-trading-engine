@@ -257,6 +257,7 @@ public static class DependencyInjection
         // greeks on the parity forward, filled as captures land and backfilled
         // from the recorded days a little at a time outside market hours.
         services.AddScoped<Services.ChainMetrics.OptionChainMinuteWriter>();
+        services.AddScoped<Services.ChainMetrics.ChainMetricsReader>();
         services.AddSingleton<Services.ChainMetrics.OptionChainMetricsState>();
         services.AddHostedService<Services.ChainMetrics.OptionChainMetricsService>();
 
