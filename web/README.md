@@ -104,8 +104,9 @@ src/
 ├── pages/
 │   ├── LoginPage.tsx
 │   ├── desk/              The Desk (/desk)
-│   ├── markets/           Markets: the chart with its structure layer, the option
-│   │                      chain (chain · OI history · levels), movers by source
+│   ├── markets/           Markets: the chart with its structure layer, the NIFTY
+│   │                      future's footprint, the option chain (chain · OI
+│   │                      history · levels), movers by source
 │   ├── system/            System: Health (overview · checkups), Log, People
 │   ├── data/              Data (coverage, feeds, historical, instruments) and the
 │   │                      market pages not yet moved under markets/

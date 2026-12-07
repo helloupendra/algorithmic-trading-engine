@@ -34,7 +34,7 @@ holiday, with an active data plan) unless it says otherwise.
 | Technical Data (₹999 plan) and Company Info | **Built** 2026-12-03. `GET /api/Dhan/technical` works whenever Dhan is signed in; the daily indicator cross-check is off until `DHAN_TECHNICAL_ENABLED`, the weekly Company Info snapshot until `DHAN_COMPANY_INFO_ENABLED`. Both answers were read live on 3 Dec 2026 and the parsers are pinned to them. See [Technical data and company info](#technical-data-and-company-info). |
 | Closing auction recorder (CAS Live Feed, ₹999 plan) | **Built** 2026-12-02, off until `DHAN_CAS_ENABLED=true`. Parser tested against Dhan's documented layout only: the auction starts on 7 Dec 2026, so nothing could be recorded before it. See [Closing auction](#closing-auction-cas-live-feed). |
 | 200-level depth recorder (Full Market Depth, ₹999 plan): the NIFTY near-month future all session | **Built** 2026-12-03, off until `DHAN_DEPTH200_ENABLED=true`. Subscribe and packet layout checked on the socket on 3 Dec 2026 (market closed); the session's update rate not seen yet. See [200-level depth](#200-level-depth-full-market-depth). |
-| Trades recorder for the footprint (live market feed, Full mode): every trade-bearing packet of the NIFTY near-month future, unconflated, all session | **Built** 2026-12-07, off until `DHAN_TRADES_ENABLED=true`. Packets read with the live feed's own decoders; tested against built packets only, no session recorded yet, so the trade rate and how often Dhan merges several trades into one packet are not known. See [NIFTY future trades for the footprint](#nifty-future-trades-for-the-footprint). |
+| Trades recorder for the footprint (live market feed, Full mode): every trade-bearing packet of the NIFTY near-month future, unconflated, all session | **Built** 2026-12-07, off until `DHAN_TRADES_ENABLED=true`. Packets read with the live feed's own decoders; tested against built packets only, no session recorded yet, so the trade rate and how often Dhan merges several trades into one packet are not known. Markets → Footprint draws it (`GET /api/Dhan/trades/footprint`, built 2026-12-07). See [NIFTY future trades for the footprint](#nifty-future-trades-for-the-footprint) and [Footprint chart](#footprint-chart). |
 | F&O stock option chains (near month, ATM±10), and their contracts' 1-minute bars with OI after the close | **Built** 2026-12-03, off until `DHAN_STOCK_CHAINS_ENABLED=true`. The request and answer shapes were checked against the live API on 3 Dec 2026 (market closed); no session recorded yet. See [F&O stock option chains](#fo-stock-option-chains). |
 | US stocks at night (Global Stocks Live Feed): about twenty US listings as minute bars, and the morning's overnight line | **Built** 2026-12-04, off until `DHAN_GLOBAL_ENABLED=true`. Subscribe, packet layout and trade-time encoding read on the socket on 4 Dec 2026 during the US session. Dhan lists none of the five Indian ADRs. See [US stocks at night](#us-stocks-at-night-global-stocks-live-feed). |
 | Orders | Not built |
@@ -1597,20 +1597,26 @@ For a bar of one instrument, read its rows in `ReceivedUtc`, `Seq` order
 1. **Volume and price.** Place `VolumeDelta` at `LastPricePaise`. Rows with an empty
    `VolumeDelta` (snapshots, restarts) place nothing: their volume is the day's total
    at that moment, not this bar's.
-2. **The quote rule** (Lee and Ready): compare the price with the quote the trades met,
+2. **The quote rule**: compare the price with the quote the trades met,
    `PriorBidPaise` and `PriorAskPaise`.
    - At or above the prior ask: **buyer-initiated** (a buy order took the offer).
    - At or below the prior bid: **seller-initiated** (a sell order hit the bid).
-   - Between them: above the midpoint a buy, below it a sell; at the midpoint, the
-     tick rule decides.
+   - Between them, the tick rule decides. A price strictly inside the quote the
+     packet before showed means the book changed without a packet in between, so
+     the last price move says more than a midpoint would (the Ellis, Michaely and
+     O'Hara variant of Lee and Ready's rule; the footprint chart uses it).
    The prior quote, not the packet's own bid and ask: those are the book after the
    trade consumed it. The 200-level book from `dhan_depth200_updates` as of just
    before the row's `ReceivedUtc` is the alternative, at the cost of matching two
    sockets' arrival times, which can be out of order by milliseconds; the prior quote
    from this socket is already in order.
-3. **The tick rule**, when there is no prior quote (a Quote packet with no Full packet
-   before it on the connection), or a trade at the midpoint: above the last different
-   traded price a buy, below it a sell.
+3. **The tick rule**, when the price is inside the prior quote, the prior quote is
+   locked or crossed, or there is none (a Quote packet with no Full packet before it
+   on the connection): above the last different traded price a buy, below it a sell,
+   unknown before there is one. A snapshot's last price counts as a traded price.
+4. **The pre-open auction** has no side: a trade whose packet came before the 09:15
+   open, or whose trade time falls in the fifteen minutes before it, matched in a call
+   auction, where nobody crosses a spread.
 
 **The limit, plainly: this footprint is an approximation.** Where a packet carried
 several trades (`VolumeDelta` more than `LastQuantity`), the whole delta is placed at
@@ -1674,6 +1680,8 @@ instrument's batches. A whole session is one chunk.
   volume (`dayVolume`), how much of it has a price (`volumePlaced`, `placedShare`), how
   much came merged (`mergedPackets`, `mergedVolume`, `mergedShare`), trades with no
   delta (`unplacedTrades`), and the table's last 31 days on disk.
+- `GET /api/Dhan/trades/footprint?securityId=&date=&from=&to=&barMinutes=&step=` (admin):
+  the session as footprint bars, built on the server. See [Footprint chart](#footprint-chart).
 - `GET /api/Dhan/trades/range?securityId=&from=&to=&maxRows=` (admin): every row after
   `from` up to `to`, in arrival order, prices in rupees. Defaults: the last instrument
   recorded, the last minute, 5,000 rows (at most 50,000). When `truncated`, read on from
@@ -1730,6 +1738,81 @@ not recorded".
 5. After 15:47, `mergedShare` and `placedShare` in `GET /api/Dhan/trades`: write them
    here, with the packets a second from the minute lines, in place of the estimates.
 6. Two days later, `disk` shows the chunk compressed: put its sizes in the table above.
+
+### Footprint chart
+
+Markets → Footprint (`/markets/footprint`, admins) draws the recorded trades as a
+footprint chart: a column of price rows per bar, the volume sellers started on the
+left of each cell and the volume buyers started on the right, a thin candle beside
+it, and each bar's delta (buying less selling) and volume under it. The server builds
+the bars (`DhanFootprint` in `DhanFootprint.cs`); no raw row reaches the browser.
+
+**How the server reads the rows.** The session's snapshot and trade rows of one
+instrument, from the session's start whatever window is drawn (the tick rule and the
+volume counter need what came before it), in `ReceivedUtc`, `Seq` order, read as
+[How a footprint reads it](#how-a-footprint-reads-it) says. In short:
+
+- A trade row's `VolumeDelta` goes to its price, in the price row of the step chosen.
+  A row is named by its lowest price: ₹1 rows hold 26,012.00 to 26,012.95 in 26,012.
+- Its side: the quote rule, then the tick rule, then unknown; the pre-open auction's
+  trade has none. The response says how much volume each rule decided.
+- A packet whose delta is more than its last trade's quantity is **merged**: the whole
+  delta goes to the last trade's price and side, and is counted (per bar and for the
+  day), so the chart says how much of it is coarse.
+- Bars are IST clock buckets by `ReceivedUtc`: 1, 3, 5 or 15 minutes, starting 09:15,
+  09:20 … for five. The OHLC are the prices that placed volume. The point of control is
+  the row with the most volume (the lowest of a tie). A bar where nothing was placed is
+  left out; the page draws a dashed line where two bars are more than a bar apart.
+- **Volume with no price.** Dhan's cumulative counter says how much traded; the rows
+  place only their deltas. What the counter adds that no row places is `unplaced`: the
+  counter at the session's first packet (`unplacedAtStart`), the jump across a
+  reconnect, the count after a restart, and rows that went to the recorder's file.
+  `placedShare` is placed over placed plus unplaced.
+
+**The endpoint.** `GET /api/Dhan/trades/footprint` (admin). Defaults: today's session,
+the instrument recorded last on it, 5-minute bars, and a price row by bar size (₹0.50
+for 1 minute, ₹1 for 3 and 5, ₹2 for 15). `step` is any price in whole paise up to
+₹100. `from` and `to` instead of `date` draw a window inside one IST day, with exactly
+the bars the whole day gives. Prices in rupees, volumes in units as Dhan sends them:
+
+```
+{ securityId, symbol, session, fromUtc, toUtc, barMinutes, step, tick, asOfUtc, truncated,
+  recorder: { enabled, recordingNow, tradingDay, legs: [{ symbol, securityId, fromIst, untilIst }] },
+  sessions: ["2026-12-07", …], contracts: [{ securityId, symbol, firstUtc, lastUtc, rows }],
+  totals: { volume, placed, placedShare, unplaced, unplacedAtStart, buy, sell, unknown, delta,
+            byQuote, byTick, auction, undecided, packets, mergedPackets, mergedVolume,
+            mergedShare, dayVolume, firstUtc, lastUtc },
+  bars: [{ startUtc, open, high, low, close, volume, buy, sell, unknown, delta, poc,
+           packets, mergedPackets, mergedVolume, levels: [{ price, buy, sell, unknown }] }] }
+```
+
+`tick` is the finest step the day's prices moved by (their greatest common divisor).
+`sessions` lists the days with rows, newest first, from the hypertable's chunks (one a
+UTC day; a session's 09:00–15:47 IST lies inside the UTC day of the same date), so the
+list never decompresses a day. `recorder` is today's plan: `recordingNow` while a leg
+runs. A read takes at most 500,000 rows; past that, `truncated`.
+
+**The page.** Session (the days with rows), contract (only when a session has two: the
+near month's expiry day), bar size, and price row (the tick, then ₹0.50, ₹1, ₹2, ₹5).
+Each half cell is tinted by its share of the bar's busiest cell; the point of control
+is outlined; a **diagonal imbalance** is set in bold: the buying at a price at least 3
+times the selling one row below, or the selling at least 3 times the buying one row
+above, both rows inside the bar (a side against an empty row counts). The price axis
+and the delta, volume and time rows stay in view while the ladder scrolls; the pointer
+shows a row's numbers. While the recorder runs the page asks every 5 seconds and keeps
+the newest bar in view unless the reader has scrolled away; on a trading day before
+the recorder starts, every 30 seconds; a past day, once. Opened on a day with nothing
+recorded and nothing coming (a holiday, or the recorder off), it moves to the newest
+session with rows. Under the chart, a note says what is inferred, with the session's
+numbers: the share of volume the book decided, the share the price move decided, the
+merged share and the volume with no price.
+
+**What it costs.** Each ask reads the session's rows up to now, a range scan on the key
+(about 94 thousand rows a session at the working estimate above), and builds the bars
+in memory: 250 thousand rows into 1-minute bars of ₹0.50 rows took about 0.1 s (a
+debug build, Apple M1). The answer for a session of 5-minute bars at ₹1 is in the
+order of 100 KB of JSON. The database read is not measured yet: the first full day's
+request time in the API log is the number to note here. A background tab does not ask.
 
 ## US stocks at night (Global Stocks Live Feed)
 
