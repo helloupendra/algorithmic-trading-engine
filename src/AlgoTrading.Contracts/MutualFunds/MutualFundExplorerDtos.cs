@@ -82,6 +82,12 @@ public class MutualFundExploreRowDto
 
     /// <summary>Why the scheme has no figures, when it has none (an IDCW option, not in the ranking).</summary>
     public string? Missing { get; set; }
+
+    /// <summary>
+    /// The newest NAV jump in the ranking's window that is not a market move: a face-value change scaled out, or a
+    /// jump no return is computed across (then the periods spanning it are blank). Null when there is none.
+    /// </summary>
+    public string? NavNote { get; set; }
 }
 
 /// <summary>A category the filter offers.</summary>

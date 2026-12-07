@@ -4644,6 +4644,10 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("ComputedUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("NavNote")
+                        .HasMaxLength(600)
+                        .HasColumnType("character varying(600)");
+
                     b.Property<string>("PeerKey")
                         .IsRequired()
                         .HasMaxLength(260)

@@ -9,7 +9,12 @@ namespace AlgoTrading.Infrastructure.Services.MutualFunds;
 public sealed record MutualFundReportInputs
 {
     public required MutualFundSchemeDto Scheme { get; init; }
+
+    /// <summary>The NAVs the figures use: <see cref="NavJumps.Check"/>'s series, unit changes scaled out and cut at the last unexplained jump.</summary>
     public required NavSeries Navs { get; init; }
+
+    /// <summary>The jumps found in the stored NAVs and the first stored day; null when the NAVs were not checked (tests).</summary>
+    public NavCheck? NavCheck { get; init; }
 
     /// <summary>The day the report ends on (its last NAV on or before it); null for the last NAV.</summary>
     public DateOnly? AsOf { get; init; }
@@ -109,6 +114,14 @@ public static class MutualFundReportBuilder
         if (input.Benchmark.Index is not null && benchmarkValues is null)
             notes.Add($"{input.Benchmark.Index.Name} is not collected yet: the benchmark sync fetches it after 23:45 IST, so the comparisons with it are empty.");
         if (input.TerMissing is { } terMissing) notes.Add(terMissing);
+        if (input.NavCheck is { } check)
+        {
+            // The cut itself is said with the history; a jump before it is outside every figure.
+            var from = check.Cut?.Date ?? DateOnly.MinValue;
+            foreach (var jump in check.Jumps.Where(j => j.Date > from && j.Date <= analysis.AsOf))
+                notes.Add(jump.Note(check.Debt));
+        }
+
         report.Notes = notes;
         return report;
     }
@@ -118,7 +131,7 @@ public static class MutualFundReportBuilder
         // The backfill stores AMFI's history from its cursor up. A scheme's first stored NAV is its real first NAV only
         // once the backfill has covered at least a week before it and found nothing: a first NAV on the cursor's own
         // week is just where the backfill has got to.
-        var first = input.Navs.First;
+        var first = input.NavCheck?.RawFirst ?? input.Navs.First;
         bool complete = input.BackfillDone
                         || (input.BackfillCursor is { } cursor && cursor.AddDays(NavSeries.ToleranceDays) <= first)
                         || first <= MutualFundHistory.Earliest.AddDays(NavSeries.ToleranceDays);
@@ -130,6 +143,13 @@ public static class MutualFundReportBuilder
             : range + (input.BackfillCursor is { } c
                 ? $" The NAV history backfill has stored AMFI's history back to {FundAnalytics.Day(c)} so far; older NAVs of this scheme may still arrive, and the longer periods below stay empty until they do."
                 : " AMFI's NAV history has not been fetched yet; older NAVs of this scheme may exist, and the longer periods below stay empty until the history backfill stores them.");
+        if (navs.CutNote is { } cut)
+        {
+            // The stored history is longer than what the figures use: say where they start and why.
+            note = $"NAVs used from {FundAnalytics.Day(navs.First)} to {FundAnalytics.Day(navs.Last)} ({navs.Count:N0} days with a NAV), "
+                   + $"of the history stored from {FundAnalytics.Day(first)}. {cut}";
+        }
+
         if (!complete) notes.Add("The NAV history is not complete yet: " + note);
         return new MutualFundHistoryDto { FirstDate = navs.First, LastDate = navs.Last, Navs = navs.Count, Complete = complete, Note = note };
     }

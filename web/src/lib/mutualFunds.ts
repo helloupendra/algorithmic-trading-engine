@@ -825,6 +825,8 @@ export interface MutualFundExploreRow {
   terDate: string | null
   /** Why the figures are empty (an IDCW option, a scheme not ranked). */
   missing: string | null
+  /** The newest NAV jump in the ranking's window that is not a market move, in a sentence; null without one. */
+  navNote: string | null
 }
 
 export interface MutualFundExploreCategory {
@@ -937,11 +939,26 @@ export function volatilityWindow(years: number | null | undefined): string {
 
 // ---------- the NAVs (GET api/MutualFunds/{code}/nav) ----------
 
+/** A stored NAV against the stored NAV before it, when the ratio is not a market move. */
+export interface NavJump {
+  before: string
+  beforeNav: number
+  date: string
+  nav: number
+  ratio: number
+  /** "unit-change": the NAVs before `date` are multiplied by `factor`; "unexplained": no return is computed across it. */
+  kind: string
+  factor: number
+  note: string
+}
+
 export interface MutualFundNavResponse {
   scheme: MutualFundScheme
   from: string | null
   to: string | null
   rows: { date: string; nav: number }[]
+  /** One-day NAV changes that are not market moves, oldest first, by the API's one rule (NavJumps). */
+  jumps: NavJump[]
 }
 
 /** One cell of the compare table: the figure, a second line, and the reason when there is no figure. */

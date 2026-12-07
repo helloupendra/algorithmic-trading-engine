@@ -173,7 +173,7 @@ are admin-only.
 | `GET api/MutualFunds/coverage` | Schemes and active schemes by plan, option, category and AMC; NAV rows (TimescaleDB's estimate above 2 million), first and last date, the newest full NAV day, the day due and how many business days behind; the last sync; the backfill. The desk checkup reads it. |
 | `GET api/MutualFunds/schemes?search=&plan=&option=&active=&take=` | Name or AMC containing the text (any case), or the exact code or ISIN; active first. `take` up to 200. |
 | `GET api/MutualFunds/explore?search=&category=&plan=&option=&sort=&dir=&skip=&take=` | The fund explorer: active growth and IDCW schemes, searched (name, AMC, code or ISIN), filtered by category key, plan (`direct`, `regular`) and option (`growth`, `idcw`), sorted by `name`, `return1y`, `return3y`, `return5y`, `return10y`, `ter` or `volatility` (`dir` `asc` or `desc`; a return runs highest first, the rest lowest first), schemes without the figure last; `take` up to 100. With every category and its count, and notes on what the figures are. See [The fund explorer](#the-fund-explorer). |
-| `GET api/MutualFunds/{code}/nav?from=&to=` | One scheme's NAVs, oldest first; dates `yyyy-MM-dd`, either may be left out. |
+| `GET api/MutualFunds/{code}/nav?from=&to=` | One scheme's NAVs as AMFI publishes them, oldest first; dates `yyyy-MM-dd`, either may be left out. With `jumps`: the one-day changes in them that are not market moves, by the rule every return uses (see [NAV jumps](#nav-jumps-that-are-not-market-moves)). |
 | `POST api/MutualFunds/sync` | Runs the daily sync now and answers with its result. Admin-only. |
 | `POST api/MutualFunds/backfill?from=&maxWindows=&restart=` | Starts or resumes the history backfill. Admin-only. |
 | `DELETE api/MutualFunds/backfill` | Pauses it before its next request. Admin-only. |
@@ -451,9 +451,7 @@ Since 7 Dec 2026 the ranking also stores, per scheme:
 * the **10-year** trailing return, rank and peers, by the same rules as 1, 3
   and 5 years;
 * the **volatility**: the report's figure (annualised volatility of daily NAV
-  returns over 3 years, or 1 when the history is shorter), from the last three
-  years of daily NAVs, read 250 schemes at a time so no read holds more than a
-  few hundred thousand rows;
+  returns over 3 years, or 1 when the history is shorter);
 * the plan's **TER**: the report's match of AMFI's disclosure by the scheme's
   name within 45 days of the NAV day, none when two TER schemes share the name.
 
@@ -466,6 +464,41 @@ change is not what a holder earned; the growth option of the same scheme shows
 them. AUM is not collected, so it is neither shown nor sortable. A sort is the
 reader's choice of column; a place among peers is a rank by a stated past
 return, never a rating.
+
+Since 8 Dec 2026 the ranking reads each eligible scheme's daily NAVs from a
+month before the 10-year anniversary, 100 schemes a read (no read holds more
+than a few hundred thousand rows; about eight million rows a night), checks
+them for NAV jumps (below) and computes every period, the volatility and the
+row's `NavNote` from the checked series. Migration
+`20261207192406_MutualFundNavNote` adds the note.
+
+### NAV jumps that are not market moves
+
+AMFI's history carries a scheme's NAV as published. When an AMC changes a
+unit's face value (₹10 to ₹1,000, as many liquid and overnight funds did), the
+NAV jumps by a power of ten in a day, and read as a return that made a liquid
+fund's 10-year return 68% a year. Found on 8 Dec 2026 in the explorer: Edelweiss
+Liquid Fund (×100 on 2 Jul 2017), UTI Overnight Fund (×100 on 3 May 2018) and
+ICICI Prudential Overnight Fund (×10 on 17 Aug 2022).
+
+One rule (`Analytics/NavJumps.cs`) for every place a return is computed: the
+nightly ranking (the explorer's figures and the category places), the fund
+report, the comparison and the calculators (the NAV endpoint sends the jumps
+and the console applies them, `checkedNavs` in `web/src/lib/fundCalc.ts`).
+Each stored NAV is set against the stored NAV before it, when the two are at
+most 31 days apart:
+
+| Ratio (NAV over the NAV before) | Read as | Treatment |
+| --- | --- | --- |
+| Within 3% of 10, 100, 1,000 or 10,000, or of 0.1, 0.01, 0.001, 0.0001 | The unit's face value changed | Every NAV before it is multiplied by that power of ten (what a holder's units were converted at), so returns run across it; today's NAV stays AMFI's. |
+| Otherwise 1.5 or more, or 0.5 or less; for a debt fund also 1.1 or more | Not a market move (a merger, a write-back, a bad value) | Not computed across: the NAVs used start on the newest such day, and every period, worked example and figure that would span it is blank with the reason. |
+
+An equity fund's worst day was about −13%, so the bounds leave every market day
+alone. A debt fund's fall keeps the general bound: a credit write-down is a real
+loss and must show. A one-day typo by a power of ten undoes itself (two unit
+changes that cancel). The report says each jump in its notes and, for a cut,
+in its history line; the explorer says the scheme's newest jump under the
+table; the calculators say it above the result.
 
 ### Checks
 
@@ -501,7 +534,9 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 | Compare | `/funds/compare?codes=` | 2 to 4 reports side by side, in the order of the address. |
 | Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. A goal calculator: the monthly SIP a target needs in so many years at a yearly rate the reader assumes, with the same at 2 points either side. A budget helper: take-home pay less the month's expenses. |
 
-How the calculators count: each instalment is put in at the NAV of its day
+How the calculators count: the NAVs are first checked for jumps that are not
+market moves, as every return is ([NAV jumps](#nav-jumps-that-are-not-market-moves)).
+Each instalment is put in at the NAV of its day
 of the month, or of the next NAV day within 7 days (a month with none is
 skipped and said); the 31st becomes the month's last day; the units are valued
 at the last NAV stored. No exit load, stamp duty or tax. The scheme's whole

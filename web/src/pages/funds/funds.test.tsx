@@ -62,6 +62,7 @@ const explore: MutualFundExplore = {
       terPct: 0.58,
       terDate: '2026-12-01',
       missing: null,
+      navNote: "AMFI's NAV went from ₹21.2423 on 30 Jun 2017 to ₹2,124.9916 on 2 Jul 2017 (×100.04): the unit's face value changed.",
     },
     {
       schemeCode: 120717,
@@ -90,6 +91,7 @@ const explore: MutualFundExplore = {
       terPct: null,
       terDate: null,
       missing: "An IDCW option's NAV falls by each payout.",
+      navNote: null,
     },
   ],
 }
@@ -120,6 +122,7 @@ function navs(): MutualFundNavResponse {
     from: null,
     to: null,
     rows,
+    jumps: [],
   }
 }
 
@@ -135,6 +138,8 @@ describe('the Mutual funds pages', () => {
     expect(html).toContain('0.58%')
     expect(html).toContain('Rows 1–2 of 2')
     expect(html).toContain('An IDCW option&#x27;s NAV falls by each payout.')
+    expect(html).toContain('A NAV jump: see below the table')
+    expect(html).toContain('the unit&#x27;s face value changed')
     expect(html).toContain(MF_RISK_LINE)
     expect(html).toContain(MF_NOT_ADVICE_LINE)
   })

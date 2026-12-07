@@ -95,6 +95,7 @@ public class MutualFundSchemeStatsConfiguration : IEntityTypeConfiguration<Mutua
         builder.Property(x => x.SchemeCode).ValueGeneratedNever();
         builder.Property(x => x.PeerKey).IsRequired().HasMaxLength(260);
         builder.Property(x => x.Plan).IsRequired().HasMaxLength(10);
+        builder.Property(x => x.NavNote).HasMaxLength(600);
 
         // A report reads its scheme's peers: same group, same plan.
         builder.HasIndex(x => new { x.PeerKey, x.Plan });

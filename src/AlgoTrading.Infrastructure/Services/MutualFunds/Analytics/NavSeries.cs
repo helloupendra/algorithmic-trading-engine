@@ -35,6 +35,15 @@ public sealed class NavSeries
 
     public static NavSeries Empty { get; } = new(Array.Empty<NavPoint>());
 
+    /// <summary>
+    /// Why the series starts where it does, when <see cref="NavJumps"/> cut it at a NAV jump that is not a market
+    /// move; null otherwise. A period that would start before the cut says this instead of "not enough history".
+    /// </summary>
+    public string? CutNote { get; private init; }
+
+    /// <summary>The points from <paramref name="index"/> on, cut there for <paramref name="note"/>.</summary>
+    internal NavSeries From(int index, string note) => new(_points[index..]) { CutNote = note };
+
     public int Count => _points.Length;
     public bool IsEmpty => _points.Length == 0;
     public IReadOnlyList<NavPoint> Points => _points;
@@ -51,7 +60,7 @@ public sealed class NavSeries
     {
         int end = IndexOnOrBefore(asOf);
         if (end == _points.Length - 1) return this;
-        return end < 0 ? Empty : new NavSeries(_points[..(end + 1)]);
+        return end < 0 ? Empty : new NavSeries(_points[..(end + 1)]) { CutNote = CutNote };
     }
 
     /// <summary>The index of the first point dated on or after <paramref name="date"/>, or -1.</summary>

@@ -13,17 +13,18 @@ namespace AlgoTrading.Infrastructure.Services.MutualFunds;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Light on purpose (the server is a 2-vCPU box shared with the live desk): it reads the NAVs of one day and of four
-/// eight-day ranges (each anniversary and the week after it), for every eligible scheme at once, and computes in
-/// memory. The volatility needs the last three years of daily NAVs, read <see cref="VolatilityChunk"/> schemes at a
-/// time, so no read holds more than a few hundred thousand rows; it never reads a whole history. It runs after
-/// 23:45 IST, with the other nightly jobs.
+/// It reads each eligible scheme's daily NAVs from a month before the 10-year anniversary to the day,
+/// <see cref="SeriesChunk"/> schemes a read, so no read holds more than a few hundred thousand rows, and computes in
+/// memory: about eight million rows in a few dozen reads, after 23:45 IST with the other nightly jobs. The daily
+/// series is needed to find NAV jumps that are not market moves (<see cref="NavJumps"/>: a unit's face-value change
+/// read as a return gave liquid funds 68% a year until 8 Dec 2026).
 /// </para>
 /// <para>
-/// The rules are the report's (<see cref="FundAnalytics.Trailing"/>): a period counts only when the stored history
-/// starts on or before its anniversary, and starts on the first NAV on or after the anniversary, within 7 days.
-/// Peers: same SEBI category and scheme type (<see cref="MutualFundCategories"/>), same plan, growth option, active,
-/// with a NAV on the day. Rank 1 is the highest return; equal returns share a rank.
+/// The rules are the report's, on the same checked series (<see cref="NavJumps.Check"/>, then
+/// <see cref="FundAnalytics.Trailing"/>): a period counts only when the stored history starts on or before its
+/// anniversary, starts on the first NAV on or after the anniversary, within 7 days, and does not span a jump no
+/// return is computed across. Peers: same SEBI category and scheme type (<see cref="MutualFundCategories"/>), same
+/// plan, growth option, active, with a NAV on the day. Rank 1 is the highest return; equal returns share a rank.
 /// </para>
 /// <para>
 /// The volatility is the report's (<see cref="FundAnalytics.Volatility"/>); the TER is the report's match, by the
@@ -34,8 +35,8 @@ public sealed class MutualFundStatsJob
 {
     public static readonly IReadOnlyList<int> Years = [1, 3, 5, 10];
 
-    /// <summary>Schemes whose three years of daily NAVs are read together for the volatility.</summary>
-    public const int VolatilityChunk = 250;
+    /// <summary>Schemes whose daily NAVs (ten years and a month) are read together.</summary>
+    public const int SeriesChunk = 100;
 
     /// <summary>How far back a TER may be in effect and still be the scheme's, in days (the report's window).</summary>
     public const int TerDays = 45;
@@ -69,7 +70,8 @@ public sealed class MutualFundStatsJob
 
             string message = $"{rows.Count:N0} schemes ranked as of {FundAnalytics.Day(asOf.Value)}; "
                              + string.Join(", ", Years.Select(y => $"{rows.Count(r => Value(r, y) is not null):N0} with {y} year{(y == 1 ? "" : "s")}"))
-                             + $"; {rows.Select(r => (r.PeerKey, r.Plan)).Distinct().Count():N0} peer groups.";
+                             + $"; {rows.Select(r => (r.PeerKey, r.Plan)).Distinct().Count():N0} peer groups"
+                             + $"; {rows.Count(r => r.NavNote is not null):N0} with a NAV jump that is not a market move.";
             _logger.LogInformation("Mutual fund ranking ({Trigger}): {Message}", trigger, message);
             return Run(trigger, started, true, message, asOf, rows.Count);
         }
@@ -100,40 +102,36 @@ public sealed class MutualFundStatsJob
             .Select(s => new { s.SchemeCode, s.SchemeName, s.Plan, s.Category, s.FirstNavDate })
             .ToListAsync(ct);
         var eligible = schemes
-            .Select(s => (s.SchemeCode, s.SchemeName, s.Plan, s.FirstNavDate, Peer: MutualFundCategories.Parse(s.Category).PeerKey))
+            .Select(s =>
+            {
+                var category = MutualFundCategories.Parse(s.Category);
+                return (s.SchemeCode, s.SchemeName, s.Plan, s.FirstNavDate, Peer: category.PeerKey, category.Debt);
+            })
             .Where(s => s.Peer is not null)
             .ToList();
-        var codes = eligible.Select(s => s.SchemeCode).ToList();
 
-        var end = (await NavsAsync(codes, asOf, asOf, ct)).ToDictionary(n => n.Code, n => (double)n.Nav);
-        var starts = new Dictionary<int, Dictionary<int, (DateOnly Date, double Nav)>>();
-        foreach (int years in Years)
-        {
-            var target = FundDates.YearsBefore(asOf, years);
-            starts[years] = (await NavsAsync(codes, target, target.AddDays(NavSeries.ToleranceDays), ct))
-                .GroupBy(n => n.Code)
-                .ToDictionary(g => g.Key, g => g.OrderBy(n => n.Date).Select(n => (n.Date, (double)n.Nav)).First());
-        }
-
-        var volatility = await VolatilityAsync(eligible.Where(s => end.ContainsKey(s.SchemeCode)).Select(s => s.SchemeCode).ToList(), asOf, ct);
+        var checks = await SeriesAsync(eligible.Select(s => (s.SchemeCode, s.Debt)).ToList(), asOf, ct);
         var ters = await TersAsync(asOf, ct);
 
         var rows = new List<MutualFundSchemeStats>();
         foreach (var s in eligible)
         {
-            if (!end.TryGetValue(s.SchemeCode, out double endNav)) continue;
+            // A NAV on the day, after any cut: the end of every period.
+            if (!checks.TryGetValue(s.SchemeCode, out var check) || check.Series.IsEmpty || check.Series.Last != asOf) continue;
+            var series = check.Series;
             var row = new MutualFundSchemeStats { SchemeCode = s.SchemeCode, AsOfDate = asOf, PeerKey = s.Peer!, Plan = s.Plan, ComputedUtc = nowUtc };
             foreach (int years in Years)
             {
                 var target = FundDates.YearsBefore(asOf, years);
                 double? value = null;
-                if (s.FirstNavDate is { } first && first <= target && starts[years].TryGetValue(s.SchemeCode, out var start) && start.Date < asOf)
-                    value = FundAnalytics.Cagr(start.Nav, start.Date, endNav, asOf);
+                if (s.FirstNavDate is { } first && first <= target) value = PeriodReturn(series, target, asOf);
                 Set(row, years, value, null, null);
             }
 
-            if (volatility.TryGetValue(s.SchemeCode, out var vol))
+            if (FundAnalytics.Volatility(series, null) is { } vol)
                 (row.Volatility, row.VolatilityYears) = (vol.Annualised, vol.Years);
+            if (check.Headline is { } note)
+                row.NavNote = note.Length <= 600 ? note : note[..599] + "…";
             if (ters.TryGetValue(MutualFundNames.Key(s.SchemeName), out var ter))
             {
                 decimal? pct = s.Plan == "direct" ? ter.DirectTer : ter.RegularTer;
@@ -156,21 +154,34 @@ public sealed class MutualFundStatsJob
     }
 
     /// <summary>
-    /// Each scheme's volatility as the report computes it, from its daily NAVs since a month before the 3-year
-    /// anniversary (so a scheme with three years has a NAV on or before it), <see cref="VolatilityChunk"/> schemes
-    /// a read.
+    /// The CAGR from the first NAV on or after <paramref name="target"/> (within 7 days) to the NAV on
+    /// <paramref name="asOf"/>; null when there is no such start, or when the series was cut at a jump after the
+    /// target (<see cref="NavJumps"/>), so the period would span it.
     /// </summary>
-    private async Task<Dictionary<int, VolatilityResult>> VolatilityAsync(List<int> codes, DateOnly asOf, CancellationToken ct)
+    public static double? PeriodReturn(NavSeries series, DateOnly target, DateOnly asOf)
     {
-        var result = new Dictionary<int, VolatilityResult>();
-        var from = FundDates.YearsBefore(asOf, 3).AddDays(-31);
-        foreach (var chunk in codes.Chunk(VolatilityChunk))
+        if (series.CutNote is not null && series.First > target) return null;
+        if (series.OnOrAfter(target) is not { } start || start.Date >= asOf) return null;
+        return FundAnalytics.Cagr(start.Value, start.Date, series[series.Count - 1].Value, asOf);
+    }
+
+    /// <summary>
+    /// Each scheme's daily NAVs from a month before the longest period's anniversary (so a scheme with that history
+    /// has a NAV on or before it) to <paramref name="asOf"/>, checked for jumps that are not market moves,
+    /// <see cref="SeriesChunk"/> schemes a read.
+    /// </summary>
+    private async Task<Dictionary<int, NavCheck>> SeriesAsync(List<(int Code, bool Debt)> schemes, DateOnly asOf, CancellationToken ct)
+    {
+        var result = new Dictionary<int, NavCheck>();
+        var from = FundDates.YearsBefore(asOf, Years.Max()).AddDays(-31);
+        var debt = schemes.ToDictionary(s => s.Code, s => s.Debt);
+        foreach (var chunk in schemes.Select(s => s.Code).Chunk(SeriesChunk))
         {
             var navs = await NavsAsync(chunk.ToList(), from, asOf, ct);
             foreach (var scheme in navs.GroupBy(n => n.Code))
             {
                 var series = new NavSeries(scheme.Select(n => new NavPoint(n.Date, (double)n.Nav)));
-                if (!series.IsEmpty && FundAnalytics.Volatility(series, null) is { } v) result[scheme.Key] = v;
+                result[scheme.Key] = NavJumps.Check(series, debt[scheme.Key]);
             }
         }
 

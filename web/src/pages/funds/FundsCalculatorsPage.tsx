@@ -20,6 +20,7 @@ import { useDebounced } from '../../lib/useDebounced'
 import {
   budget,
   byYear,
+  checkedNavs,
   goalMonthlySip,
   lumpSumOnNavs,
   NAV_TOLERANCE_DAYS,
@@ -207,7 +208,9 @@ function PastNavCalculator() {
   const [amountText, setAmountText] = useState(DEFAULT_AMOUNT.sip)
   const [start, setStart] = useState<string | null>(null)
 
-  const rows = useMemo(() => navs.data?.rows ?? [], [navs.data])
+  // The NAVs as every return on the desk reads them: face-value changes scaled out, nothing across a jump no market makes.
+  const checked = useMemo(() => checkedNavs(navs.data?.rows ?? [], navs.data?.jumps ?? []), [navs.data])
+  const rows = checked.navs
   const firstDay = rows[0]?.date ?? null
   const lastDay = rows[rows.length - 1]?.date ?? null
   // Five years back from the last NAV, or the first NAV for a younger scheme, until the reader picks a day.
@@ -265,6 +268,17 @@ function PastNavCalculator() {
                   Change scheme
                 </button>
               </p>
+
+              {checked.cut && (
+                <p className="small-note small-note--warn mf-flush" role="status">
+                  {checked.cut.note}
+                </p>
+              )}
+              {checked.scaled.map((j) => (
+                <p key={j.date} className="small-note mf-flush">
+                  {j.note}
+                </p>
+              ))}
 
               {data.scheme.option === 'idcw' && (
                 <p className="small-note small-note--warn mf-flush" role="status">

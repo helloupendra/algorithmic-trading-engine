@@ -15,6 +15,41 @@ export interface NavPoint {
   nav: number
 }
 
+/** A jump as the NAV endpoint sends it (lib/mutualFunds.ts NavJump), the fields this needs. */
+export interface JumpLike {
+  date: string
+  kind: string
+  factor: number
+  note: string
+}
+
+export interface CheckedNavs<J extends JumpLike = JumpLike> {
+  /** The NAVs to compute on: each face-value change scaled out, from the last unexplained jump on. */
+  navs: NavPoint[]
+  /** The last unexplained jump, where `navs` starts; null when there is none. */
+  cut: J | null
+  /** The face-value changes inside `navs`. */
+  scaled: J[]
+}
+
+/**
+ * The NAVs as every return on the desk reads them (the API's NavJumps rule, sent with the NAVs): before each
+ * face-value change the NAVs are multiplied by its power of ten, so a holder's value runs on; nothing is computed
+ * across a jump no market makes, so the NAVs used start on the last one's day.
+ */
+export function checkedNavs<J extends JumpLike>(rows: readonly NavPoint[], jumps: readonly J[]): CheckedNavs<J> {
+  const units = jumps.filter((j) => j.kind === 'unit-change')
+  const cut = [...jumps].reverse().find((j) => j.kind === 'unexplained') ?? null
+  const navs: NavPoint[] = []
+  for (const r of rows) {
+    if (cut && r.date < cut.date) continue
+    let factor = 1
+    for (const j of units) if (r.date < j.date) factor *= j.factor
+    navs.push(factor === 1 ? r : { date: r.date, nav: r.nav * factor })
+  }
+  return { navs, cut, scaled: units.filter((j) => !cut || j.date > cut.date) }
+}
+
 /** A point of the value line, as the portfolio's history chart draws it. */
 export interface ValuePoint {
   date: string

@@ -91,8 +91,14 @@ public static class FundAnalytics
     /// <summary>Why a period that must start on <paramref name="target"/> has no figure.</summary>
     private static string CoverageMissing(NavSeries series, DateOnly target) =>
         series.First > target
-            ? $"not enough history: the NAVs start on {Day(series.First)}, after {Day(target)}"
+            ? $"not enough history: {NavsStart(series)} on {Day(series.First)}, after {Day(target)}{CutReason(series)}"
             : $"a gap in the history: no NAV within {NavSeries.ToleranceDays} days after {Day(target)}";
+
+    /// <summary>"the NAVs start", or "the NAVs used start" for a series cut at a NAV jump (<see cref="NavJumps"/>).</summary>
+    private static string NavsStart(NavSeries series) => series.CutNote is null ? "the NAVs start" : "the NAVs used start";
+
+    /// <summary>Nothing, or the cut's reason as a second sentence.</summary>
+    private static string CutReason(NavSeries series) => series.CutNote is null ? string.Empty : ". " + series.CutNote.TrimEnd('.');
 
     /// <summary>The trailing return as it stood on the point at <paramref name="endIndex"/>: its start point and CAGR.</summary>
     private static (int StartIndex, double Cagr)? TrailingAt(NavSeries series, int endIndex, int years)
@@ -161,7 +167,7 @@ public static class FundAnalytics
         {
             var target = FundDates.YearsBefore(series.Last, years);
             missing = series.First > target
-                ? $"not enough history: a {years}-year window needs NAVs from {Day(target)}; they start on {Day(series.First)}"
+                ? $"not enough history: a {years}-year window needs NAVs from {Day(target)}; {(series.CutNote is null ? "they start" : "the NAVs used start")} on {Day(series.First)}{CutReason(series)}"
                 : $"no {years}-year window without a gap in the history";
             return null;
         }
@@ -197,7 +203,7 @@ public static class FundAnalytics
         if (series.First > firstMonth)
         {
             return new InvestmentExample(years, null, null,
-                $"not enough history: a {years}-year SIP starts on {Day(firstMonth)}; the NAVs start on {Day(series.First)}");
+                $"not enough history: a {years}-year SIP starts on {Day(firstMonth)}; {NavsStart(series)} on {Day(series.First)}{CutReason(series)}");
         }
 
         var dates = new List<NavPoint>(months);

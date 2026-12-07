@@ -127,6 +127,32 @@ public class MutualFundNavResponse
     public DateOnly? From { get; set; }
     public DateOnly? To { get; set; }
     public List<MutualFundNavPointDto> Rows { get; set; } = new();
+
+    /// <summary>
+    /// One-day NAV changes in <see cref="Rows"/> that are not market moves, oldest first, as every return the desk
+    /// computes treats them: a "unit-change" multiplies every NAV before its day by its factor; returns are not
+    /// computed across an "unexplained" one, so the NAVs used start on the newest one's day.
+    /// </summary>
+    public List<MutualFundNavJumpDto> Jumps { get; set; } = new();
+}
+
+/// <summary>A stored NAV against the stored NAV before it, when the ratio is not a market move.</summary>
+public class MutualFundNavJumpDto
+{
+    public DateOnly Before { get; set; }
+    public double BeforeNav { get; set; }
+    public DateOnly Date { get; set; }
+    public double Nav { get; set; }
+    public double Ratio { get; set; }
+
+    /// <summary>"unit-change" or "unexplained".</summary>
+    public string Kind { get; set; } = string.Empty;
+
+    /// <summary>For a unit change, the power of ten the NAVs before <see cref="Date"/> are multiplied by; 1 otherwise.</summary>
+    public double Factor { get; set; }
+
+    /// <summary>The sentence a page shows for it.</summary>
+    public string Note { get; set; } = string.Empty;
 }
 
 /// <summary>GET api/MutualFunds/{code}/check: our NAVs against mfapi.in's for the same scheme.</summary>

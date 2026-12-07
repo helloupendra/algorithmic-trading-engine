@@ -35,11 +35,17 @@ public sealed class MutualFundReports
     {
         var scheme = await _db.MutualFundSchemes.AsNoTracking().FirstOrDefaultAsync(s => s.SchemeCode == code, ct);
         if (scheme is null) return (null, $"No scheme {code} in the master.");
-        var navs = await NavsAsync(code, ct);
+        var check = await NavsAsync(scheme, ct);
+        var navs = check.Series;
         if (navs.IsEmpty) return (null, $"Scheme {code} has no NAVs stored yet.");
-        if (asOf is { } day && navs.Until(day).IsEmpty) return (null, $"Scheme {code} has no NAV on or before {FundAnalytics.Day(day)}; its NAVs start on {FundAnalytics.Day(navs.First)}.");
+        if (asOf is { } day && navs.Until(day).IsEmpty)
+        {
+            return (null, navs.CutNote is { } cut
+                ? $"Scheme {code} has no NAV used on or before {FundAnalytics.Day(day)}. {cut}"
+                : $"Scheme {code} has no NAV on or before {FundAnalytics.Day(day)}; its NAVs start on {FundAnalytics.Day(navs.First)}.");
+        }
 
-        var inputs = await InputsAsync(scheme, navs, asOf, ct);
+        var inputs = await InputsAsync(scheme, check, asOf, ct);
         return (MutualFundReportBuilder.Build(inputs), null);
     }
 
@@ -49,21 +55,21 @@ public sealed class MutualFundReports
         var distinct = codes.Distinct().ToList();
         if (distinct.Count is < 2 or > MaxCompare) return (null, $"Compare takes 2 to {MaxCompare} different scheme codes.");
 
-        var loaded = new List<(MutualFundScheme Scheme, NavSeries Navs)>();
+        var loaded = new List<(MutualFundScheme Scheme, NavCheck Navs)>();
         foreach (int code in distinct)
         {
             var scheme = await _db.MutualFundSchemes.AsNoTracking().FirstOrDefaultAsync(s => s.SchemeCode == code, ct);
             if (scheme is null) return (null, $"No scheme {code} in the master.");
-            var navs = await NavsAsync(code, ct);
-            if (navs.IsEmpty) return (null, $"Scheme {code} has no NAVs stored yet.");
+            var navs = await NavsAsync(scheme, ct);
+            if (navs.Series.IsEmpty) return (null, $"Scheme {code} has no NAVs stored yet.");
             loaded.Add((scheme, navs));
         }
 
-        var common = loaded.Min(l => l.Navs.Last);
+        var common = loaded.Min(l => l.Navs.Series.Last);
         var response = new MutualFundCompareResponse { AsOf = common, Disclaimer = MutualFundReportBuilder.Disclaimer };
-        if (loaded.Any(l => l.Navs.Last > common))
+        if (loaded.Any(l => l.Navs.Series.Last > common))
         {
-            var limiting = loaded.Where(l => l.Navs.Last == common).Select(l => $"{l.Scheme.SchemeName} ({l.Scheme.SchemeCode})");
+            var limiting = loaded.Where(l => l.Navs.Series.Last == common).Select(l => $"{l.Scheme.SchemeName} ({l.Scheme.SchemeCode})");
             response.Notes.Add($"Every report ends on {FundAnalytics.Day(common)}, the newest NAV day all the schemes have: "
                                + $"{string.Join(", ", limiting)} has no later NAV.");
         }
@@ -77,16 +83,20 @@ public sealed class MutualFundReports
         return (response, null);
     }
 
-    private async Task<NavSeries> NavsAsync(int code, CancellationToken ct) =>
-        new((await _db.MutualFundNavs.AsNoTracking()
-                .Where(n => n.SchemeCode == code)
-                .OrderBy(n => n.Date)
-                .Select(n => new { n.Date, n.Nav })
-                .ToListAsync(ct))
-            .Select(n => new NavPoint(n.Date, (double)n.Nav)));
+    /// <summary>A scheme's stored NAVs, checked for jumps that are not market moves (<see cref="NavJumps"/>): the series every figure uses.</summary>
+    private async Task<NavCheck> NavsAsync(MutualFundScheme scheme, CancellationToken ct) =>
+        NavJumps.Check(
+            new NavSeries((await _db.MutualFundNavs.AsNoTracking()
+                    .Where(n => n.SchemeCode == scheme.SchemeCode)
+                    .OrderBy(n => n.Date)
+                    .Select(n => new { n.Date, n.Nav })
+                    .ToListAsync(ct))
+                .Select(n => new NavPoint(n.Date, (double)n.Nav))),
+            MutualFundCategories.Parse(scheme.Category).Debt);
 
-    private async Task<MutualFundReportInputs> InputsAsync(MutualFundScheme scheme, NavSeries navs, DateOnly? asOf, CancellationToken ct)
+    private async Task<MutualFundReportInputs> InputsAsync(MutualFundScheme scheme, NavCheck check, DateOnly? asOf, CancellationToken ct)
     {
+        var navs = check.Series;
         var dto = ToDto(scheme);
         var category = MutualFundCategories.Parse(scheme.Category);
         var choice = MutualFundBenchmarks.Choose(scheme.SchemeName, category);
@@ -120,6 +130,7 @@ public sealed class MutualFundReports
         {
             Scheme = dto,
             Navs = navs,
+            NavCheck = check,
             AsOf = asOf,
             OtherPlan = other is null ? null : ToDto(other),
             OtherPlanNavs = otherNavs,
@@ -160,7 +171,7 @@ public sealed class MutualFundReports
             return (null, null, $"AMFI lists {candidates.Count} {otherPlan}-plan schemes named \"{scheme.SchemeName}\" with the same option ({string.Join(", ", candidates.Select(c => c.SchemeCode))}), so the gap is not computed.");
 
         var other = candidates[0];
-        return (other, await NavsAsync(other.SchemeCode, ct), null);
+        return (other, (await NavsAsync(other, ct)).Series, null);
     }
 
     /// <summary>

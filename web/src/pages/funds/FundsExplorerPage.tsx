@@ -100,6 +100,8 @@ function ExploreTable({
 }) {
   // A reason is said once under the table, not on every row it applies to.
   const reasons = [...new Set(data.rows.map((r) => r.missing).filter((m): m is string => !!m))]
+  // A NAV jump is the scheme's own: said under the table with its name.
+  const jumps = data.rows.filter((r) => r.navNote)
   return (
     <>
       <div className="tablewrap tablewrap--tall">
@@ -148,6 +150,7 @@ function ExploreTable({
                     </span>
                     <span className="cell-sub col--phone">{row.category}</span>
                     {row.missing && <span className="cell-sub muted">No figures: see below the table</span>}
+                    {row.navNote && <span className="cell-sub muted">A NAV jump: see below the table</span>}
                   </td>
                   <td className="c">
                     <input
@@ -187,10 +190,15 @@ function ExploreTable({
           </tbody>
         </table>
       </div>
-      {reasons.length > 0 && (
+      {(reasons.length > 0 || jumps.length > 0) && (
         <ul className="mf-list">
           {reasons.map((r) => (
             <li key={r}>{r}</li>
+          ))}
+          {jumps.map((r) => (
+            <li key={r.schemeCode}>
+              <b>{r.schemeName}</b> ({planLabel(r.plan)}): {r.navNote}
+            </li>
           ))}
         </ul>
       )}

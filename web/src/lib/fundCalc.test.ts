@@ -4,6 +4,7 @@ import {
   addMonths,
   budget,
   byYear,
+  checkedNavs,
   goalMonthlySip,
   lumpSumOnNavs,
   navIndexOnOrAfter,
@@ -87,6 +88,35 @@ describe('a SIP on real NAVs', () => {
     expect(lumpSumOnNavs(navs('2025-01-01', '2025-01-31'), '2025-03-01', 1000)).toBeNull()
     expect(sipOnNavs(navs('2025-01-01', '2025-01-31'), '2025-01-01', 0)).toBeNull()
     expect(sipOnNavs([], '2025-01-01', 1000)).toBeNull()
+  })
+})
+
+describe('NAV jumps, as the API sends them', () => {
+  // ₹10 units turned into ₹1,000 units on 3 Jul 2017: the NAV jumps ×100.
+  const rows = [
+    { date: '2017-06-30', nav: 21.24 },
+    { date: '2017-07-01', nav: 21.25 },
+    { date: '2017-07-03', nav: 2125.6 },
+    { date: '2017-07-04', nav: 2126 },
+  ]
+  const unit = { date: '2017-07-03', kind: 'unit-change', factor: 100, note: 'face value changed' }
+
+  it('scales the NAVs before a face-value change, so the value held runs on', () => {
+    const c = checkedNavs(rows, [unit])
+    expect(c.navs.map((n) => n.nav)).toEqual([2124, 2125, 2125.6, 2126])
+    expect(c.cut).toBeNull()
+    expect(c.scaled).toEqual([unit])
+    // Money put in across it earns the fund's few paise, not ×100.
+    expect(lumpSumOnNavs(c.navs, '2017-06-30', 100_000)!.value).toBeCloseTo(100_000 * (2126 / 2124), 1)
+  })
+
+  it('starts the NAVs used at an unexplained jump, so nothing is computed across it', () => {
+    const odd = { date: '2017-07-04', kind: 'unexplained', factor: 1, note: 'not a market move' }
+    const c = checkedNavs(rows, [unit, odd])
+    expect(c.navs).toEqual([{ date: '2017-07-04', nav: 2126 }])
+    expect(c.cut).toBe(odd)
+    expect(c.scaled).toEqual([])
+    expect(checkedNavs(rows, []).navs).toEqual(rows)
   })
 })
 

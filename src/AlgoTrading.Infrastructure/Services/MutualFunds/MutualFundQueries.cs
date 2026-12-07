@@ -4,6 +4,7 @@ using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Contracts.MutualFunds;
 using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Persistence;
+using AlgoTrading.Infrastructure.Services.MutualFunds.Analytics;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 
@@ -161,12 +162,27 @@ public sealed class MutualFundQueries
         if (from is { } start) query = query.Where(n => n.Date >= start);
         if (to is { } end) query = query.Where(n => n.Date <= end);
 
+        var rows = await query.OrderBy(n => n.Date).Select(n => new MutualFundNavPointDto { Date = n.Date, Nav = n.Nav }).ToListAsync(ct);
+        // The jumps by the one rule every return uses (NavJumps), so the calculators treat them as the report does.
+        var check = NavJumps.Check(new NavSeries(rows.Select(r => new NavPoint(r.Date, (double)r.Nav))),
+            MutualFundCategories.Parse(scheme.Category).Debt);
         return new MutualFundNavResponse
         {
             Scheme = scheme,
             From = from,
             To = to,
-            Rows = await query.OrderBy(n => n.Date).Select(n => new MutualFundNavPointDto { Date = n.Date, Nav = n.Nav }).ToListAsync(ct),
+            Rows = rows,
+            Jumps = check.Jumps.Select(j => new MutualFundNavJumpDto
+            {
+                Before = j.Before,
+                BeforeNav = j.BeforeValue,
+                Date = j.Date,
+                Nav = j.Value,
+                Ratio = j.Ratio,
+                Kind = j.Kind == NavJumpKind.UnitChange ? "unit-change" : "unexplained",
+                Factor = j.Factor,
+                Note = j.Note(check.Debt),
+            }).ToList(),
         };
     }
 

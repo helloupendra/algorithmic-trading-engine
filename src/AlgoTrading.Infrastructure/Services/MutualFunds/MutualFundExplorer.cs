@@ -124,6 +124,7 @@ public sealed class MutualFundExplorer
         if (universe.AsOf is not null && !universe.HasNewFigures)
             response.Notes.Add("10-year returns, volatility and TER are added by the nightly ranking after 23:45 IST; until it next runs they show as blank.");
         response.Notes.Add("Volatility is the annualised swing of daily NAV changes over 3 years (1 year for younger schemes): how much the NAV moved, not a forecast of risk.");
+        response.Notes.Add("A one-day NAV change no market makes is not read as a return. A change by a power of ten is the unit's face value changing (₹10 to ₹1,000): the NAVs before it are scaled to match. Any other (the NAV ×1.5 or more, or halved or less, in a day; a debt fund's NAV up 10% or more) is not computed across, so a period spanning it is blank. The scheme's row says which.");
         response.Notes.Add("TER is the plan's total expense ratio from AMFI's disclosure, matched by the scheme's name; blank when no single match is found.");
         response.Notes.Add("Assets under management (AUM) are not collected yet, so they are neither shown nor sortable.");
         response.Notes.Add("A rank is the scheme's place by that period's past return among schemes of the same category and plan. Sorting is a choice of column, not a recommendation.");
@@ -191,6 +192,7 @@ public sealed class MutualFundExplorer
             TerPct = s?.TerPct,
             TerDate = s?.TerDate,
             Missing = s is not null ? null : e.Option == MutualFundOptions.Idcw ? IdcwMissing : NotRankedMissing,
+            NavNote = s?.NavNote,
         };
     }
 

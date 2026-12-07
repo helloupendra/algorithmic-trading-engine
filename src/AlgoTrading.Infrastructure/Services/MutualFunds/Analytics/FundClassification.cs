@@ -14,6 +14,22 @@ public sealed record FundCategory(string Raw, string Type, string Name, string? 
 {
     /// <summary>"Equity Scheme - Large Cap Fund (open-ended)".</summary>
     public string PeerName => Type.Length == 0 ? Name : $"{Name} ({Type.ToLowerInvariant().Replace(' ', '-')})";
+
+    /// <summary>
+    /// A debt fund, by SEBI's family ("Debt Scheme - Liquid Fund") or an older section's name ("Income", "Gilt",
+    /// "Money Market"): its NAV does not rise sharply in a day (<see cref="NavJumps.DebtRise"/>).
+    /// </summary>
+    public bool Debt
+    {
+        get
+        {
+            string n = Name.ToLowerInvariant();
+            return n.StartsWith("debt scheme", StringComparison.Ordinal) || n.StartsWith("income", StringComparison.Ordinal)
+                   || n.Contains("liquid", StringComparison.Ordinal) || n.Contains("money market", StringComparison.Ordinal)
+                   || n.Contains("overnight", StringComparison.Ordinal) || n.Contains("gilt", StringComparison.Ordinal)
+                   || n.Contains("floating rate", StringComparison.Ordinal) || n.Contains("fixed maturity", StringComparison.Ordinal);
+        }
+    }
 }
 
 /// <summary>

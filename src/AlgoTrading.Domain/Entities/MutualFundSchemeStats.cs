@@ -65,5 +65,11 @@ public class MutualFundSchemeStats
     /// <summary>The day <see cref="TerPct"/> is in effect for.</summary>
     public DateOnly? TerDate { get; set; }
 
+    /// <summary>
+    /// The newest NAV jump in the window the figures read that is not a market move (NavJumps in Infrastructure): a
+    /// unit's face-value change scaled out, or a jump no return is computed across. Null when there is none.
+    /// </summary>
+    public string? NavNote { get; set; }
+
     public DateTime ComputedUtc { get; set; }
 }
