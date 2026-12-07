@@ -333,8 +333,10 @@ public sealed class ChainMetricsReader
         var today = IstTime.DateOf(now);
         var session = day ?? today;
 
+        // A closed day is read once; today at most every half minute, however
+        // many tabs show the banner (each read groups the day's captures).
         var cacheKey = ("chain-gaps", key, session);
-        if (session < today && _cache is not null && _cache.TryGetValue(cacheKey, out ChainGapsResponse? kept) && kept is not null)
+        if (session <= today && _cache is not null && _cache.TryGetValue(cacheKey, out ChainGapsResponse? kept) && kept is not null)
             return kept;
 
         string exchange = OptionChainService.ExchangeOf(key, new OptionChainResponse());
@@ -404,6 +406,7 @@ public sealed class ChainMetricsReader
         }
 
         if (session < today) _cache?.Set(cacheKey, response, new MemoryCacheEntryOptions { SlidingExpiration = TimeSpan.FromHours(12) });
+        else if (session == today) _cache?.Set(cacheKey, response, TimeSpan.FromSeconds(30));
         return response;
     }
 
