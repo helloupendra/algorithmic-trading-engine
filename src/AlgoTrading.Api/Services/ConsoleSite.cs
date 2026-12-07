@@ -31,8 +31,8 @@ public static class ConsoleSite
     /// Only these get the console's index.html with a 200; /ira has its own shell.
     /// </summary>
     public static readonly string[] Routes =
-        ["account", "admin", "ai", "data", "desk", "forbidden", "invite", "login", "markets", "notebook", "portfolio",
-         "research", "system", "today", "trade", "trader"];
+        ["account", "admin", "ai", "data", "desk", "forbidden", "funds", "invite", "login", "markets", "notebook",
+         "portfolio", "research", "system", "today", "trade", "trader"];
 
     private static readonly string RouteAlternatives = string.Join('|', Routes);
 

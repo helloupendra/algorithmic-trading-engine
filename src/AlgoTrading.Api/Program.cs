@@ -690,7 +690,7 @@ app.Use(async (context, next) =>
 
 // Signed-in console paths: never indexed (X-Robots-Tag below).
 string[] ConsolePrefixes = ["/admin", "/trader", "/desk", "/markets", "/trade", "/research", "/data", "/system", "/account",
-    "/notebook", "/login", "/invite", "/api", "/hubs", "/ira", "/portfolio", "/ai", "/today", "/forbidden", "/r/"];
+    "/notebook", "/login", "/invite", "/api", "/hubs", "/ira", "/portfolio", "/funds", "/ai", "/today", "/forbidden", "/r/"];
 // A folder page asked without its trailing slash (/docs, /docs/architecture, /report2/spark) → its folder form.
 AlgoTrading.Api.Services.ConsoleSite.UseFolderRedirects(app);
 app.Use(async (context, next) =>

@@ -75,6 +75,8 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
     [Theory]
     [InlineData("/desk")]
     [InlineData("/portfolio")]
+    [InlineData("/funds")]
+    [InlineData("/funds/calculators")]
     [InlineData("/ai/assistant")]
     [InlineData("/today")]
     [InlineData("/admin/users")]
@@ -84,6 +86,35 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
         Assert.Equal("<!doctype html><title>console</title>", await response.Content.ReadAsStringAsync());
+    }
+
+    [Fact]
+    public void Every_top_level_route_the_app_serves_is_a_console_route_and_never_indexed()
+    {
+        // A workspace added to App.tsx but not here loads, yet answers a 404 that tells a browser and a crawler the
+        // page does not exist (the Mutual funds workspace at /funds, 7 Dec 2026).
+        string app = File.ReadAllText(Path.Combine(RepoRoot(), "web", "src", "App.tsx"));
+        string program = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AlgoTrading.Api", "Program.cs"));
+        var segments = System.Text.RegularExpressions.Regex.Matches(app, "path=\"/([a-z0-9-]+)")
+            .Select(m => m.Groups[1].Value)
+            .Where(s => s != "ira") // the phone app's own shell
+            .Distinct()
+            .ToList();
+
+        Assert.Contains("funds", segments);
+        Assert.Empty(segments.Where(s => !ConsoleSite.Routes.Contains(s)));
+        Assert.Empty(segments.Where(s => !program.Contains($"\"/{s}\"", StringComparison.Ordinal)));
+    }
+
+    private static string RepoRoot()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "AlgoTrading.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        return dir?.FullName ?? throw new InvalidOperationException("Repo root not found.");
     }
 
     [Theory]
