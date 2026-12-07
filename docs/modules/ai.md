@@ -155,6 +155,7 @@ A model's id names who serves it:
 | `vendor/model`, such as `nvidia/nemotron-3-super-120b-a12b` | NVIDIA build (NIM API) | `NvidiaChatClient`: the OpenAI-style `/chat/completions`, streamed, with `NVIDIA_API_KEY` |
 | `bedrock:` and a Bedrock model id, such as `bedrock:anthropic.claude-opus-5-5` | Amazon Bedrock | `BedrockClaudeClient`: Anthropic's SDK (`Anthropic.Bedrock`), the Messages API at `bedrock-mantle.{region}.api.aws/anthropic/v1/messages`, streamed, signed with the server's AWS role |
 | `bedrock-oss:` and a Bedrock model id, such as `bedrock-oss:moonshotai.kimi-k2.5` | Amazon Bedrock (open models) | `BedrockOpenChatClient`: the OpenAI-compatible `/chat/completions` at `bedrock-mantle.{region}.api.aws/v1/chat/completions`, streamed, each request signed with SigV4 |
+| `claude-code:` and a Claude model id, such as `claude-code:claude-sonnet-5-5` | Claude Code (the owner's sign-in) | `ClaudeCodeChatClient`: the Claude Code CLI on the server (`claude -p`), one run per step, no tools of its own ([Claude Code](#claude-code)) |
 
 `NvidiaChatClient` and `BedrockOpenChatClient` share one OpenAI-compatible client (`OpenAiCompatibleChatClient`): the
 request, the stream, the tool calls and the usage are read the same way; only the endpoint, the authorization and the
@@ -309,6 +310,44 @@ sets explicit breakpoints). Tool use, thinking, prompt caching with explicit bre
 3. **A budget alarm.** An AWS Budgets monthly cost budget with an e-mail alert, so a runaway loop is seen the same day.
 4. Then `AI_BEDROCK_ENABLED=true` in the server's `.env` and a deploy. Test each Claude model once from the Models tab,
    then run the re-embedding.
+
+### Claude Code
+
+Since 7 Dec 2026 (owner's decision), Claude through the owner's own Claude Code sign-in on the server is the
+fourth provider. On the desk's date it is the only one that answers: the open models stopped on 3 Dec.
+
+- **On:** `AI_CLAUDE_CODE_ENABLED=true` in `.env` (written as `Ai:ClaudeCode:Enabled`). Every untouched chat tier is then
+  Claude Code first (`AiTierDef.ClaudeCodeChain`): Judge Opus 5.5 → Sonnet 5.5, Analyst Sonnet 5.5 → Haiku 5.5,
+  Extract Haiku 5.5 → Sonnet 5.5. The model follows each tier's volume, because every call counts against the same
+  subscription as the owner's own Claude Code. A chain the owner sets on the AI page wins, as for every provider.
+- **The CLI:** installed for the `ubuntu` user with Anthropic's installer (`~/.local/bin/claude`), or
+  `Ai:ClaudeCode:Command`.
+- **The token:** the one from `claude setup-token`, in `~/.config/openfno/claude-code.token` (folder 700, file 600),
+  else `CLAUDE_CODE_OAUTH_TOKEN`. It is never in `.env`, the settings or git. The API reads it per call and gives it
+  to the CLI alone, so the strategy runners and scripts never have it in their environment. No outcome or log line
+  carries it; an error that repeats it is masked.
+- **What a run can do: answer, nothing else.**
+  - Flags: `--tools ""` (no built-in tool: no shell, no file read or write, no web fetch), `--strict-mcp-config` (no
+    MCP server), `--setting-sources ""` (no settings files, so no hooks), `--disable-slash-commands`,
+    `--no-session-persistence`.
+  - It runs in a new empty folder that is removed afterwards.
+  - Its environment is built from nothing: `PATH`, locale and time zone, its own `HOME`
+    (`~/.local/share/openfno/claude-code`), the token, and the switches that turn off update checks, telemetry and
+    error reports. No database password or other secret of the desk's is passed.
+  - A prompt injected through a headline or a tool result can at most change the words. The only tools are the
+    desk's own read-only ones, which the gateway runs as for any model.
+- **Tools without the CLI's tools:** the agent's prompt goes in a file (`--system-prompt-file`) with a short
+  "How you answer" section. The conversation, the tool list and each tool's result go on stdin as text. The answer is
+  one JSON object (`--json-schema`): `text` and `tool_calls`, read back as an ordinary answer or tool round. This is
+  how Ira's mind runs (Ira's `models/claude_code.py`).
+- **Limits:**
+  - At most `Ai:ClaudeCode:MaxConcurrent` (2) CLI processes at once; a call waits for a free one within
+    `TimeoutSeconds` (240).
+  - The answer is not streamed: it arrives whole.
+  - A usage or rate limit is capacity (429): asked once more, then the next model in the chain.
+  - A sign-in that stopped working says so (401).
+  - The health probe never asks these models.
+  - Cost shows as unknown: there is no per-token bill.
 
 ## A call
 

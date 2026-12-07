@@ -257,6 +257,9 @@ public sealed class AiSettings
     /// <summary>Open models on Amazon Bedrock, the third provider (<see cref="BedrockOpenChatClient"/>); on unless the owner turns it off.</summary>
     public AiBedrockOpenSettings BedrockOpen { get; set; } = new();
 
+    /// <summary>Claude through the owner's Claude Code CLI on the server (<c>Ai:ClaudeCode</c>).</summary>
+    public AiClaudeCodeSettings ClaudeCode { get; set; } = new();
+
     /// <summary>Ira on the owner's phone: the Apple Shortcut's endpoint and its tokens (<c>Ai:Phone</c>).</summary>
     public AiPhoneSettings Phone { get; set; } = new();
 
@@ -269,11 +272,11 @@ public sealed class AiSettings
     public bool KeyConfigured => !string.IsNullOrWhiteSpace(ApiKey);
 
     /// <summary>
-    /// Whether any provider can be asked: NVIDIA's key is there, or Claude or the open models on Bedrock are on (their
-    /// credentials are the server's AWS role, which the desk cannot see). What starts the agents and the Telegram
-    /// Assistant.
+    /// Whether any provider can be asked: NVIDIA's key is there, or Claude Code, Claude or the open models on Bedrock
+    /// are on (their credentials are the server's, which the desk does not keep in its settings). What starts the agents
+    /// and the Telegram Assistant.
     /// </summary>
-    public bool ProviderConfigured => KeyConfigured || Bedrock.Enabled || BedrockOpen.Enabled;
+    public bool ProviderConfigured => KeyConfigured || ClaudeCode.Enabled || Bedrock.Enabled || BedrockOpen.Enabled;
 
     /// <summary>Whether <paramref name="agentKey"/> reads memories.</summary>
     public bool HasMemory(string agentKey) =>
@@ -374,6 +377,35 @@ public sealed class AiBedrockOpenSettings
         ["nvidia.nemotron-super-3-120b"] = new() { Input = 0.15m, Output = 0.65m },
         ["minimax.minimax-m2.5"] = new() { Input = 0.30m, Output = 1.20m },
     };
+}
+
+/// <summary>
+/// The <c>Ai:ClaudeCode</c> section: Claude through the Claude Code CLI on the server, signed in with the owner's own
+/// <c>claude setup-token</c> (<see cref="ClaudeCodeChatClient"/>). The token is never here: the CLI reads
+/// <c>CLAUDE_CODE_OAUTH_TOKEN</c> from the server's <c>.env</c>, which the desk passes to it and to nothing else.
+/// </summary>
+public sealed class AiClaudeCodeSettings
+{
+    /// <summary>
+    /// Off by default. On (<c>AI_CLAUDE_CODE_ENABLED=true</c>, owner 7 Dec 2026): every chat tier is Claude through the CLI
+    /// (<see cref="AiTierDef.ClaudeCodeChain"/>), before Bedrock and NVIDIA.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>The CLI. Empty: <c>~/.local/bin/claude</c>, where the official installer puts it, else <c>claude</c> on the PATH.</summary>
+    public string Command { get; set; } = string.Empty;
+
+    /// <summary>
+    /// The CLI's home, where it keeps its own small state files. Empty: <c>~/.local/share/openfno/claude-code</c>. Never
+    /// the repository: the CLI starts each call in an empty folder of its own.
+    /// </summary>
+    public string Home { get; set; } = string.Empty;
+
+    /// <summary>At most this many CLI processes at once (each takes a few hundred MB); a call waits for a free one.</summary>
+    public int MaxConcurrent { get; set; } = 2;
+
+    /// <summary>The longest one call may take, its wait for a free process included.</summary>
+    public int TimeoutSeconds { get; set; } = 240;
 }
 
 /// <summary>

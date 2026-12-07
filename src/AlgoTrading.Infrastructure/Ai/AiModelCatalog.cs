@@ -13,7 +13,7 @@ public sealed record AiModelList(IReadOnlyList<ProviderModel> Models, string Sou
     /// its own list of each).
     /// </summary>
     public IReadOnlySet<string> KnownIds() =>
-        Models.Select(m => m.Id).Concat(AiCatalog.DefaultModels).Concat(AiCatalog.BedrockModelIds).Concat(AiCatalog.BedrockOpenModelIds)
+        Models.Select(m => m.Id).Concat(AiCatalog.DefaultModels).Concat(AiCatalog.BedrockModelIds).Concat(AiCatalog.BedrockOpenModelIds).Concat(AiCatalog.ClaudeCodeModelIds)
             .ToHashSet(StringComparer.Ordinal);
 }
 

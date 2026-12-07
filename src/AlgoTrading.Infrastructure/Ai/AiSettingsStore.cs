@@ -74,9 +74,12 @@ public sealed class AiSettingsStore
     /// <summary>At most this many models in one chain: past three the wait on a bad day is already long.</summary>
     public const int MaxChainLength = 5;
 
-    /// <summary>An NVIDIA id (<c>vendor/model</c>) or a Bedrock one (<c>bedrock:anthropic.claude-…</c>, <c>bedrock-oss:moonshotai.kimi-…</c>).</summary>
+    /// <summary>
+    /// An NVIDIA id (<c>vendor/model</c>), a Bedrock one (<c>bedrock:anthropic.claude-…</c>, <c>bedrock-oss:moonshotai.kimi-…</c>)
+    /// or a Claude Code one (<c>claude-code:claude-sonnet-5-5</c>).
+    /// </summary>
     private static readonly Regex ModelIdShape = new(
-        @"^([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*|bedrock(-oss)?:[a-z0-9][a-z0-9._:-]*)$", RegexOptions.CultureInvariant);
+        @"^([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._:-]*|(bedrock(-oss)?|claude-code):[a-z0-9][a-z0-9._:-]*)$", RegexOptions.CultureInvariant);
 
     private readonly TradingDbContext _db;
     private readonly TimeProvider _time;
@@ -104,6 +107,7 @@ public sealed class AiSettingsStore
         var settings = _settings?.CurrentValue;
         bool bedrock = settings?.Bedrock.Enabled ?? false;
         bool bedrockOpen = settings?.BedrockOpen.Enabled ?? false;
+        bool claudeCode = settings?.ClaudeCode.Enabled ?? false;
         rows.TryGetValue(AiEmbedder.ActiveModelKey, out var embeddingRow);
 
         var tiers = AiCatalog.Tiers.Select(def =>
@@ -117,7 +121,7 @@ public sealed class AiSettingsStore
 
             rows.TryGetValue(TierChainKey(def.Key), out var row);
             var chain = Effective(ReadChain(row?.Value), bedrock);
-            var standard = def.DefaultFor(bedrock, bedrockOpen);
+            var standard = def.DefaultFor(bedrock, bedrockOpen, claudeCode);
             return chain is null
                 ? new AiTierState(def, standard, false, null, null) { DefaultChain = standard }
                 : new AiTierState(def, chain, true, row!.UpdatedUtc, row.UpdatedBy) { DefaultChain = standard };
@@ -173,7 +177,7 @@ public sealed class AiSettingsStore
         {
             if (string.IsNullOrWhiteSpace(id) || !ModelIdShape.IsMatch(id))
             {
-                return $"\"{id}\" is not a model id (vendor/model, or bedrock: or bedrock-oss: and a Bedrock model id).";
+                return $"\"{id}\" is not a model id (vendor/model, bedrock: or bedrock-oss: and a Bedrock model id, or claude-code: and a Claude model id).";
             }
 
             if (!seen.Add(id)) return $"{id} is in the chain twice.";

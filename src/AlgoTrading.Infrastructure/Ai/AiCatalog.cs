@@ -15,20 +15,30 @@ namespace AlgoTrading.Infrastructure.Ai;
 /// it replaces <paramref name="DefaultChain"/>, so NVIDIA is not asked (owner, 11 Oct 2026). Each model's failure
 /// hands over to the next open model.
 /// </param>
+/// <param name="ClaudeCodeChain">
+/// The chain while Claude Code is on (<see cref="AiClaudeCodeSettings.Enabled"/>): Claude through the owner's own Claude
+/// Code CLI (<see cref="ClaudeCodeChatClient"/>). It comes before every other chain (owner, 7 Dec 2026).
+/// </param>
 public sealed record AiTierDef(
     string Key, string Label, string Purpose, IReadOnlyList<string> DefaultChain, bool Chat = true, IReadOnlyList<string>? BedrockChain = null,
-    IReadOnlyList<string>? OpenChain = null)
+    IReadOnlyList<string>? OpenChain = null, IReadOnlyList<string>? ClaudeCodeChain = null)
 {
     /// <summary>
-    /// The chain an untouched tier walks: Claude's while Claude on Bedrock is on; else the open models on Bedrock
-    /// while those are on; else NVIDIA's.
+    /// The chain an untouched tier walks: Claude Code's while it is on; else Claude's while Claude on Bedrock is on;
+    /// else the open models on Bedrock while those are on; else NVIDIA's.
     /// </summary>
-    public IReadOnlyList<string> DefaultFor(bool bedrock, bool bedrockOpen = false)
+    public IReadOnlyList<string> DefaultFor(bool bedrock, bool bedrockOpen = false, bool claudeCode = false)
     {
+        if (claudeCode && ClaudeCodeChain is { Count: > 0 } cli) return cli;
         if (bedrock && BedrockChain is { Count: > 0 } claude) return claude;
         return bedrockOpen && OpenChain is { Count: > 0 } open ? open : DefaultChain;
     }
 }
+
+/// <summary>A Claude model the desk can ask through the Claude Code CLI.</summary>
+/// <param name="Id">As a chain names it: <c>claude-code:</c> and the CLI's model id.</param>
+/// <param name="Name">What the console calls it.</param>
+public sealed record ClaudeCodeModelDef(string Id, string Name);
 
 /// <summary>A Claude model the desk can ask on Amazon Bedrock.</summary>
 /// <param name="Id">As a chain names it: <c>bedrock:</c> and Bedrock's model id.</param>
@@ -284,6 +294,30 @@ public static partial class AiCatalog
     /// <summary>Served by Amazon Bedrock, Claude or an open model: AWS bills every call.</summary>
     public static bool OnBedrock(string model) => IsBedrock(model) || IsBedrockOpen(model);
 
+    /// <summary>A chain's model id that starts with this is Claude through the owner's Claude Code CLI on the server.</summary>
+    public const string ClaudeCodePrefix = "claude-code:";
+
+    public const string ClaudeCodeProviderName = "Claude Code (the owner's sign-in)";
+
+    /// <summary>The Claude models a chain may name through the Claude Code CLI, by the CLI's own ids.</summary>
+    public static readonly IReadOnlyList<ClaudeCodeModelDef> ClaudeCodeModels =
+    [
+        new("claude-code:claude-opus-5-5", "Claude Opus 5.5 (Claude Code)"),
+        new("claude-code:claude-sonnet-5-5", "Claude Sonnet 5.5 (Claude Code)"),
+        new("claude-code:claude-haiku-5-5", "Claude Haiku 5.5 (Claude Code)"),
+    ];
+
+    public static bool IsClaudeCode(string model) => model.StartsWith(ClaudeCodePrefix, StringComparison.Ordinal);
+
+    /// <summary>The id the CLI knows a model by: the chain's id without <see cref="ClaudeCodePrefix"/>.</summary>
+    public static string ClaudeCodeModelId(string model) => IsClaudeCode(model) ? model[ClaudeCodePrefix.Length..] : model;
+
+    public static ClaudeCodeModelDef? ClaudeCodeModel(string model) => ClaudeCodeModels.FirstOrDefault(m => m.Id == model);
+
+    /// <summary>Every model a chain may name through the Claude Code CLI.</summary>
+    public static IReadOnlySet<string> ClaudeCodeModelIds { get; } =
+        ClaudeCodeModels.Select(m => m.Id).ToHashSet(StringComparer.Ordinal);
+
     /// <summary>A call's model that starts with this is an Amazon Polly voice (<c>polly:Kajal/neural</c>): a spoken reply, not a chat model.</summary>
     public const string PollyPrefix = "polly:";
 
@@ -303,7 +337,8 @@ public static partial class AiCatalog
 
     /// <summary>Who serves <paramref name="model"/>, as the console names it.</summary>
     public static string ProviderOf(string model) =>
-        IsBedrock(model) ? BedrockProviderName
+        IsClaudeCode(model) ? ClaudeCodeProviderName
+        : IsBedrock(model) ? BedrockProviderName
         : IsBedrockOpen(model) ? BedrockOpenProviderName
         : IsPolly(model) ? PollyProviderName
         : IsAmazonTranscribe(model) ? AmazonTranscribeProviderName
@@ -402,18 +437,26 @@ public static partial class AiCatalog
         // answers took 37 s on average; the Bedrock ones answered in 1 to 5 s. Four models deep, from four makers, so
         // one maker's outage leaves three. NVIDIA's chains stay below for scripts (core/llm.py) and for a desk that
         // switches the open models off.
+        //
+        // With Claude Code on, every tier is Claude through the owner's own Claude Code sign-in (owner, 7 Dec 2026, after
+        // the open models stopped answering on 3 Dec). The model follows the tier's volume, since every call counts
+        // against the same subscription as the owner's own Claude Code: Opus for the few hard calls, Sonnet for the
+        // analysts, Haiku for the high-volume extraction (news-analyst, about 150 calls a day).
         new("judge", "Judge", "The hardest reasoning, few calls a day.",
             ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-super-120b-a12b", "moonshotai/kimi-k3"],
             BedrockChain: ["bedrock:anthropic.claude-fable-5-1", "bedrock:anthropic.claude-opus-5-5"],
-            OpenChain: ["bedrock-oss:moonshotai.kimi-k2.5", "bedrock-oss:zai.glm-5", "bedrock-oss:deepseek.v3.2", "bedrock-oss:qwen.qwen3-235b-a22b-2507"]),
+            OpenChain: ["bedrock-oss:moonshotai.kimi-k2.5", "bedrock-oss:zai.glm-5", "bedrock-oss:deepseek.v3.2", "bedrock-oss:qwen.qwen3-235b-a22b-2507"],
+            ClaudeCodeChain: ["claude-code:claude-opus-5-5", "claude-code:claude-sonnet-5-5"]),
         new("analyst", "Analyst", "Reading data the code computed and writing a view.",
             ["moonshotai/kimi-k3", "nvidia/nemotron-3-super-120b-a12b", "z-ai/glm-5.3"],
             BedrockChain: ["bedrock:anthropic.claude-opus-5-5", "bedrock:anthropic.claude-sonnet-5-5"],
-            OpenChain: ["bedrock-oss:deepseek.v3.2", "bedrock-oss:moonshotai.kimi-k2.5", "bedrock-oss:qwen.qwen3-235b-a22b-2507", "bedrock-oss:zai.glm-5"]),
+            OpenChain: ["bedrock-oss:deepseek.v3.2", "bedrock-oss:moonshotai.kimi-k2.5", "bedrock-oss:qwen.qwen3-235b-a22b-2507", "bedrock-oss:zai.glm-5"],
+            ClaudeCodeChain: ["claude-code:claude-sonnet-5-5", "claude-code:claude-haiku-5-5"]),
         new("extract", "Extract", "High volume: classifying, pulling numbers out of text, strict JSON.",
             ["deepseek-ai/deepseek-v4.1-flash", "nvidia/nemotron-3-super-120b-a12b", "nvidia/nemotron-3.5-lightning-30b-a3b"],
             BedrockChain: ["bedrock:anthropic.claude-sonnet-5-5", "bedrock:anthropic.claude-haiku-5-5"],
-            OpenChain: ["bedrock-oss:openai.gpt-oss-120b", "bedrock-oss:mistral.mistral-large-3-675b-instruct", "bedrock-oss:deepseek.v3.2", "bedrock-oss:nvidia.nemotron-super-3-120b"]),
+            OpenChain: ["bedrock-oss:openai.gpt-oss-120b", "bedrock-oss:mistral.mistral-large-3-675b-instruct", "bedrock-oss:deepseek.v3.2", "bedrock-oss:nvidia.nemotron-super-3-120b"],
+            ClaudeCodeChain: ["claude-code:claude-haiku-5-5", "claude-code:claude-sonnet-5-5"]),
         new("embed", "Embed", "Search across docs, news and research (vectors, not answers).",
             ["nvidia/nemotron-3-embed-1b"], Chat: false),
     ];

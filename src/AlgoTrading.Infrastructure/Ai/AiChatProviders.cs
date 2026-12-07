@@ -25,16 +25,17 @@ public interface IAiChatProvider
 }
 
 /// <summary>
-/// Picks the provider for a model a chain names: <c>bedrock:</c> ids go to Claude on Bedrock, <c>bedrock-oss:</c> ids to
-/// the open models there, the rest to NVIDIA.
+/// Picks the provider for a model a chain names: <c>claude-code:</c> ids go to the Claude Code CLI, <c>bedrock:</c> ids to
+/// Claude on Bedrock, <c>bedrock-oss:</c> ids to the open models there, the rest to NVIDIA.
 /// </summary>
 public sealed class AiChatRouter
 {
     private readonly IReadOnlyList<IAiChatProvider> _providers;
 
     /// <param name="bedrockOpen">The open models on Bedrock; without it a <c>bedrock-oss:</c> model has no provider and is skipped.</param>
-    public AiChatRouter(NvidiaChatClient nvidia, BedrockClaudeClient bedrock, BedrockOpenChatClient? bedrockOpen = null)
-        : this(bedrockOpen is null ? [bedrock, nvidia] : [bedrock, bedrockOpen, nvidia]) { }
+    /// <param name="claudeCode">The Claude Code CLI; without it a <c>claude-code:</c> model has no provider and is skipped.</param>
+    public AiChatRouter(NvidiaChatClient nvidia, BedrockClaudeClient bedrock, BedrockOpenChatClient? bedrockOpen = null, ClaudeCodeChatClient? claudeCode = null)
+        : this(new IAiChatProvider?[] { claudeCode, bedrock, bedrockOpen, nvidia }.OfType<IAiChatProvider>().ToList()) { }
 
     /// <summary>The providers in the order they are asked who serves a model; the first that does wins.</summary>
     public AiChatRouter(IReadOnlyList<IAiChatProvider> providers) => _providers = providers;

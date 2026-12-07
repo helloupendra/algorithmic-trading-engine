@@ -324,7 +324,7 @@ public sealed class AiGateway
         var blocked = chain.Select(m => (Model: m, Why: _router.Unavailable(m, s))).Where(x => x.Why is not null).ToList();
         if (blocked.Count == chain.Count)
         {
-            string error = chain.Count > 0 && blocked.All(b => !AiCatalog.OnBedrock(b.Model))
+            string error = chain.Count > 0 && blocked.All(b => !AiCatalog.OnBedrock(b.Model) && !AiCatalog.IsClaudeCode(b.Model))
                 ? "No NVIDIA_API_KEY on the server: add it to the server's .env; the desk writes it into the API's settings on the next deploy."
                 : "No model in the chain can be asked now: " + string.Join("; ", blocked.Select(b => $"{b.Model}: {b.Why}")) + ".";
             return await RefuseAsync(input, chain, error, 503, 0);

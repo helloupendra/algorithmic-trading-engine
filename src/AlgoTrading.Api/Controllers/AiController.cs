@@ -240,6 +240,7 @@ public class AiController : ControllerBase
         var owners = list.Models.ToDictionary(m => m.Id, m => m.OwnedBy, StringComparer.Ordinal);
         foreach (var claude in AiCatalog.BedrockModels) owners[claude.Id] = "anthropic";
         foreach (var open in AiCatalog.BedrockOpenModels) owners[open.Id] = AiCatalog.BedrockOpenModelId(open.Id).Split('.')[0];
+        foreach (var cli in AiCatalog.ClaudeCodeModels) owners[cli.Id] = "anthropic";
         var s = _settings.CurrentValue;
         var ids = inUse.Concat(owners.Keys.Where(id => !inUse.Contains(id)).OrderBy(id => id, StringComparer.Ordinal));
 
@@ -255,12 +256,16 @@ public class AiController : ControllerBase
             AiCatalog.IsEmbeddingModel(id),
             AiCatalog.IsBedrock(id) ? AiCatalog.BedrockModelIds.Contains(id) || id == AiEmbedder.Target(s)
             : AiCatalog.IsBedrockOpen(id) ? AiCatalog.BedrockOpenModelIds.Contains(id)
+            : AiCatalog.IsClaudeCode(id) ? AiCatalog.ClaudeCodeModelIds.Contains(id)
             : list.Models.Count == 0 || owners.ContainsKey(id))
         {
             Health = inUse.Contains(id) ? ToHealth(_health.State(id, Now())) : null,
             Provider = AiCatalog.ProviderOf(id),
-            Name = AiCatalog.BedrockModel(id)?.Name ?? AiCatalog.BedrockOpenModel(id)?.Name,
-            Available = AiCatalog.IsBedrock(id) ? s.Bedrock.Enabled : AiCatalog.IsBedrockOpen(id) ? s.BedrockOpen.Enabled : s.KeyConfigured,
+            Name = AiCatalog.BedrockModel(id)?.Name ?? AiCatalog.BedrockOpenModel(id)?.Name ?? AiCatalog.ClaudeCodeModel(id)?.Name,
+            Available = AiCatalog.IsBedrock(id) ? s.Bedrock.Enabled
+                : AiCatalog.IsBedrockOpen(id) ? s.BedrockOpen.Enabled
+                : AiCatalog.IsClaudeCode(id) ? s.ClaudeCode.Enabled
+                : s.KeyConfigured,
             Price = AiGateway.Price(id, s) is { } p ? new AiModelPriceDto(p.Input, p.Output, p.CacheRead, p.CacheWrite, AiModelPrice.Note) : null,
         }).ToList();
 
@@ -1343,7 +1348,9 @@ public class AiController : ControllerBase
     /// </summary>
     private string RequestLine(string model) => AiCatalog.IsAmazonTranscribe(model)
         ? $"GET {AmazonTranscribeClient.Endpoint(_settings.CurrentValue.Voice.TranscribeRegion.Trim())}"
-        : $"POST {ChatEndpoint(model)}";
+        : AiCatalog.IsClaudeCode(model)
+            ? $"claude -p --model {AiCatalog.ClaudeCodeModelId(model)} (the Claude Code CLI on the server, no tools)"
+            : $"POST {ChatEndpoint(model)}";
 
     /// <summary>
     /// Where a call's model was asked: Bedrock's Messages API for a <c>bedrock:</c> model, its OpenAI-compatible endpoint

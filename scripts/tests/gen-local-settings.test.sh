@@ -146,6 +146,20 @@ check "and on, whatever the case"                   '{"Enabled": true}'         
 check "anything else for their switch is ignored"   "null"                                        "$(bedrock_open AI_BEDROCK_OPEN_ENABLED=no)"
 check "no AWS credential or token is carried"       "null"                                        "$(bedrock_open AWS_BEARER_TOKEN_BEDROCK=not-a-token AWS_SECRET_ACCESS_KEY=not-a-secret)"
 
+claude_code() {  # key=value ... -> the Ai section's ClaudeCode part as sorted JSON
+  python3 - "$@" <<'PY'
+import json, sys
+sys.path.insert(0, "scripts")
+from _gen_local_settings import build_api_settings
+env = dict(arg.split("=", 1) for arg in sys.argv[1:])
+print(json.dumps(build_api_settings(env)["Ai"].get("ClaudeCode"), sort_keys=True))
+PY
+}
+check "Claude Code is left out unless switched on (off in code)" "null"            "$(claude_code)"
+check "it is switched on, whatever the case"        '{"Enabled": true}'                           "$(claude_code AI_CLAUDE_CODE_ENABLED=TRUE)"
+check "false and anything else leave it out"        "null"                                        "$(claude_code AI_CLAUDE_CODE_ENABLED=yes)"
+check "its sign-in token is never carried"          '{"Enabled": true}'                           "$(claude_code AI_CLAUDE_CODE_ENABLED=true CLAUDE_CODE_OAUTH_TOKEN=not-a-token)"
+
 voice() {  # key=value ... -> the Ai section's Voice part as sorted JSON
   python3 - "$@" <<'PY'
 import json, sys

@@ -319,6 +319,7 @@ def build_api_settings(env: dict[str, str]) -> dict:
             "BaseUrl": env.get("NVIDIA_API_BASE_URL", "https://integrate.api.nvidia.com/v1"),
             **build_bedrock_settings(env),
             **build_bedrock_open_settings(env),
+            **build_claude_code_settings(env),
             **build_voice_settings(env),
             **build_actions_settings(env),
         },
@@ -349,6 +350,17 @@ def build_bedrock_open_settings(env: dict[str, str]) -> dict:
     """
     switch = env.get("AI_BEDROCK_OPEN_ENABLED", "").strip().lower()
     return {"BedrockOpen": {"Enabled": switch == "true"}} if switch in ("true", "false") else {}
+
+
+def build_claude_code_settings(env: dict[str, str]) -> dict:
+    """Claude through the owner's Claude Code CLI on the server: only the switch.
+
+    Off in code, so it is written only for true. The sign-in token is never
+    read or written here: the API reads it from its own file
+    (~/.config/openfno/claude-code.token) and hands it to the CLI alone.
+    """
+    switch = env.get("AI_CLAUDE_CODE_ENABLED", "").strip().lower()
+    return {"ClaudeCode": {"Enabled": True}} if switch == "true" else {}
 
 
 def build_voice_settings(env: dict[str, str]) -> dict:

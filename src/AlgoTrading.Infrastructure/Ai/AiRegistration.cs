@@ -48,8 +48,14 @@ public static class AiRegistration
         // URL the same signer presigns with the same role. Nothing connects until a voice note or recording arrives.
         services.AddSingleton<ITranscribeTransport>(_ => new WebSocketTranscribeTransport());
         services.AddSingleton<AmazonTranscribeClient>();
+        // Claude through the owner's Claude Code CLI on the server (Ai:ClaudeCode). Off by default; nothing is started
+        // until a chain reaches a claude-code: model, and the CLI then runs with no tools and an environment of its own.
+        services.AddSingleton<IClaudeCodeRunner, ProcessClaudeCodeRunner>();
+        services.AddSingleton(sp => new ClaudeCodeChatClient(
+            sp.GetRequiredService<Microsoft.Extensions.Options.IOptionsMonitor<AiSettings>>(), configuration, sp.GetRequiredService<IClaudeCodeRunner>()));
         services.AddSingleton(sp => new AiChatRouter(
-            sp.GetRequiredService<NvidiaChatClient>(), sp.GetRequiredService<BedrockClaudeClient>(), sp.GetRequiredService<BedrockOpenChatClient>()));
+            sp.GetRequiredService<NvidiaChatClient>(), sp.GetRequiredService<BedrockClaudeClient>(), sp.GetRequiredService<BedrockOpenChatClient>(),
+            sp.GetRequiredService<ClaudeCodeChatClient>()));
         services.AddSingleton<IBedrockRuntimeInvoker, AwsBedrockRuntimeInvoker>();
         services.AddSingleton<BedrockEmbeddingClient>();
         services.AddSingleton<AiEmbedder>();
