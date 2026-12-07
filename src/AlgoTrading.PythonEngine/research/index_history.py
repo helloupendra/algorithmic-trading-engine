@@ -19,10 +19,15 @@ Facts this relies on, checked against the live API on 2026-09-16:
     1-minute: 8,249 bars. ATM-10..ATM+10 answer for indices; this data set keeps
     ATM-5..ATM+5, the width of the existing database copy, and NIFTY from Aug 2021
     also ATM-10..-6 and +6..+10 (added 17 Sep 2026 so hedged option spreads can be priced).
+  * Re-checked 2026-12-07: a rollingoption request covers at most two calendar
+    days, toDate inclusive (NIFTY 17 to 18 Sep 2026 answered 770 one-minute bars);
+    a third day, or a month, is refused with DH-905. Option jobs are therefore a
+    weekday and the next (Mon+Tue, Wed+Thu) or a day alone, inside each month.
 
 Files:
   <root>/candles-<n>m/raw/<INDEX>/<from>_<to>.csv.gz     (+ manifest.jsonl)
-  <root>/options-1m/raw/<UNDERLYING>/<YYYY-MM>/<CE|PE>_<offset>.csv.gz (+ manifest.jsonl)
+  <root>/options-1m/raw/<UNDERLYING>/<YYYY-MM>/<CE|PE>_<offset>_<DD>.csv.gz (+ manifest.jsonl)
+  (files written before 2026-12-07 hold a whole month: <CE|PE>_<offset>.csv.gz)
 """
 
 from __future__ import annotations
@@ -68,7 +73,10 @@ class Job:
 
     @property
     def key(self) -> Tuple:
-        return (self.kind, self.name, self.resolution, self.lo.isoformat(), self.option_type, self.offset)
+        base = (self.kind, self.name, self.resolution, self.lo.isoformat(), self.option_type, self.offset)
+        # Option jobs carry their last day too, so a month job's manifest line from
+        # before the two-day windows never answers for a window starting that day.
+        return base + (self.hi.isoformat(),) if self.kind == "options" else base
 
 
 def month_windows(start: date, end: date) -> List[Tuple[date, date]]:
@@ -77,6 +85,27 @@ def month_windows(start: date, end: date) -> List[Tuple[date, date]]:
         nxt = date(first.year + (first.month == 12), first.month % 12 + 1, 1)
         out.append((max(first, start), min(nxt - timedelta(days=1), end)))
         first = nxt
+    return out
+
+
+def option_windows(start: date, end: date) -> List[Tuple[date, date]]:
+    """Weekdays in [start, end] paired a day and the next (Mon+Tue, Wed+Thu), else alone, never across a month.
+
+    Dhan answers at most two calendar days per rollingoption request. A holiday
+    costs one empty request; an exchange calendar is not needed for that.
+    """
+    out: List[Tuple[date, date]] = []
+    for lo, hi in month_windows(start, end):
+        days = [lo + timedelta(days=i) for i in range((hi - lo).days + 1)]
+        days = [d for d in days if d.weekday() < 5]
+        i = 0
+        while i < len(days):
+            if i + 1 < len(days) and days[i + 1] == days[i] + timedelta(days=1):
+                out.append((days[i], days[i + 1]))
+                i += 2
+            else:
+                out.append((days[i], days[i]))
+                i += 1
     return out
 
 
@@ -98,7 +127,7 @@ def parse_offsets(text: str) -> List[int]:
 
 def option_jobs(names: Sequence[str], start: date, end: date, offsets: Sequence[int] = tuple(range(-5, 6))) -> List[Job]:
     jobs = []
-    for lo, hi in month_windows(start, end):              # month by month, so a stopped run is usable
+    for lo, hi in option_windows(start, end):             # oldest first, so a stopped run is usable
         for n in names:
             for t in ("CE", "PE"):
                 for o in offsets:
@@ -114,6 +143,8 @@ def request(job: Job) -> Tuple[str, Dict[str, object]]:
     segment = INDICES[job.name][1]
     if segment is None:
         raise ValueError(f"{job.name} has no options")
+    if (job.hi - job.lo).days > 1:
+        raise ValueError(f"Dhan answers at most two calendar days per option request: {job.lo}..{job.hi}")
     strike = "ATM" if job.offset == 0 else (f"ATM+{job.offset}" if job.offset > 0 else f"ATM{job.offset}")
     return OPTIONS_URL, {"exchangeSegment": segment, "interval": job.resolution, "securityId": int(job.security_id),
                          "instrument": "OPTIDX", "expiryFlag": "WEEK", "expiryCode": 1, "strike": strike,
@@ -149,7 +180,8 @@ def parse(job: Job, payload: dict) -> List[Dict[str, object]]:
 def path_of(root: str, job: Job) -> str:
     if job.kind == "candles":
         return os.path.join(root, f"candles-{job.resolution}m", "raw", job.name, f"{job.lo:%Y%m%d}_{job.hi:%Y%m%d}.csv.gz")
-    return os.path.join(root, "options-1m", "raw", job.name, f"{job.lo:%Y-%m}", f"{job.option_type}_{job.offset:+d}.csv.gz")
+    return os.path.join(root, "options-1m", "raw", job.name, f"{job.lo:%Y-%m}",
+                        f"{job.option_type}_{job.offset:+d}_{job.lo:%d}.csv.gz")
 
 
 def manifest_path(root: str, job: Job) -> str:

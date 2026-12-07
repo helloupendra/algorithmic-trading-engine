@@ -4,8 +4,10 @@ tools/index_history_download.py
 Long index history as files (data set D0): index candles (1 and 5 minutes) for
 NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, SENSEX and INDIA VIX, then 1-minute
 option premiums (nearest expiry, ATM-5..ATM+5, CE and PE) for NIFTY, BANKNIFTY
-and SENSEX, month by month. --names and --offsets fetch other strikes, such as
-NIFTY ATM-10..-6 and +6..+10. See research/index_history.py.
+and SENSEX, oldest first. Dhan answers at most two calendar days per option
+request (re-checked 7 Dec 2026), so a series costs about thirteen requests a
+month. --names and --offsets fetch other strikes, such as NIFTY ATM-10..-6 and
++6..+10. See research/index_history.py.
 
 Usage (from src/AlgoTrading.PythonEngine, after market hours):
     python tools/index_history_download.py [--what all|candles|options] [--from 2020-08-01] [--to 2026-09-16]

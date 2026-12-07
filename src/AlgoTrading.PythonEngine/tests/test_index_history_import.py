@@ -38,6 +38,7 @@ class ImportTests(unittest.TestCase):
     def test_option_files_keep_series_strike_and_only_bars_before_the_cutoff(self):
         self.assertEqual(imp.option_file_series("CE_+3.csv.gz"), ("CE", 3))
         self.assertEqual(imp.option_file_series("PE_-10.csv.gz"), ("PE", -10))
+        self.assertEqual(imp.option_file_series("CE_+3_07.csv.gz"), ("CE", 3))
         self.assertIsNone(imp.option_file_series("manifest.jsonl"))
         rows = [
             {"bar_start_ist": "2024-08-30 15:29", "open": "10", "high": "11", "low": "9", "close": "10.5",

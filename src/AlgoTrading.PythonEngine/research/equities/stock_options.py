@@ -12,13 +12,20 @@ Facts this relies on, checked against the live API on 2026-09-16:
     March 2025, ATM-3 and ATM+3: 1,425 five-minute bars each.
   * The series rolls: `strike` is the contract that was ATM+offset at each bar,
     so a held contract is followed by its strike across offsets.
-  * One request covers a calendar month (the endpoint's cap is 30 days per
-    request for index options; a month of 5-minute bars answered in one call).
-  * Far strikes of thinly traded stocks answer with gaps (PATANJALI ATM+10:
-    243 bars in a month), which is why the plan stops at +/-3.
 
-Files: `<root>/raw/<SYMBOL>/<YYYY-MM>/<CE|PE>_<offset>.csv.gz`, every request in
-`<root>/manifest.jsonl`; a re-run fetches only series that are not finished.
+Checked again on 2026-12-07, when Dhan had narrowed the endpoint:
+  * One request covers at most two calendar days, and toDate is inclusive:
+    RELIANCE 3 Nov to 4 Nov 2025 answered 750 one-minute bars, both days, while
+    3 to 5 Nov, 7 to 10 Nov (over a weekend) and a whole month were refused with
+    DH-905. A request is therefore a day and the next when both are weekdays
+    (Mon+Tue, Wed+Thu), else one day: three requests a week instead of one a month.
+  * ATM-3..ATM+3 answer for stocks; ATM+4 and beyond answer empty arrays.
+  * Five years back from today, no further.
+
+Files: `<root>/raw/<SYMBOL>/<YYYY-MM>/<CE|PE>_<offset>_<DD>.csv.gz`, DD the
+window's first day, every request in `<root>/manifest.jsonl`; a re-run fetches
+only windows that are not finished. Files of the month-per-request layout
+(`<CE|PE>_<offset>.csv.gz`) are left as they are and not counted as finished.
 Credentials come from the environment and are never logged.
 """
 
@@ -45,17 +52,26 @@ OFFSETS = tuple(range(-3, 4))
 TYPES = ("CE", "PE")
 
 
+#: Calendar days one request may cover (toDate inclusive), as Dhan answered on 2026-12-07.
+WINDOW_DAYS = 2
+
+
 @dataclass(frozen=True)
 class Series:
     symbol: str
     security_id: str
-    month: str          # YYYY-MM
+    start: date         # the window's first day
+    end: date           # its last day: start, or the day after
     option_type: str    # CE | PE
     offset: int
 
     @property
+    def month(self) -> str:
+        return f"{self.start:%Y-%m}"
+
+    @property
     def key(self) -> Tuple[str, str, str, int]:
-        return (self.symbol, self.month, self.option_type, self.offset)
+        return (self.symbol, self.start.isoformat(), self.option_type, self.offset)
 
 
 def month_bounds(month: str) -> Tuple[date, date]:
@@ -64,24 +80,43 @@ def month_bounds(month: str) -> Tuple[date, date]:
     return first, nxt - timedelta(days=1)
 
 
+def windows(month: str, is_trading_day: Optional[Callable[[date], bool]] = None) -> List[Tuple[date, date]]:
+    """The month's trading days (weekdays unless told otherwise) as requests: a day and the next
+    when both trade, else the day alone."""
+    lo, hi = month_bounds(month)
+    trading = is_trading_day or (lambda d: d.weekday() < 5)
+    days = [lo + timedelta(days=n) for n in range((hi - lo).days + 1)]
+    days = [d for d in days if trading(d)]
+    out, i = [], 0
+    while i < len(days):
+        if i + 1 < len(days) and days[i + 1] == days[i] + timedelta(days=1):
+            out.append((days[i], days[i + 1]))
+            i += 2
+        else:
+            out.append((days[i], days[i]))
+            i += 1
+    return out
+
+
 def strike_argument(offset: int) -> str:
     return "ATM" if offset == 0 else (f"ATM+{offset}" if offset > 0 else f"ATM{offset}")
 
 
 def request_body(series: Series, interval: str = "5") -> Dict[str, object]:
-    lo, hi = month_bounds(series.month)
+    if not (0 <= (series.end - series.start).days < WINDOW_DAYS):
+        raise ValueError(f"Dhan answers at most {WINDOW_DAYS} calendar days a request: {series.start}..{series.end}")
     return {"exchangeSegment": "NSE_FNO", "interval": interval, "securityId": int(series.security_id),
             "instrument": "OPTSTK", "expiryFlag": "MONTH", "expiryCode": 1, "strike": strike_argument(series.offset),
             "drvOptionType": "CALL" if series.option_type == "CE" else "PUT", "requiredData": REQUIRED,
-            "fromDate": lo.isoformat(), "toDate": hi.isoformat()}
+            "fromDate": series.start.isoformat(), "toDate": series.end.isoformat()}
 
 
 def parse(payload: dict, series: Series) -> List[Dict[str, object]]:
-    """The CE or PE block -> in-session rows (09:15-15:29 IST) inside the series' month."""
+    """The CE or PE block -> in-session rows (09:15-15:29 IST) inside the series' window."""
     data = (payload or {}).get("data") or {}
     side = data.get("ce" if series.option_type == "CE" else "pe") or {}
     stamps = side.get("timestamp") or []
-    lo, hi = month_bounds(series.month)
+    lo, hi = series.start, series.end
     rows = []
     for i, stamp in enumerate(stamps):
         start = datetime.fromtimestamp(float(stamp), tz=timezone.utc).astimezone(IST)
@@ -102,7 +137,8 @@ def dhan_poster(timeout: float = 60.0) -> Poster:
 
 
 def series_path(root: str, series: Series) -> str:
-    return os.path.join(root, "raw", series.symbol, series.month, f"{series.option_type}_{series.offset:+d}.csv.gz")
+    return os.path.join(root, "raw", series.symbol, series.month,
+                        f"{series.option_type}_{series.offset:+d}_{series.start:%d}.csv.gz")
 
 
 @dataclass
@@ -117,6 +153,8 @@ class Attempt:
     rows: int
     detail: str
     fetched_utc: str
+    start: str = ""      # the window, ISO dates; empty on lines of the month-per-request layout
+    end: str = ""
 
 
 class Manifest:
@@ -128,13 +166,14 @@ class Manifest:
                 for line in fh:
                     if line.strip():
                         a = Attempt(**json.loads(line))
-                        self.latest[(a.symbol, a.month, a.option_type, a.offset)] = a
+                        if a.start:       # month-per-request lines name no window: never "done" now
+                            self.latest[(a.symbol, a.start, a.option_type, a.offset)] = a
 
     def add(self, attempt: Attempt) -> None:
         os.makedirs(os.path.dirname(self.path), exist_ok=True)
         with open(self.path, "a") as fh:
             fh.write(json.dumps(asdict(attempt)) + "\n")
-        self.latest[(attempt.symbol, attempt.month, attempt.option_type, attempt.offset)] = attempt
+        self.latest[(attempt.symbol, attempt.start, attempt.option_type, attempt.offset)] = attempt
 
     def done(self, series: Series, root: str) -> bool:
         a = self.latest.get(series.key)
@@ -144,16 +183,18 @@ class Manifest:
 
 
 def plan(stock_months: Iterable[Tuple[str, str, str]], offsets: Sequence[int] = OFFSETS,
-         types: Sequence[str] = TYPES) -> List[Series]:
-    """(symbol, security id, YYYY-MM) -> every series, ordered month by month so an interrupted run is usable."""
+         types: Sequence[str] = TYPES, is_trading_day: Optional[Callable[[date], bool]] = None) -> List[Series]:
+    """(symbol, security id, YYYY-MM) -> every series of every two-day window, ordered month by month
+    so an interrupted run is usable."""
     seen, out = set(), []
     for symbol, security_id, month in sorted(set(stock_months), key=lambda x: (x[2], x[0])):
-        for option_type in types:
-            for offset in offsets:
-                s = Series(symbol, str(security_id), month, option_type, offset)
-                if s.key not in seen:
-                    seen.add(s.key)
-                    out.append(s)
+        for start, end in windows(month, is_trading_day):
+            for option_type in types:
+                for offset in offsets:
+                    s = Series(symbol, str(security_id), start, end, option_type, offset)
+                    if s.key not in seen:
+                        seen.add(s.key)
+                        out.append(s)
     return out
 
 
@@ -173,7 +214,8 @@ def fetch(root: str, manifest: Manifest, series: Series, post: Poster, pacer: Pa
         sleep(2 ** n)
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     base = dict(symbol=series.symbol, security_id=str(series.security_id), month=series.month,
-                option_type=series.option_type, offset=series.offset, fetched_utc=now)
+                option_type=series.option_type, offset=series.offset, fetched_utc=now,
+                start=series.start.isoformat(), end=series.end.isoformat())
     if status_code == 200 and isinstance(payload, dict):
         rows = parse(payload, series)
         if rows:
@@ -187,7 +229,7 @@ def fetch(root: str, manifest: Manifest, series: Series, post: Poster, pacer: Pa
             os.replace(tmp, path)
             attempt = Attempt(status="ok", http=200, rows=len(rows), detail="", **base)
         else:
-            attempt = Attempt(status="empty", http=200, rows=0, detail="no bars in the month", **base)
+            attempt = Attempt(status="empty", http=200, rows=0, detail="no bars in the window", **base)
     else:
         text = json.dumps(payload)[:200] if isinstance(payload, (dict, list)) else str(payload)[:200]
         attempt = Attempt(status="error", http=status_code, rows=0, detail=detail or text, **base)
@@ -212,7 +254,7 @@ def download(root: str, series_list: Sequence[Series], post: Poster, pacer: Opti
             a = fetch(root, manifest, s, post, pacer)
             counts[a.status] += 1
             if a.status == "error":
-                log(f"{s.symbol} {s.month} {s.option_type}{s.offset:+d} error http={a.http} {a.detail}")
+                log(f"{s.symbol} {s.start} {s.option_type}{s.offset:+d} error http={a.http} {a.detail}")
         if k % 200 == 0 or k == len(series_list):
             log(f"{k}/{len(series_list)} series · " + " ".join(f"{n}={v}" for n, v in counts.items()))
     return counts

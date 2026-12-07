@@ -59,7 +59,7 @@ INDEX_SYMBOLS: Dict[str, str] = {
     "INDIAVIX": "NSE:INDIAVIX-INDEX",
 }
 
-OPTION_FILE = re.compile(r"^(CE|PE)_([+-]\d+)\.csv\.gz$")
+OPTION_FILE = re.compile(r"^(CE|PE)_([+-]\d+)(?:_\d{2})?\.csv\.gz$")
 
 Candle = Tuple[str, str, datetime, float, float, float, float, int, str]
 OptionBar = Tuple[datetime, str, str, int, None, int, float, str, str,
@@ -121,7 +121,7 @@ def roll_up(minute_bars: Sequence[Candle], resolution: str) -> List[Candle]:
 
 
 def option_file_series(name: str) -> Optional[Tuple[str, int]]:
-    """'CE_+3.csv.gz' -> ('CE', 3); anything else -> None."""
+    """'CE_+3.csv.gz' (a month) or 'CE_+3_07.csv.gz' (a two-day window) -> ('CE', 3); anything else -> None."""
     m = OPTION_FILE.match(name)
     return (m.group(1), int(m.group(2))) if m else None
 

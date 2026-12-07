@@ -1,6 +1,6 @@
 """
 Index history (D0): candle and option requests go to their own endpoints with the
-right segment and instrument, option jobs run month by month, parsing keeps the
+right segment and instrument, option jobs run in two-day windows, parsing keeps the
 window and the session, finished jobs are skipped, and an expired token stops the
 run.
 """
@@ -35,27 +35,37 @@ class RequestTests(unittest.TestCase):
         self.assertEqual(("13", "IDX_I", "INDEX", "5"), (body["securityId"], body["exchangeSegment"], body["instrument"],
                                                           body["interval"]))
         self.assertEqual(2, len(c))                                  # 90-day windows
-        url, body = ih.request(ih.Job("options", "SENSEX", "51", "1", date(2024, 3, 1), date(2024, 3, 31), "PE", -5))
+        url, body = ih.request(ih.Job("options", "SENSEX", "51", "1", date(2024, 3, 4), date(2024, 3, 5), "PE", -5))
         self.assertEqual(ih.OPTIONS_URL, url)
         self.assertEqual(("BSE_FNO", "OPTIDX", "WEEK", 1, "ATM-5", "PUT", 51),
                          (body["exchangeSegment"], body["instrument"], body["expiryFlag"], body["expiryCode"],
                           body["strike"], body["drvOptionType"], body["securityId"]))
+        self.assertEqual(("2024-03-04", "2024-03-05"), (body["fromDate"], body["toDate"]))   # toDate inclusive
         with self.assertRaises(ValueError):
-            ih.request(ih.Job("options", "INDIAVIX", "21", "1", date(2024, 3, 1), date(2024, 3, 31), "CE", 0))
+            ih.request(ih.Job("options", "INDIAVIX", "21", "1", date(2024, 3, 4), date(2024, 3, 5), "CE", 0))
+        with self.assertRaises(ValueError):                         # Dhan refuses a third day (DH-905)
+            ih.request(ih.Job("options", "NIFTY", "13", "1", date(2024, 3, 4), date(2024, 3, 6), "CE", 0))
 
-    def test_option_jobs_go_month_by_month(self):
-        jobs = ih.option_jobs(["NIFTY", "BANKNIFTY"], date(2020, 8, 15), date(2020, 9, 10), offsets=(0,))
-        self.assertEqual(8, len(jobs))
-        self.assertEqual([date(2020, 8, 15)] * 4 + [date(2020, 9, 1)] * 4, [j.lo for j in jobs])
-        self.assertEqual(date(2020, 9, 10), jobs[-1].hi)
+    def test_option_jobs_go_in_two_day_windows_inside_each_month(self):
+        # Fri 28 Aug 2020 .. Tue 8 Sep 2020: Fri alone, Mon 31 Aug alone (the month ends),
+        # then Tue 1 + Wed 2, Thu 3 + Fri 4, Mon 7 + Tue 8.
+        self.assertEqual([(date(2020, 8, 28), date(2020, 8, 28)), (date(2020, 8, 31), date(2020, 8, 31)),
+                          (date(2020, 9, 1), date(2020, 9, 2)), (date(2020, 9, 3), date(2020, 9, 4)),
+                          (date(2020, 9, 7), date(2020, 9, 8))],
+                         ih.option_windows(date(2020, 8, 28), date(2020, 9, 8)))
+        jobs = ih.option_jobs(["NIFTY", "BANKNIFTY"], date(2020, 8, 28), date(2020, 9, 8), offsets=(0,))
+        self.assertEqual(5 * 2 * 2, len(jobs))
+        self.assertEqual([date(2020, 8, 28)] * 4, [j.lo for j in jobs[:4]])
+        self.assertEqual(date(2020, 9, 8), jobs[-1].hi)
+        self.assertTrue(all((j.hi - j.lo).days <= 1 for j in jobs))
 
     def test_offsets_parse_ranges_and_stay_within_dhan_limits(self):
         self.assertEqual([-10, -9, -8, -7, -6, 6, 7, 8, 9, 10], ih.parse_offsets("-10:-6, 6:10"))
         self.assertEqual(list(range(-5, 6)), ih.parse_offsets("-5:5"))
         self.assertEqual([0, 3], ih.parse_offsets("3,0,3"))
-        jobs = ih.option_jobs(["NIFTY"], date(2024, 3, 1), date(2024, 3, 31), ih.parse_offsets("6:7"))
+        jobs = ih.option_jobs(["NIFTY"], date(2024, 3, 4), date(2024, 3, 5), ih.parse_offsets("6:7"))
         self.assertEqual(["ATM+6", "ATM+7"] * 2, [ih.request(j)[1]["strike"] for j in jobs])
-        self.assertTrue(ih.path_of("/r", jobs[0]).endswith("NIFTY/2024-03/CE_+6.csv.gz"))
+        self.assertTrue(ih.path_of("/r", jobs[0]).endswith("NIFTY/2024-03/CE_+6_04.csv.gz"))
         with self.assertRaises(ValueError):
             ih.parse_offsets("-11:-6")
 
@@ -63,7 +73,7 @@ class RequestTests(unittest.TestCase):
         job = ih.Job("candles", "NIFTY", "13", "5", date(2020, 9, 1), date(2020, 9, 30))
         rows = ih.parse(job, block(["2020-08-31 15:25", "2020-09-01 09:10", "2020-09-01 09:15", "2020-09-30 15:25"]))
         self.assertEqual(["2020-09-01 09:15", "2020-09-30 15:25"], [r["bar_start_ist"] for r in rows])
-        opt = ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 30), "CE", 0)
+        opt = ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 2), "CE", 0)
         rows = ih.parse(opt, {"data": {"ce": block(["2020-09-01 09:15"], extra=("iv", "oi", "strike", "spot")), "pe": None}})
         self.assertEqual((7.0, 7.0), (rows[0]["strike"], rows[0]["spot"]))
 
@@ -81,8 +91,8 @@ class RunTests(unittest.TestCase):
 
     def test_finished_jobs_are_skipped_and_empties_are_final(self):
         jobs = [ih.Job("candles", "NIFTY", "13", "5", date(2020, 9, 1), date(2020, 9, 30)),
-                ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 30), "CE", 0),
-                ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 30), "PE", 0)]
+                ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 2), "CE", 0),
+                ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 2), "PE", 0)]
         counts = ih.run(self.root, jobs, self.post, Pacer(spacing=0, sleep=lambda _: None), log=lambda _: None)
         self.assertEqual({"ok": 2, "empty": 1, "error": 0, "skipped": 0}, counts)
         self.assertTrue(os.path.exists(ih.path_of(self.root, jobs[1])))
@@ -90,6 +100,14 @@ class RunTests(unittest.TestCase):
         counts = ih.run(self.root, jobs, self.post, Pacer(spacing=0, sleep=lambda _: None), log=lambda _: None)
         self.assertEqual([], self.calls)
         self.assertEqual(3, counts["skipped"])
+
+    def test_a_month_jobs_manifest_line_never_answers_for_a_two_day_window(self):
+        month = ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 30), "PE", 0)
+        manifest = ih.Manifest(self.root)
+        manifest.add(month, "empty", 200, 0, "no bars")
+        window = ih.Job("options", "NIFTY", "13", "1", date(2020, 9, 1), date(2020, 9, 2), "PE", 0)
+        self.assertFalse(ih.Manifest(self.root).done(window))
+        self.assertTrue(ih.Manifest(self.root).done(month))
 
     def test_expired_token_stops(self):
         jobs = ih.candle_jobs(["NIFTY"], ["5"], date(2020, 9, 1), date(2020, 9, 30))

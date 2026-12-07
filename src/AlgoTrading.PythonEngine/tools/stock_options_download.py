@@ -2,7 +2,9 @@
 tools/stock_options_download.py
 
 Dhan option history for the stocks in a picks list (data set D3), 5-minute bars,
-nearest monthly expiry, ATM-3..ATM+3, calls and puts, one calendar month per series.
+nearest monthly expiry, ATM-3..ATM+3, calls and puts, two calendar days per request
+(Dhan refuses anything longer since December 2026), so about 13 requests a
+series-month where there used to be one.
 
 Usage (from src/AlgoTrading.PythonEngine; credentials from --env-file or the
 environment, run after market hours):
