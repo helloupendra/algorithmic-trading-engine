@@ -2427,6 +2427,11 @@ from December 2021 to August 2026.
   15 minutes after the session closes, if later). Weekends and holidays run all
   day; a muhurat session is kept clear the same way. A unit in flight at 08:30
   finishes, and nothing new starts.
+- **Only while Dhan's token lasts.** The automatic sign-in does not run at
+  weekends (signing in then would also stop Monday's sign-in from moving back
+  to 08:00). Friday's token ends about 08:00 on Saturday, so the backfill
+  stops there and waits, asking again every 30 minutes, until Monday's
+  sign-in. That leaves about six days of quota a week, not seven.
 - **Behind the desk.** Every request goes through the process-wide
   `DhanRateGate` (one data request per 220 ms) in a background lane. A backfill
   call takes a free slot only when no other caller is waiting. So:
@@ -2449,9 +2454,10 @@ from December 2021 to August 2026.
 | Options, code 1 | at most about 2.3 million (220 stocks × about 750 windows × 14); 2 a unit where a stock had no options | at most about 1.4 billion (14 series × 375 bars a stock-day) | measured once the first windows compress; at the 40 bytes a row `option_history_bars` compresses to, at most about 56 GB |
 | Options, code 2 | about 2 a unit before late 2025 (empty), 14 after: about 0.6 million | far fewer: thin before late 2025 | a fraction of code 1 |
 
-- **Time.** Roughly 2.9 million requests in all, about 50 days at 60,000 a
-  day. Raising `DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY` to 75,000 shortens that
-  to about 40 days.
+- **Time.** Roughly 2.9 million requests in all: about 48 days of quota at
+  60,000 a day, which is about eight weeks at six days a week. Raising
+  `DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY` to 75,000 shortens that to about six
+  and a half weeks. `estimate.daysLeft` counts days of quota, not calendar days.
 - **Disk.** The server had about 189 GB free on 7 Dec 2026. A window's chunk
   before compression is about 250 MB.
 - **The real numbers.** `estimate.requestsPerWindow` is measured from the
