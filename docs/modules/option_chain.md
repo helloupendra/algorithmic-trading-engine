@@ -217,6 +217,176 @@ each), a day is one range on `(Underlying, ExpiryDate, CapturedUtc)` with only
 strikes within 3% of the spot, an IV reading is one capture, closed sessions are
 kept in memory once read, and today is read from its newest capture onward.
 
+## Our own IV and greeks: `option_chain_minutes`
+
+Dhan's chain carries an IV and greeks per strike, and they cannot be read as one
+surface: at a strike the call's IV and the put's disagree (on 7 Dec 2026 at 12:59,
+NIFTY 25,800 for 8 Dec: 15.28% against 14.41%), and from 15:30 to 15:45 the values
+freeze and then jump after the closing auction. So the API prices every capture
+itself, once a minute, and keeps the result in `option_chain_minutes`.
+
+**The model.** Black-76 on the forward, with no discounting (r = 0: over days to
+expiry the rate moves a premium by less than its spread).
+
+* **Forward** from put-call parity: the median of K + C − P over the six strikes
+  nearest the spot where both sides have a mid (bid and ask quoted, not crossed).
+  Too few mids: the same on last trades (`parity-ltp`). Neither: the spot
+  (`spot`). A pair more than 5% from the spot is not used. The row says which
+  (`ForwardBasis`) and how many strikes went into it. On 7 Dec at 12:59 the
+  forward was 25,779.4 with the spot at 25,766.1.
+* **Time** runs to the contract's last trade: 15:30 IST on expiry day for index
+  options, the derivatives close (15:45 from 7 Dec 2026) for stock options, as
+  calendar days over 365.
+* **IV** by bisection on each leg's mid (else its last trade), to 0.0001. A price
+  at or below the option's value with no time left has no IV, not a zero.
+* **A strike's IV** is its out-of-the-money side's (the put below the forward,
+  the call at or above), the side whose price is mostly time value; the other
+  side when that one is unpriced. Both sides' greeks are priced on that one IV,
+  so delta, gamma, vega and theta describe one surface. The vendor's IV stays in
+  the row beside ours.
+* **Greeks**: delta per side; gamma per point; vega per vol point; theta per
+  calendar day, in rupees per unit.
+
+On the 7 Dec 12:59 capture the call and put IVs at the four strikes around the
+money agree to 0.04 points (16.87/16.86, 16.57/16.56, 16.38/16.39, 16.26/16.29),
+where Dhan's differ by up to 0.9.
+
+**The row.** One per underlying, expiry and minute (the first capture of the
+minute; a row is never rewritten):
+
+| Field | What |
+| --- | --- |
+| `SpotPrice`, `Forward`, `ForwardBasis`, `ForwardStrikes`, `YearsToExpiry` | the inputs |
+| `AtmStrike` | the strike nearest the forward |
+| `AtmIv`, `AtmCallIv`, `AtmPutIv`, `VendorAtmIv` | ATM IV, ours (mean of the two sides) and the vendor's |
+| `StraddlePrice`, `StraddleBasis` | the ATM straddle at mids (`mid`, `ltp` or `mixed`) |
+| `SpotAtmStrike`, `SpotStraddleLtp` | the strike nearest the spot and its straddle at last trades: the straddle band's input |
+| `Skew25` | the 25-delta put's IV less the 25-delta call's |
+| `TotalCallOi` … `PcrVolume`, `MaxPain`, `CallWall`, `PutWall` | the whole chain's totals; null on a history row |
+| `Strikes` and the per-strike arrays | prices, IVs (ours and the vendor's), greeks, OI and OI change for every strike within 6% of the forward |
+
+The per-strike values are arrays in strike order, so a minute is one row and a
+session of the nearest expiry about 375. A TimescaleDB hypertable (7-day chunks,
+compressed after 7 days, segmented by underlying and expiry), so a day's smile or
+heat-map is one range read. MCX underlyings are left out: their options are priced
+on a future the chain does not carry.
+
+**How it fills.** `OptionChainMetricsService`, inside the API:
+
+* Every 20 seconds, the captures written since the last pass (with three minutes
+  of overlap for a late commit).
+* Then, only outside NSE's derivatives session (from half an hour before the
+  open to a quarter hour after the close), the backfill: every recorded day,
+  newest first, 15 captures a batch with a pause after each, up to 12 seconds of
+  each 20. A minute already written is skipped, so it resumes after a restart. A
+  restart in the session looks back 30 minutes live (enough for the alerts) and
+  leaves the rest of the morning to the evening.
+* Once every recorded day is in, the date is kept in `system_settings`
+  (`option_chain.minutes.backfill`) and later plans cover only the last 14 days.
+  Delete the key to have every day checked again.
+* **Gaps from the option history.** After a past day's captures, the minutes the
+  recorder missed are filled from Dhan's 1-minute option history
+  (`option_history_bars`: ATM±10, both sides, with OI and spot) for NIFTY,
+  BANKNIFTY and SENSEX, from the first day the chain was recorded on, the days it
+  missed entirely included. Such a row has `Source = history`: priced on last
+  trades, the strikes around the money only, OI change measured from the
+  session's first bar, and no whole-chain totals. The page labels it.
+
+`GET /api/OptionChain/metrics/status` says where it is: rows written live and by
+backfill, the day being filled, the days left. Settings:
+`OptionChainMetrics:Enabled` (true; false for a second API on a database another
+already fills) and `OptionChainMetrics:HistoryUnderlyings`
+(`NIFTY,BANKNIFTY,SENSEX`).
+
+The table is derived: it can be dropped and refilled from `option_chain_snapshots`
+and the option history, so the Drive archive does not export it.
+
+## The straddle band
+
+The one chain reading that held in the research (7 Dec 2026, notebook): from the
+09:30 straddle, the index's range for the rest of the day.
+
+```
+n = sessions after today up to and including the expiry (0 on expiry day)
+E = (ATM call + ATM put at their last trades, 09:30) × √(0.96 ÷ (0.96 + n))
+band = the index at 09:30 ± 1.62 × E
+```
+
+The ATM strike is the one nearest the spot; the straddle is the last capture
+between 09:25 and 09:30; the index at 09:30 is its 09:29 one-minute bar's close
+(the capture's spot when there is no bar). The band held the rest of the session
+on 80.0% of development sessions and 80.1% of the unseen years. On expiry day the
+narrower band breaks too often, and the page adds the wide band at 1.97 × E (1.85
+on the development years). On 7 Dec: 25,721.30 at 09:30, the 25,700 straddle
+239.85, one session to expiry: E = 167.9, band 25,449 to 25,993.
+
+`GET /api/OptionChain/band` answers `pending` before 09:30, `unavailable` with
+the reason when the chain was not recorded at 09:25 to 09:30, and otherwise the
+band, the index's high and low since, and the first minute it broke the band
+(the wide band on expiry day).
+
+## What a recording is missing
+
+`GET /api/OptionChain/gaps` reads a day's captures of the nearest expiry against
+the session's minutes and names every stretch that is:
+
+* **missing**: two minutes or more with no capture (a single late minute is
+  counted, not listed);
+* **thin**: captures with fewer than 80% of the day's usual number of strikes;
+* **stalled**: the session is open and nothing has landed for three minutes.
+
+with the minutes filled from the option history beside them. The page shows the
+exact windows above every tab, and never shows a day it has not read as complete.
+16 Nov to 4 Dec 2026 is the known hole: 18–25 Nov, 27 Nov, 1 Dec and 3–4 Dec have
+no chain at all and 16, 17 and 30 Nov are partial; the history fills the
+NIFTY, BANKNIFTY and SENSEX minutes around the money.
+
+## Alerts
+
+`ChainAlertService` scans every 30 seconds while an options market is open and
+records each event once a day in `alert_events` (source `option-chain`, key
+`chain:{underlying}:{day}:{event}`):
+
+| Alert | Fires when | Event |
+| --- | --- | --- |
+| Straddle band | the index's one-minute high or low reaches the band (the wide band on expiry day) | once a day each way |
+| ATM IV jump | our ATM IV moves by 1.0 vol point or more within 5 minutes, both readings from 09:30 on; not in the last hour of an expiry | once a day each way |
+| OI surge | a strike's OI on one side moves by 25% of its own OI and by 4% of its side's OI across the money ±10 strikes within 15 minutes, from 09:30 on; a strike with no OI before is left out | once a day per strike, side and direction |
+| Recorder stall | no capture of an index chain for 3 minutes while its market is open | once a day per underlying, to the system channel |
+
+The thresholds were set on recorded days. ATM IV moved one point in five minutes
+once in five index-days (NIFTY, 7 Dec 12:20); the OI rule fired at 6 NIFTY
+strike-sides a day, 4 SENSEX and none on BANKNIFTY on 7 Dec (at 1% of the side
+instead of 4% it was 18 to 27 a day on NIFTY).
+
+The market alerts go to `OptionChainAlerts:TelegramChannel`, else the candle
+patterns' channel, at most four messages in five minutes; an event first seen more
+than five minutes after it happened (the API was down) is recorded, not sent. The
+switches and thresholds are one JSON value in `system_settings`
+(`option_chain.alerts`), shown on the Alerts tab and changed there by an admin;
+`OptionChainAlerts:Enabled=false` turns the scanner off for a second API.
+
+## On the page
+
+* **In plain words**: the top of the Chain and Levels tabs says the day's chain
+  in three to five sentences. They cover:
+  * the spot, and the strikes with the most put and call open interest;
+  * the move the ATM straddle prices to expiry;
+  * the day's straddle band, and whether the index has left it;
+  * our ATM IV against the session's first minute;
+  * which side's open interest has grown more since the open.
+
+  Each sentence links to the tab with the detail. Facts only: nothing says to
+  trade. A missing number is "not recorded", and a reading still loading is
+  left out. In replay it reads the minute on the clock.
+* **What the recording is missing**: a line above every tab names the day's
+  missing, thin or stalled minutes in IST, and which of them are shown from the
+  option history. Nothing on a complete day, and nothing while it loads.
+* **The straddle band on the price chart**: Markets → Chart draws the band on
+  NIFTY, BANKNIFTY and SENSEX at intraday resolutions, from the 09:30 bar to the
+  close. The band is dashed and the wide expiry-day band dotted. A caption gives
+  the 09:30 level and E.
+
 ## Operating it
 
 Start and stop from **Data → Feeds**, beside the ingestor's control. The
@@ -248,6 +418,13 @@ as soon as anything comes back.
 | GET | `/api/OptionChain/poller/status` · `/logs` | process state and output |
 | GET | `/api/Straddle` | one session's ATM straddle and IV, a point per capture minute; `date` (IST), default today; market-data grant |
 | GET | `/api/Straddle/iv-history` | the last year's ATM IV near each session's open and close, and the IV rank and percentile of the value now with the sessions used; market-data grant |
+| GET | `/api/OptionChain/volatility` | one minute of `option_chain_minutes`: the smile of one expiry (our IV, the vendor's, greeks, OI by strike), the term structure across the day's expiries, and the day's minutes; `expiry`, `asOfUtc` for replay; market-data grant |
+| GET | `/api/OptionChain/heatmap` | OI and OI change by strike and minute through one session of one expiry, with the spot and each minute's source; `day`, `expiry`, `margin` (strikes beyond the day's range, default 10); market-data grant |
+| GET | `/api/OptionChain/band` | the day's straddle band (`day`, default today), the index's high and low since 09:30 and the first minute it broke the band; market-data grant |
+| GET | `/api/OptionChain/gaps` | the day's missing, thin and stalled stretches of the nearest expiry's recording, and the minutes filled from the option history; market-data grant |
+| GET | `/api/OptionChain/metrics/status` | the minute writer and its backfill: rows written, the day being filled, days left |
+| GET | `/api/OptionChain/alerts` | the chain alerts' settings and the day's alerts (`day`, default today), with Telegram's state; market-data grant |
+| PUT | `/api/OptionChain/alerts/settings` | replace the alerts' settings; admin only |
 
 ## Writer health
 
