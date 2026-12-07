@@ -896,6 +896,10 @@ export interface MutualFundExplore {
   asOf: string | null
   computedUtc: string | null
   total: number
+  /** Schemes matching the filters with too little history for figures (under a year of NAVs, or not ranked), counted either way. */
+  shortHistory?: number
+  /** True when those were left out (fullHistory=true), so total counts the rest. */
+  shortHistoryHidden?: boolean
   skip: number
   take: number
   sort: string
@@ -910,12 +914,12 @@ export type ExploreSort = 'name' | 'return1y' | 'return3y' | 'return5y' | 'retur
 
 export const EXPLORE_SORTS: readonly { key: ExploreSort; label: string }[] = [
   { key: 'name', label: 'Name' },
-  { key: 'return1y', label: 'Past 1-year return' },
-  { key: 'return3y', label: 'Past 3-year return' },
-  { key: 'return5y', label: 'Past 5-year return' },
-  { key: 'return10y', label: 'Past 10-year return' },
-  { key: 'ter', label: 'TER' },
-  { key: 'volatility', label: 'Volatility' },
+  { key: 'return1y', label: 'Growth, past 1 year' },
+  { key: 'return3y', label: 'Avg yearly growth, past 3 years' },
+  { key: 'return5y', label: 'Avg yearly growth, past 5 years' },
+  { key: 'return10y', label: 'Avg yearly growth, past 10 years' },
+  { key: 'ter', label: 'Yearly cost (TER)' },
+  { key: 'volatility', label: 'Ups and downs (volatility)' },
 ]
 
 export const EXPLORE_PAGE = 50
@@ -927,8 +931,12 @@ export interface ExploreState {
   type: string
   /** An AMFI category key: the filter before fund types, kept so old addresses still work. */
   category: string
+  /** "direct" (the default), "regular", or "" for both (plan=all in the address). */
   plan: string
+  /** "growth" (the default), "idcw", or "" for both (option=all). */
   option: string
+  /** True to list the schemes with too little history for figures too (history=all); they are left out by default. */
+  allHistory: boolean
   sort: ExploreSort
   /** "asc" or "desc"; empty for the API's own default (returns highest first, the rest lowest first). */
   dir: '' | 'asc' | 'desc'
@@ -941,13 +949,16 @@ export function readExploreState(params: URLSearchParams): ExploreState {
   const sort = params.get('sort') ?? ''
   const dir = params.get('dir') ?? ''
   const page = Number(params.get('page') ?? '1')
-  const pick = (value: string | null, allowed: readonly string[]) => (value && allowed.includes(value) ? value : '')
+  // A plan or option opens on direct and growth: what someone new to funds compares. "all" is both; anything else, the default.
+  const pick = (value: string | null, allowed: readonly string[], fallback: string) =>
+    value === 'all' ? '' : value && allowed.includes(value) ? value : fallback
   return {
     search: params.get('q') ?? '',
     type: params.get('type') ?? '',
     category: params.get('category') ?? '',
-    plan: pick(params.get('plan'), ['direct', 'regular']),
-    option: pick(params.get('option'), ['growth', 'idcw']),
+    plan: pick(params.get('plan'), ['direct', 'regular'], 'direct'),
+    option: pick(params.get('option'), ['growth', 'idcw'], 'growth'),
+    allHistory: params.get('history') === 'all',
     sort: SORT_KEYS.has(sort) ? (sort as ExploreSort) : 'name',
     dir: dir === 'asc' || dir === 'desc' ? dir : '',
     page: Number.isSafeInteger(page) && page >= 1 ? page : 1,
@@ -960,8 +971,9 @@ export function exploreParams(s: ExploreState): URLSearchParams {
   if (s.search.trim()) p.set('q', s.search.trim())
   if (s.type) p.set('type', s.type)
   if (s.category) p.set('category', s.category)
-  if (s.plan) p.set('plan', s.plan)
-  if (s.option) p.set('option', s.option)
+  if (s.plan !== 'direct') p.set('plan', s.plan || 'all')
+  if (s.option !== 'growth') p.set('option', s.option || 'all')
+  if (s.allHistory) p.set('history', 'all')
   if (s.sort !== 'name') p.set('sort', s.sort)
   if (s.dir) p.set('dir', s.dir)
   if (s.page > 1) p.set('page', String(s.page))
@@ -982,6 +994,7 @@ export function exploreQuery(s: ExploreState): string {
   if (s.category) p.set('category', s.category)
   if (s.plan) p.set('plan', s.plan)
   if (s.option) p.set('option', s.option)
+  if (!s.allHistory) p.set('fullHistory', 'true')
   p.set('sort', s.sort)
   p.set('dir', exploreDirection(s))
   p.set('skip', String((s.page - 1) * EXPLORE_PAGE))

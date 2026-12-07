@@ -172,6 +172,24 @@ describe('the Mutual funds pages', () => {
     expect(html).toContain(MF_NOT_ADVICE_LINE)
   })
 
+  it('opens the explorer on direct growth funds with figures, in plain words, the rest a click away', () => {
+    const state = readExploreState(new URLSearchParams(''))
+    expect(exploreQuery(state)).toBe('plan=direct&option=growth&fullHistory=true&sort=name&dir=asc&skip=0&take=50')
+    const html = render('/funds/explore', '/funds/explore', <FundsExplorerPage />, (c) =>
+      c.setQueryData(['mutualFunds', 'explore', exploreQuery(state)], { ...explore, shortHistory: 312, shortHistoryHidden: true }),
+    )
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Direct</)
+    expect(html).toMatch(/aria-pressed="true"[^>]*>Growth</)
+    expect(html).toContain('<b>Direct</b>: bought straight from the fund house, lower yearly cost. <b>Regular</b>: through an agent, paid out of your')
+    expect(html).toContain('<b>Growth</b>: profits stay invested. <b>IDCW</b>: part is paid out now and then.')
+    expect(html).toContain('Show funds with too little history')
+    expect(html).toContain('312 funds with less than a year of NAVs or not in the nightly ranking, left out')
+    expect(html).not.toMatch(/type="checkbox" checked=""[^>]*\/>\s*<span>Show funds/)
+    // The plain words lead each header; the term stays in brackets and in the tooltip.
+    for (const header of ['Avg yearly growth', 'Ups and downs (volatility)', 'Yearly cost (TER)', 'Price of 1 unit (NAV)']) expect(html).toContain(header)
+    expect(html).toContain('title="TER, the total expense ratio')
+  })
+
   it('works a ₹10,000 SIP out on the scheme picked in the address, five years back from its last NAV', () => {
     const html = render('/funds/calculators?code=120716', '/funds/calculators', <FundsCalculatorsPage />, (c) =>
       c.setQueryData(['mutualFunds', 'nav', 120716], navs()),

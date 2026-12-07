@@ -36,7 +36,7 @@ public sealed class MutualFundExplorer
         "An IDCW option's NAV falls by each payout, so its NAV change is not the return: the growth option of the same scheme shows the figures.";
 
     public const string NotRankedMissing =
-        "Not in the nightly ranking: it ranks active growth-option schemes of a SEBI category with a NAV on the ranking's day.";
+        "Not in the nightly ranking: it ranks active growth-option schemes of a fund type with a NAV on the ranking's day.";
 
     private const string CacheKey = "mf-explorer-universe";
 
@@ -63,15 +63,26 @@ public sealed class MutualFundExplorer
         decimal? LastNav,
         DateOnly? LastNavDate,
         MutualFundSchemeStats? Stats,
-        string? TypeId = null);
+        string? TypeId = null,
+        DateOnly? FirstNavDate = null);
 
     /// <summary>Everything the explorer serves from: the schemes and when the ranking ran.</summary>
     public sealed record Universe(IReadOnlyList<Entry> Entries, DateOnly? AsOf, DateTime? ComputedUtc, bool HasNewFigures);
 
     /// <summary>The explorer's question, as the controller read it.</summary>
-    /// <remarks><paramref name="Type"/> is a fund type's id (<see cref="FundTypes"/>): one SEBI category however AMFI spells it.</remarks>
+    /// <remarks><paramref name="Type"/> is a fund type's id (<see cref="FundTypes"/>): one SEBI category however AMFI spells it.
+    /// <paramref name="FullHistory"/> leaves out the schemes with too little history (<see cref="ShortHistory"/>).</remarks>
     public sealed record Query(string? Search, string? Category, string? Plan, string? Option, string Sort, bool Descending, int Skip, int Take,
-        string? Type = null);
+        string? Type = null, bool FullHistory = false);
+
+    /// <summary>
+    /// A scheme with too little history for the explorer's figures: less than a year of stored NAVs to its latest, or a
+    /// growth option the nightly ranking has no row for (no NAV on the ranking's day). An IDCW option with a year of NAVs
+    /// is not one: it never has figures, and its row says why.
+    /// </summary>
+    public static bool ShortHistory(Entry e) =>
+        e.FirstNavDate is not { } first || e.LastNavDate is not { } last || first > last.AddYears(-1)
+        || (e.Option == MutualFundOptions.Growth && e.Stats is null);
 
     /// <summary>The page asked for.</summary>
     public async Task<MutualFundExploreResponse> ExploreAsync(Query query, CancellationToken ct)
@@ -103,6 +114,8 @@ public sealed class MutualFundExplorer
         if (!string.IsNullOrWhiteSpace(query.Option)) matching = matching.Where(e => e.Option == query.Option);
 
         var list = matching.ToList();
+        int shortHistory = list.Count(ShortHistory);
+        if (query.FullHistory) list = list.Where(e => !ShortHistory(e)).ToList();
         var sorted = Sort(list, query.Sort, query.Descending);
 
         var response = new MutualFundExploreResponse
@@ -110,6 +123,8 @@ public sealed class MutualFundExplorer
             AsOf = universe.AsOf,
             ComputedUtc = universe.ComputedUtc is { } at ? DateTime.SpecifyKind(at, DateTimeKind.Utc) : null,
             Total = list.Count,
+            ShortHistory = shortHistory,
+            ShortHistoryHidden = query.FullHistory,
             Skip = query.Skip,
             Take = query.Take,
             Sort = query.Sort,
@@ -132,7 +147,7 @@ public sealed class MutualFundExplorer
         response.Notes.Add("A one-day NAV change no market makes is not read as a return. A change by a power of ten is the unit's face value changing (₹10 to ₹1,000): the NAVs before it are scaled to match. Any other (the NAV ×1.5 or more, or halved or less, in a day; a debt fund's NAV up 10% or more) is not computed across, so a period spanning it is blank. The scheme's row says which.");
         response.Notes.Add("TER is the plan's total expense ratio from AMFI's disclosure, matched by the scheme's name; blank when no single match is found.");
         response.Notes.Add("Assets under management (AUM) are not collected yet, so they are neither shown nor sortable.");
-        response.Notes.Add("A rank is the scheme's place by that period's past return among schemes of the same category and plan. Sorting is a choice of column, not a recommendation.");
+        response.Notes.Add("A rank is the scheme's place by that period's past return among funds of the same type and plan; an index fund's, among those copying the same index. Sorting is a choice of column, not a recommendation.");
         return response;
     }
 
@@ -232,7 +247,7 @@ public sealed class MutualFundExplorer
 
         var schemes = await _db.MutualFundSchemes.AsNoTracking()
             .Where(s => s.IsActive && (s.Option == MutualFundOptions.Growth || s.Option == MutualFundOptions.Idcw))
-            .Select(s => new { s.SchemeCode, s.SchemeName, s.Amc, s.IsinGrowth, s.IsinReinvest, s.Category, s.Plan, s.Option, s.LastNav, s.LastNavDate })
+            .Select(s => new { s.SchemeCode, s.SchemeName, s.Amc, s.IsinGrowth, s.IsinReinvest, s.Category, s.Plan, s.Option, s.LastNav, s.LastNavDate, s.FirstNavDate })
             .ToListAsync(ct);
         var stats = await _db.MutualFundSchemeStats.AsNoTracking().ToDictionaryAsync(s => s.SchemeCode, ct);
 
@@ -241,7 +256,7 @@ public sealed class MutualFundExplorer
             var category = MutualFundCategories.Parse(s.Category);
             string key = category.PeerKey ?? $"{category.Type}|{category.Name}".ToLowerInvariant();
             return new Entry(s.SchemeCode, s.SchemeName, s.Amc, s.IsinGrowth, s.IsinReinvest, category.PeerName, key, s.Plan, s.Option,
-                s.LastNav, s.LastNavDate, stats.GetValueOrDefault(s.SchemeCode), FundTypes.Of(s.Category, s.SchemeName)?.Id);
+                s.LastNav, s.LastNavDate, stats.GetValueOrDefault(s.SchemeCode), FundTypes.Of(s.Category, s.SchemeName)?.Id, s.FirstNavDate);
         }).ToList();
 
         var first = stats.Values.FirstOrDefault();

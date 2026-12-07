@@ -374,3 +374,10 @@ span.mf-amfi { display: block; }
   .ft-table th:first-child,
   .ft-table td:first-child { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 }
+
+/* Explore: what plan and option mean, and the box for funds with too little history. */
+.mf-explain { display: grid; gap: 2px; margin: 10px 0 0; font-size: 13px; line-height: 1.5; color: var(--text-2); }
+.mf-explain p { margin: 0; }
+.mf-explain b { color: var(--text); font-weight: 600; }
+.mf-check { display: flex; align-items: flex-start; gap: 8px; margin: 10px 0 0; font-size: 13px; line-height: 1.45; cursor: pointer; }
+.mf-check input { flex: none; margin: 2px 0 0; }

@@ -61,10 +61,10 @@ const OPTION_FILTERS = [
 ] as const
 
 const PERIODS = [
-  { years: 1, label: 'Past 1 year', sub: 'return' },
-  { years: 3, label: 'Past 3 years', sub: 'a year' },
-  { years: 5, label: 'Past 5 years', sub: 'a year' },
-  { years: 10, label: 'Past 10 years', sub: 'a year' },
+  { years: 1, sub: 'past 1 year' },
+  { years: 3, sub: 'past 3 years' },
+  { years: 5, sub: 'past 5 years' },
+  { years: 10, sub: 'past 10 years' },
 ] as const
 
 type Picked = Pick<MutualFundExploreRow, 'schemeCode' | 'schemeName'>
@@ -123,20 +123,20 @@ function ExploreTable({
                   key={p.years}
                   scope="col"
                   className="r"
-                  title={`${p.years === 1 ? 'The NAV change over the past year' : `The yearly rate (CAGR) over the past ${p.years} years`}, and the place among funds of the same type and plan, an index fund among those copying the same index (1st is the highest past return)`}
+                  title={`${p.years === 1 ? 'Growth over the past year: the NAV’s change' : `Average yearly growth (CAGR) over the past ${p.years} years`}, and the place among funds of the same type and plan, an index fund among those copying the same index (1st is the highest past return)`}
                 >
-                  {p.label}
+                  Avg yearly growth
                   <span className="cell-sub">{p.sub} · place</span>
                 </th>
               ))}
-              <th scope="col" className="r" title="Annualised swing of daily NAV changes over 3 years (1 year for a younger scheme)">
-                Volatility
+              <th scope="col" className="r" title="Volatility: the annualised swing of daily NAV changes over 3 years (1 year for a younger scheme)">
+                Ups and downs (volatility)
               </th>
-              <th scope="col" className="r" title="Total expense ratio of this plan, a percent of assets a year">
-                TER
+              <th scope="col" className="r" title="TER, the total expense ratio: the plan’s cost, a percent of your money taken each year">
+                Yearly cost (TER)
               </th>
-              <th scope="col" className="r">
-                NAV
+              <th scope="col" className="r" title="NAV, the net asset value: the price of one unit on its latest day">
+                Price of 1 unit (NAV)
               </th>
             </tr>
           </thead>
@@ -209,6 +209,37 @@ function ExploreTable({
         </ul>
       )}
     </>
+  )
+}
+
+/**
+ * The schemes with too little history for figures (under a year of NAVs, or not in the nightly ranking) are left out
+ * until asked for; the box says how many.
+ */
+function ShortHistoryToggle({
+  data,
+  on,
+  go,
+}: {
+  data: MutualFundExplore | undefined
+  on: boolean
+  go: (next: Partial<ExploreState>) => void
+}) {
+  const count = data?.shortHistory ?? 0
+  return (
+    <label className="mf-check">
+      <input type="checkbox" checked={on} onChange={(e) => go({ allHistory: e.target.checked })} />
+      <span>
+        Show funds with too little history
+        {data && (
+          <span className="muted">
+            {' '}
+            · {formatNumber(count)} {count === 1 ? 'fund' : 'funds'} with less than a year of NAVs or not in the nightly ranking
+            {on ? ', shown without figures' : ', left out'}
+          </span>
+        )}
+      </span>
+    </label>
   )
 }
 
@@ -385,6 +416,18 @@ export function FundsExplorerPage() {
             </select>
           </label>
         </div>
+
+        <div className="mf-explain">
+          <p>
+            <b>Direct</b>: bought straight from the fund house, lower yearly cost. <b>Regular</b>: through an agent, paid out of your
+            money.
+          </p>
+          <p>
+            <b>Growth</b>: profits stay invested. <b>IDCW</b>: part is paid out now and then.
+          </p>
+        </div>
+
+        <ShortHistoryToggle data={data} on={state.allHistory} go={go} />
 
         <TypeFilterNote state={state} types={data?.types ?? []} categoryLabel={data?.categories.find((c) => c.key === state.category)?.label} go={go} />
 

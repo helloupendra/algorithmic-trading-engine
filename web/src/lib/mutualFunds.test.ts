@@ -548,22 +548,38 @@ describe('compare', () => {
 
 describe('the explorer', () => {
   it('reads its state from the address, and drops what it does not know', () => {
+    // Direct and growth, with figures: what someone new to funds compares.
     expect(readExploreState(new URLSearchParams(''))).toEqual({
       search: '',
       type: '',
       category: '',
-      plan: '',
-      option: '',
+      plan: 'direct',
+      option: 'growth',
+      allHistory: false,
       sort: 'name',
       dir: '',
       page: 1,
     })
     expect(
-      readExploreState(new URLSearchParams('q=hdfc&type=liquid&category=large%20cap&plan=direct&option=idcw&sort=return3y&dir=asc&page=3')),
-    ).toEqual({ search: 'hdfc', type: 'liquid', category: 'large cap', plan: 'direct', option: 'idcw', sort: 'return3y', dir: 'asc', page: 3 })
-    expect(readExploreState(new URLSearchParams('plan=both&option=x&sort=rating&dir=up&page=-2'))).toMatchObject({
-      plan: '',
-      option: '',
+      readExploreState(
+        new URLSearchParams('q=hdfc&type=liquid&category=large%20cap&plan=regular&option=idcw&history=all&sort=return3y&dir=asc&page=3'),
+      ),
+    ).toEqual({
+      search: 'hdfc',
+      type: 'liquid',
+      category: 'large cap',
+      plan: 'regular',
+      option: 'idcw',
+      allHistory: true,
+      sort: 'return3y',
+      dir: 'asc',
+      page: 3,
+    })
+    expect(readExploreState(new URLSearchParams('plan=all&option=all'))).toMatchObject({ plan: '', option: '' })
+    expect(readExploreState(new URLSearchParams('plan=both&option=x&history=some&sort=rating&dir=up&page=-2'))).toMatchObject({
+      plan: 'direct',
+      option: 'growth',
+      allHistory: false,
       sort: 'name',
       dir: '',
       page: 1,
@@ -574,6 +590,10 @@ describe('the explorer', () => {
     const plain = readExploreState(new URLSearchParams(''))
     expect(exploreParams(plain).toString()).toBe('')
     expect(exploreParams({ ...plain, search: ' axis ', sort: 'ter', page: 2 }).toString()).toBe('q=axis&sort=ter&page=2')
+    expect(exploreParams({ ...plain, plan: '', option: 'idcw', allHistory: true }).toString()).toBe('plan=all&option=idcw&history=all')
+    // What it writes, it reads back.
+    const both = { ...plain, plan: '', option: '', allHistory: true }
+    expect(readExploreState(exploreParams(both))).toEqual(both)
   })
 
   it('opens by name, and runs a return highest first and a cost or a swing lowest first unless turned round', () => {
@@ -583,8 +603,9 @@ describe('the explorer', () => {
     expect(exploreDirection({ sort: 'ter', dir: '' })).toBe('asc')
     expect(exploreDirection({ sort: 'volatility', dir: 'desc' })).toBe('desc')
     expect(exploreQuery({ ...plain, plan: 'regular', sort: 'return1y', page: 3 })).toBe(
-      'plan=regular&sort=return1y&dir=desc&skip=100&take=50',
+      'plan=regular&option=growth&fullHistory=true&sort=return1y&dir=desc&skip=100&take=50',
     )
+    expect(exploreQuery({ ...plain, plan: '', option: '', allHistory: true })).toBe('sort=name&dir=asc&skip=0&take=50')
   })
 
   it('says which rows are on screen', () => {
@@ -703,7 +724,7 @@ describe("the mutual fund pages' own words", () => {
     expect(all).toContain('Compare funds')
     expect(all).toContain('Report data')
     expect(all).toContain('Not recovered by')
-    expect(all).toContain('Past 10-year return')
+    expect(all).toContain('Avg yearly growth, past 10 years')
     expect(all).toContain('Assumed rate, % a year')
     expect(all).toContain('subject to market risks')
     expect(all).toContain('What can go wrong')

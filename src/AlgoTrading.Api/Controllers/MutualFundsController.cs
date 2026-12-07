@@ -98,13 +98,15 @@ public class MutualFundsController : ControllerBase
     /// <paramref name="type"/> (an id from the answer's types: one SEBI category however AMFI spells it), sorted by
     /// <paramref name="sort"/> (name, return1y, return3y, return5y, return10y, ter, volatility) in <paramref name="dir"/>
     /// (asc, desc; a return runs highest first and the rest lowest first unless told otherwise). Schemes without the
-    /// figure come last. Past figures, from the nightly ranking; facts only.
+    /// figure come last. <paramref name="fullHistory"/> leaves out the schemes with too little history for figures (less
+    /// than a year of NAVs, or a growth option not in the ranking); the answer counts them either way. Past figures, from
+    /// the nightly ranking; facts only.
     /// </summary>
     [HttpGet("explore")]
     public async Task<ActionResult<MutualFundExploreResponse>> Explore([FromQuery] string? search, [FromQuery] string? category,
         [FromQuery] string? plan, [FromQuery] string? option, [FromQuery] string? sort, [FromQuery] string? dir,
         [FromQuery] int skip = 0, [FromQuery] int take = MutualFundExplorer.DefaultTake, [FromQuery] string? type = null,
-        CancellationToken cancellationToken = default)
+        [FromQuery] bool fullHistory = false, CancellationToken cancellationToken = default)
     {
         string by = string.IsNullOrWhiteSpace(sort) ? "name" : sort.Trim().ToLowerInvariant();
         if (!MutualFundExplorer.Sorts.Contains(by))
@@ -129,7 +131,7 @@ public class MutualFundsController : ControllerBase
             return BadRequest(new { message = "type is a fund type's id from the answer's types, such as liquid or index-nifty-50." });
 
         var query = new MutualFundExplorer.Query(search, string.IsNullOrWhiteSpace(category) ? null : category.Trim(), planKey, optionKey,
-            by, descending, skip, take, typeKey);
+            by, descending, skip, take, typeKey, fullHistory);
         return Ok(await _explorer.ExploreAsync(query, cancellationToken));
     }
 

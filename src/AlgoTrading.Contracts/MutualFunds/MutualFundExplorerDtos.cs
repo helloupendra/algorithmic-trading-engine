@@ -16,6 +16,15 @@ public class MutualFundExploreResponse
     /// <summary>The schemes that match the search and filters, before paging.</summary>
     public int Total { get; set; }
 
+    /// <summary>
+    /// How many of the schemes that match have too little history for figures: less than a year of NAVs, or a growth
+    /// option the nightly ranking has no row for. Counted whether or not they are left out.
+    /// </summary>
+    public int ShortHistory { get; set; }
+
+    /// <summary>True when those schemes were left out (fullHistory=true): <see cref="Total"/> then counts the rest.</summary>
+    public bool ShortHistoryHidden { get; set; }
+
     public int Skip { get; set; }
     public int Take { get; set; }
 

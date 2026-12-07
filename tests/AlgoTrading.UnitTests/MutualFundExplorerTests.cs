@@ -101,11 +101,11 @@ public class MutualFundExplorerTests
     };
 
     private static MutualFundExplorer.Entry Entry(int code, string name, string plan = "direct", string option = "growth",
-        string category = LargeCap, MutualFundSchemeStats? stats = null, string amc = "Alpha AMC")
+        string category = LargeCap, MutualFundSchemeStats? stats = null, string amc = "Alpha AMC", DateOnly? first = null)
     {
         var parsed = MutualFundCategories.Parse(category);
         return new MutualFundExplorer.Entry(code, name, amc, $"INF{code:D9}", null, parsed.PeerName, parsed.PeerKey!, plan, option, 10m, AsOf, stats,
-            FundTypes.Of(category, name)?.Id);
+            FundTypes.Of(category, name)?.Id, first ?? new DateOnly(2015, 1, 1));
     }
 
     private static MutualFundExplorer.Universe Universe(bool hasNewFigures = true) => new(
@@ -120,8 +120,34 @@ public class MutualFundExplorerTests
         AsOf, new DateTime(2026, 10, 30, 18, 8, 0, DateTimeKind.Utc), hasNewFigures);
 
     private static MutualFundExplorer.Query Ask(string sort = "name", bool descending = false, string? search = null, string? category = null,
-        string? plan = null, string? option = null, int skip = 0, int take = 50, string? type = null) =>
-        new(search, category, plan, option, sort, descending, skip, take, type);
+        string? plan = null, string? option = null, int skip = 0, int take = 50, string? type = null, bool fullHistory = false) =>
+        new(search, category, plan, option, sort, descending, skip, take, type, fullHistory);
+
+    [Fact]
+    public void Full_history_leaves_out_young_and_unranked_growth_schemes_and_counts_them_either_way()
+    {
+        var universe = new MutualFundExplorer.Universe(
+            [
+                Entry(1, "Old Fund - Direct - Growth", stats: Stats(1, r1: 0.1)),
+                Entry(2, "Young Fund - Direct - Growth", stats: Stats(2), first: AsOf.AddMonths(-6)),
+                Entry(3, "Stale Fund - Direct - Growth"),                                   // a year of NAVs, not in the ranking
+                Entry(4, "Old Fund - Direct - IDCW", option: "idcw"),                      // never has figures, and says why
+                Entry(5, "Young Fund - Direct - IDCW", option: "idcw", first: AsOf.AddMonths(-6)),
+                Entry(6, "Exactly A Year - Direct - Growth", stats: Stats(6, r1: 0.05), first: AsOf.AddYears(-1)),
+            ],
+            AsOf, new DateTime(2026, 10, 30, 18, 8, 0, DateTimeKind.Utc), true);
+
+        var all = MutualFundExplorer.Page(universe, Ask());
+        Assert.Equal(6, all.Total);
+        Assert.Equal(3, all.ShortHistory);
+        Assert.False(all.ShortHistoryHidden);
+
+        var full = MutualFundExplorer.Page(universe, Ask(fullHistory: true));
+        Assert.Equal([1, 4, 6], full.Rows.Select(r => r.SchemeCode).Order());
+        Assert.Equal(3, full.Total);
+        Assert.Equal(3, full.ShortHistory);
+        Assert.True(full.ShortHistoryHidden);
+    }
 
     [Fact]
     public void A_return_sort_puts_schemes_without_the_figure_last_whichever_way_it_runs()
