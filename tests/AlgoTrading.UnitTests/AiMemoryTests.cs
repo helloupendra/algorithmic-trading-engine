@@ -112,6 +112,30 @@ public sealed class AiMemoryTests
         Assert.Contains(await ai.Db.AiCalls.ToListAsync(), c => c.AgentKey == AiCatalog.Memory && c.Outcome == AiCallOutcome.Failed);
     }
 
+    [Fact]
+    public async Task A_memory_the_screening_refuses_goes_unranked_and_is_not_sent_again()
+    {
+        // 82 + 41 characters with the overhead fit; the third memory's 57 do not.
+        var ai = Build(Settings(s => s.MemoryBudgetChars = 130));
+        var risk = Seed(ai.Db, "The overall stop loss is measured per day, net of charges.");
+        var refused = Seed(ai.Db, "A forbidden note.");
+        Seed(ai.Db, "Weekly options expire on Tuesday.");
+        ai.Provider.RefusedWord = "forbidden";
+        ai.Provider.On(Judge1, Answer("Per day."), Answer("Per day."));
+        int Passages() => ai.Provider.Requests.Count(r => r.Path.EndsWith("/embeddings", StringComparison.Ordinal) && r.Body.Contains("\"passage\""));
+
+        var first = await ai.Gateway.AskAsync(Question("How is the overall stop loss measured?"), new RecordingSink(), CancellationToken.None);
+        int sent = Passages();
+        await ai.Gateway.AskAsync(Question("How is the overall stop loss measured?"), new RecordingSink(), CancellationToken.None);
+
+        Assert.Equal(AiCallOutcome.Ok, first.Outcome);
+        Assert.Equal(new[] { risk.Id, refused.Id }, first.MemoryIds);
+        Assert.Empty(refused.Embedding);
+        Assert.Equal(AiCatalog.EmbeddingModel, refused.EmbeddingModel);
+        Assert.Equal(sent, Passages());
+        Assert.All(await ai.Db.AiCalls.Where(c => c.AgentKey == AiCatalog.Memory).ToListAsync(), c => Assert.Equal(AiCallOutcome.Ok, c.Outcome));
+    }
+
     // ---------- the owner's notes and verdicts ----------
 
     [Fact]

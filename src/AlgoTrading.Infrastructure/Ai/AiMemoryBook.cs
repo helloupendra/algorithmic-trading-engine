@@ -171,10 +171,14 @@ public sealed class AiMemoryBook(
         var clock = Stopwatch.StartNew();
         try
         {
-            var (vectors, tokens) = await _embedder.EmbedAsync(model, [EmbedText(memory)], "passage", cancellationToken);
+            // A memory the provider's screening refuses keeps the model's name with no vector: it is sent unranked and
+            // not sent to be embedded again until its text changes.
+            var (vectors, tokens, refused) = await _embedder.EmbedSkippingRefusedAsync(model, [EmbedText(memory)], "passage", cancellationToken);
             memory.Embedding = vectors[0];
             memory.EmbeddingModel = model;
-            Audit(memory.AgentKey, model, $"Embedded memory M{(memory.Id > 0 ? memory.Id : 0)} for {memory.AgentKey}.", null, tokens, clock);
+            Audit(memory.AgentKey, model, refused > 0
+                ? $"The provider's content screening refused memory M{(memory.Id > 0 ? memory.Id : 0)} for {memory.AgentKey}; it is sent unranked."
+                : $"Embedded memory M{(memory.Id > 0 ? memory.Id : 0)} for {memory.AgentKey}.", null, tokens, clock);
         }
         catch (AiAttemptFailedException ex)
         {
@@ -192,15 +196,16 @@ public sealed class AiMemoryBook(
         string model = await _embedder.ActiveModelAsync(db, cancellationToken);
         if (!_embedder.CanEmbed(model)) return ordered.Select(m => (m, (double?)null)).ToList();
 
-        // Only the active model's vectors are compared: another model's is made again first.
+        // Only the active model's vectors are compared: another model's is made again first. A memory with the active
+        // model's name and no vector is one its screening refused: it is not sent again, and goes unranked.
         var clock = Stopwatch.StartNew();
-        var missing = ordered.Where(m => m.Embedding.Length == 0 || m.EmbeddingModel != model).ToList();
+        var missing = ordered.Where(m => m.EmbeddingModel != model).ToList();
         int? tokens = 0;
         try
         {
             if (missing.Count > 0)
             {
-                var (vectors, used) = await _embedder.EmbedAsync(model, missing.Select(EmbedText).ToList(), "passage", cancellationToken);
+                var (vectors, used, _) = await _embedder.EmbedSkippingRefusedAsync(model, missing.Select(EmbedText).ToList(), "passage", cancellationToken);
                 for (int i = 0; i < missing.Count; i++)
                 {
                     missing[i].Embedding = vectors[i];
@@ -215,12 +220,14 @@ public sealed class AiMemoryBook(
             var q = AiDocIndex.Unit(query[0]);
 
             var ranked = ordered
+                .Where(m => m.Embedding.Length > 0)
                 .Select(m => (Memory: m, Score: Dot(q, AiDocIndex.Unit(m.Embedding))))
                 .Where(x => x.Score >= s.MemoryMinScore)
                 .OrderByDescending(x => x.Score)
                 .Select(x => (x.Memory, (double?)x.Score))
+                .Concat(ordered.Where(m => m.Embedding.Length == 0).Select(m => (m, (double?)null)))
                 .ToList();
-            Audit(agentKey, model, $"Ranked {ordered.Count} memories for a {agentKey} question; {ranked.Count} close enough" +
+            Audit(agentKey, model, $"Ranked {ordered.Count} memories for a {agentKey} question; {ranked.Count(x => x.Item2 is not null)} close enough" +
                 (missing.Count > 0 ? $"; embedded {missing.Count}." : "."), null, tokens, clock);
             return ranked;
         }

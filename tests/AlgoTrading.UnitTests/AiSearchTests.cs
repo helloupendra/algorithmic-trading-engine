@@ -138,6 +138,30 @@ public sealed class AiSearchTests : IDisposable
     }
 
     [Fact]
+    public async Task A_passage_the_screening_refuses_is_kept_without_a_vector_and_not_sent_again()
+    {
+        var ai = Kit();
+        Write("a.md", "# A\nThe overall stop is measured per day.\n## B\nA forbidden passage.\n## C\nWalls sit on their own side of spot.");
+        ai.Provider.RefusedWord = "forbidden";
+        var indexer = Indexer(ai, out var index);
+
+        var first = await indexer.IndexAsync(_root, CancellationToken.None);
+        int sent = ai.Provider.Requests.Count;
+        var again = await indexer.IndexAsync(_root, CancellationToken.None);
+        var hits = await index.SearchAsync("walls spot", 5, CancellationToken.None);
+
+        Assert.Equal((2, 0), first);
+        Assert.Equal((0, 0), again);
+        Assert.Equal(sent, ai.Provider.Requests.Count(r => JsonNode.Parse(r.Body)!["input_type"]!.GetValue<string>() == "passage"));
+        Assert.Equal(new[] { true, false, true }, (await ai.Db.AiDocChunks.OrderBy(c => c.Ordinal).ToListAsync()).Select(c => c.Embedding.Length > 0));
+        var call = await ai.Db.AiCalls.SingleAsync();
+        Assert.Equal(AiCallOutcome.Ok, call.Outcome);
+        Assert.Contains("1 the provider's content screening refused", call.Summary);
+        Assert.Equal(2, hits.Count);
+        Assert.DoesNotContain(hits, h => h.Text.Contains("forbidden"));
+    }
+
+    [Fact]
     public async Task Without_a_key_or_with_search_off_nothing_is_sent()
     {
         var noKey = Kit(Settings(s => s.ApiKey = ""));

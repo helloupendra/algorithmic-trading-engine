@@ -566,6 +566,9 @@ internal static class AiTestKit
         /// <summary>The embeddings endpoint answers 503.</summary>
         public bool EmbeddingsFail { get; set; }
 
+        /// <summary>The embeddings endpoint refuses a batch holding a text with this word, as NVIDIA's content screening does (422).</summary>
+        public string? RefusedWord { get; set; }
+
         /// <summary>A stand-in embedding: word counts hashed into 64 dimensions, so texts sharing words are close.</summary>
         public static float[] WordVector(string text)
         {
@@ -602,6 +605,14 @@ internal static class AiTestKit
             {
                 if (EmbeddingsFail) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable) { Content = new StringContent("busy") };
                 var inputs = JsonNode.Parse(body)!["input"]!.AsArray().Select(i => i!.GetValue<string>()).ToList();
+                if (RefusedWord is { } word && inputs.Any(i => i.Contains(word, StringComparison.OrdinalIgnoreCase)))
+                {
+                    return new HttpResponseMessage((HttpStatusCode)422)
+                    {
+                        Content = new StringContent("""{"error": {"message": "input rejected by content safety screening"}}""", Encoding.UTF8, "application/json"),
+                    };
+                }
+
                 var data = new JsonArray(inputs.Select((text, i) => (JsonNode)new JsonObject
                 {
                     ["index"] = i,

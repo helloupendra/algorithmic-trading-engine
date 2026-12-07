@@ -96,14 +96,16 @@ public sealed class AiDocIndexer(
         }
 
         var clock = Stopwatch.StartNew();
-        int embedded = 0, tokens = 0;
+        int embedded = 0, refused = 0, tokens = 0;
         string? error = null;
         foreach (var batch in toEmbed.Chunk(BatchSize))
         {
             try
             {
-                var (vectors, used) = await embedder.EmbedAsync(model, batch.Select(p => $"{p.Heading}\n\n{p.Text}").ToList(),
-                    "passage", cancellationToken);
+                // A passage the provider's screening refuses is kept without a vector: search skips it, and it is not
+                // sent again until it changes.
+                var (vectors, used, refusedHere) = await embedder.EmbedSkippingRefusedAsync(model,
+                    batch.Select(p => $"{p.Heading}\n\n{p.Text}").ToList(), "passage", cancellationToken);
                 var now = _time.GetUtcNow().UtcDateTime;
                 db.AiDocChunks.AddRange(batch.Select((p, i) => new AiDocChunk
                 {
@@ -111,7 +113,8 @@ public sealed class AiDocIndexer(
                     Embedding = vectors[i], Model = model, IndexedUtc = now,
                 }));
                 await db.SaveChangesAsync(cancellationToken);
-                embedded += batch.Length;
+                embedded += batch.Length - refusedHere;
+                refused += refusedHere;
                 tokens += used ?? 0;
             }
             catch (AiAttemptFailedException ex)
@@ -123,7 +126,8 @@ public sealed class AiDocIndexer(
 
         index.Invalidate();
         int files = passages.Select(p => p.Path).Distinct().Count();
-        string summary = $"Embedded {embedded} passages of {files} docs; removed {removedIds.Count}.";
+        string summary = $"Embedded {embedded} passages of {files} docs; removed {removedIds.Count}." +
+            (refused > 0 ? $" {refused} the provider's content screening refused are kept without a vector." : string.Empty);
         db.AiCalls.Add(new AiCall
         {
             CreatedUtc = _time.GetUtcNow().UtcDateTime - clock.Elapsed,

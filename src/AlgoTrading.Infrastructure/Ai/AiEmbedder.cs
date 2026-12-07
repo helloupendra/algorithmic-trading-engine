@@ -63,4 +63,32 @@ public sealed class AiEmbedder(NvidiaChatClient nvidia, IOptionsMonitor<AiSettin
 
         return bedrock.EmbedAsync(AiCatalog.BedrockModelId(model), inputs, cancellationToken);
     }
+
+    /// <summary>The status NVIDIA answers when its content screening refuses an input (seen from nemotron-3.5-embed-1b).</summary>
+    public const int RefusedStatus = 422;
+
+    /// <summary>
+    /// As <see cref="EmbedAsync"/>, except that a text the provider's content screening refuses gets an empty vector
+    /// instead of failing the others: a refused batch is halved until each refused text stands alone. On 7 Dec 2026
+    /// nemotron-3.5-embed-1b refused 44 of the docs' 1,951 passages, and one in each batch of 48 had failed the whole
+    /// index. Any other failure throws as before.
+    /// </summary>
+    public async Task<(IReadOnlyList<float[]> Vectors, int? Tokens, int Refused)> EmbedSkippingRefusedAsync(
+        string model, IReadOnlyList<string> inputs, string inputType, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (vectors, tokens) = await EmbedAsync(model, inputs, inputType, cancellationToken);
+            return (vectors, tokens, 0);
+        }
+        catch (AiAttemptFailedException ex) when (ex.HttpStatus == RefusedStatus)
+        {
+            if (inputs.Count == 1) return ([Array.Empty<float>()], null, 1);
+            int half = inputs.Count / 2;
+            var first = await EmbedSkippingRefusedAsync(model, inputs.Take(half).ToList(), inputType, cancellationToken);
+            var second = await EmbedSkippingRefusedAsync(model, inputs.Skip(half).ToList(), inputType, cancellationToken);
+            int? tokens = first.Tokens is null && second.Tokens is null ? null : (first.Tokens ?? 0) + (second.Tokens ?? 0);
+            return ([.. first.Vectors, .. second.Vectors], tokens, first.Refused + second.Refused);
+        }
+    }
 }
