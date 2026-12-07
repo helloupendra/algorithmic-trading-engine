@@ -466,7 +466,7 @@ describe('Fund types', () => {
     expect(html).toContain('Mar 2019 to Mar 2020')
     expect(html).toContain('Very high')
     expect(html).toContain(
-      'Over the last 5 years the middle Nifty 50 index fund grew fastest of these types, 9.6% a year, and the middle Liquid fund slowest, 6.5%.',
+      'Over the last 5 years, of the types with 3 or more funds that old, the middle Nifty 50 index fund grew fastest, 9.6% a year, and the middle Liquid fund slowest, 6.5%.',
     )
     expect(html).toContain('The middle Liquid fund never lost money over any 12 months in a row since 2016: its worst 12 months still gained 3.2%.')
   })

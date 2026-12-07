@@ -11,7 +11,7 @@
  * mutualFunds.test.ts scans this page's words.
  */
 
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { useMutualFundTypes } from '../../lib/queries'
 import { formatDay, formatReturn, type MutualFundTypes } from '../../lib/mutualFunds'
@@ -22,8 +22,11 @@ import {
   firstDirection,
   monthYearOf,
   sortTypeRows,
+  thinFigure,
+  SENTENCE_MIN_FUNDS,
   typeRows,
   typeSentences,
+  type TypeRow,
   type TypeSortKey,
 } from '../../lib/fundTypes'
 import { Panel, QueryBoundary } from '../../components/ui'
@@ -101,16 +104,15 @@ function Comparison({ data }: { data: MutualFundTypes }) {
                     {r.funds} {r.funds === 1 ? 'fund' : 'funds'}
                   </span>
                 </td>
-                <td className="r num">{formatReturn(r.median5yPct, 1)}</td>
-                <td className="r num">{formatReturn(r.median10yPct, 1)}</td>
-                <td className="r num">
-                  {formatReturn(r.worstYearPct, 1)}
+                <Figure row={r} figure="median5y" value={r.median5yPct} funds={r.funds5y} />
+                <Figure row={r} figure="median10y" value={r.median10yPct} funds={r.funds10y} />
+                <Figure row={r} figure="worstYear" value={r.worstYearPct} funds={r.worstYearFunds}>
                   {r.worstYearStart && r.worstYearEnd && r.worstYearPct != null && (
                     <span className="cell-sub">
                       {monthYearOf(r.worstYearStart)} to {monthYearOf(r.worstYearEnd)}
                     </span>
                   )}
-                </td>
+                </Figure>
                 <td>{r.risk ? RISK_LABEL[r.risk] : '—'}</td>
               </tr>
             ))}
@@ -118,10 +120,39 @@ function Comparison({ data }: { data: MutualFundTypes }) {
         </table>
       </div>
       <p className="small-note">
-        Each figure is the middle fund’s: the type’s direct-plan, growth-option funds, half above it and half below. Past, not promised. Close-ended,
-        interval, life cycle and pre-2017 types are left out: they cannot be bought on any day, or are no longer offered.
+        Each figure is the middle fund’s: the type’s direct-plan, growth-option funds, half above it and half below. Past, not promised. A figure
+        from fewer than {SENTENCE_MIN_FUNDS} funds is greyed, with its count, and sorted after the others: one or two funds are not a type’s middle.
+        Close-ended, interval, life cycle and pre-2017 types are left out: they cannot be bought on any day, or are no longer offered.
       </p>
     </>
+  )
+}
+
+/** A figure of the comparison; greyed, with how many funds it rests on, when that is fewer than SENTENCE_MIN_FUNDS. */
+function Figure({
+  row,
+  figure,
+  value,
+  funds,
+  children,
+}: {
+  row: TypeRow
+  figure: 'median5y' | 'median10y' | 'worstYear'
+  value: number | null
+  funds: number
+  children?: ReactNode
+}) {
+  const thin = thinFigure(row, figure)
+  return (
+    <td className={`r num${thin ? ' ft-thin' : ''}`}>
+      {formatReturn(value, 1)}
+      {thin && (
+        <span className="cell-sub">
+          from {funds} {funds === 1 ? 'fund' : 'funds'}
+        </span>
+      )}
+      {children}
+    </td>
   )
 }
 

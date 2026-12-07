@@ -5,6 +5,7 @@ import {
   FUND_TYPE_INFO,
   RISK_LABEL,
   SENTENCE_MIN_FUNDS,
+  thinFigure,
   firstDirection,
   monthYearOf,
   plainTypeName,
@@ -118,16 +119,17 @@ describe('the comparison table', () => {
     expect(rows.find((r) => r.id === 'small-cap')).toMatchObject({ risk: 'very-high', worstYearStart: '2019-03-20' })
   })
 
-  it('sorts by any column, growth highest first on the first click, a missing figure last either way', () => {
+  it('sorts by any column, growth highest first on the first click, a figure from too few funds after the rest, a missing one last', () => {
     const rows = typeRows([...TYPES, type('gilt', 'debt', { median5yPct: null, median10yPct: null, worstYearPct: null })])
     expect(firstDirection('median5y')).toBe('desc')
     expect(firstDirection('worstYear')).toBe('asc')
     expect(firstDirection('name')).toBe('asc')
     const by5 = sortTypeRows(rows, 'median5y', 'desc').map((r) => r.id)
-    expect(by5.slice(0, 3)).toEqual(['etf-silver', 'small-cap', 'large-cap'])
-    expect(by5[by5.length - 1]).toBe('gilt')
-    expect(sortTypeRows(rows, 'median5y', 'asc').map((r) => r.id).at(-1)).toBe('gilt')
-    expect(sortTypeRows(rows, 'worstYear', 'asc')[0].id).toBe('etf-silver')
+    // Silver's 25% rests on two funds: greyed, and after the types whose middle is a middle.
+    expect(by5.slice(0, 2)).toEqual(['small-cap', 'large-cap'])
+    expect(by5.slice(-2)).toEqual(['etf-silver', 'gilt'])
+    expect(sortTypeRows(rows, 'median5y', 'asc').map((r) => r.id).slice(-2)).toEqual(['etf-silver', 'gilt'])
+    expect(sortTypeRows(rows, 'worstYear', 'asc')[0].id).toBe('small-cap')
     expect(sortTypeRows(rows, 'name', 'asc')[0].name).toBe('Balanced advantage fund')
     // Low risk first, then by name within a level.
     expect(sortTypeRows(rows, 'risk', 'asc').slice(0, 1).map((r) => r.id)).toEqual(['liquid'])
@@ -135,10 +137,21 @@ describe('the comparison table', () => {
   })
 })
 
+describe('a figure from too few funds', () => {
+  it('is one from fewer than 3 funds, period by period', () => {
+    const silver = typeRows(TYPES).find((r) => r.id === 'etf-silver')!
+    const small = typeRows(TYPES).find((r) => r.id === 'small-cap')!
+    expect(thinFigure(silver, 'median5y')).toBe(true)
+    expect(thinFigure(silver, 'worstYear')).toBe(true)
+    expect(thinFigure(small, 'median5y')).toBe(false)
+    expect(thinFigure({ ...small, median10yPct: null, funds10y: 0 }, 'median10y')).toBe(false)
+  })
+})
+
 describe('the sentences that read it, from the figures', () => {
   it('names the fastest and slowest growth, the deepest and mildest worst year, and shares against bonds', () => {
     expect(typeSentences(TYPES)).toEqual([
-      'Over the last 5 years the middle Small cap fund grew fastest of these types, 15.1% a year, and the middle Short duration debt fund slowest, 6.4%.',
+      'Over the last 5 years, of the types with 3 or more funds that old, the middle Small cap fund grew fastest, 15.1% a year, and the middle Short duration debt fund slowest, 6.4%.',
       'The deepest worst 12 months were the middle Small cap fund’s (Mar 2019 to Mar 2020): it lost 38.0%, so ₹1,00,000 became about ₹62,000.',
       'The middle Liquid fund never lost money over any 12 months in a row since 2016: its worst 12 months still gained 3.2%.',
       'Taking the middle type of each family: share funds grew 13.1% a year over 5 years with a worst year of −31.1%; debt funds grew 6.4% with a worst year of 2.2%.',

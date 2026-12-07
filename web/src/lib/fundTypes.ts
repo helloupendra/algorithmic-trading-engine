@@ -498,8 +498,12 @@ export interface TypeRow {
   risk: Risk | null
   funds: number
   median5yPct: number | null
+  /** How many funds the 5-year figure rests on (those 5 years old). */
+  funds5y: number
   median10yPct: number | null
+  funds10y: number
   worstYearPct: number | null
+  worstYearFunds: number
   worstYearStart: string | null
   worstYearEnd: string | null
 }
@@ -520,8 +524,11 @@ export function typeRows(types: readonly MutualFundType[]): TypeRow[] {
       risk: FUND_TYPE_INFO[t.id]?.risk ?? null,
       funds: t.stats!.funds,
       median5yPct: t.stats!.median5yPct,
+      funds5y: t.stats!.funds5y,
       median10yPct: t.stats!.median10yPct,
+      funds10y: t.stats!.funds10y,
       worstYearPct: t.stats!.worstYearPct ?? null,
+      worstYearFunds: t.stats!.worstYearFunds ?? 0,
       worstYearStart: t.stats!.worstYearStart ?? null,
       worstYearEnd: t.stats!.worstYearEnd ?? null,
     }))
@@ -538,6 +545,20 @@ export function firstDirection(key: TypeSortKey): 'asc' | 'desc' {
  * first when ascending.
  */
 export function sortTypeRows(rows: readonly TypeRow[], key: TypeSortKey, dir: 'asc' | 'desc'): TypeRow[] {
+  // A figure from fewer than SENTENCE_MIN_FUNDS funds is one or two funds, not a type's middle: it sorts after the
+  // others, though before a type with no figure at all.
+  const thin = (r: TypeRow): boolean => {
+    switch (key) {
+      case 'median5y':
+        return thinFigure(r, 'median5y')
+      case 'median10y':
+        return thinFigure(r, 'median10y')
+      case 'worstYear':
+        return thinFigure(r, 'worstYear')
+      default:
+        return false
+    }
+  }
   const value = (r: TypeRow): number | string | null => {
     switch (key) {
       case 'name':
@@ -559,6 +580,7 @@ export function sortTypeRows(rows: readonly TypeRow[], key: TypeSortKey, dir: 'a
     if (va == null && vb == null) return a.name.localeCompare(b.name)
     if (va == null) return 1
     if (vb == null) return -1
+    if (thin(a) !== thin(b)) return thin(a) ? 1 : -1
     if (va < vb) return -sign
     if (va > vb) return sign
     return a.name.localeCompare(b.name)
@@ -567,6 +589,18 @@ export function sortTypeRows(rows: readonly TypeRow[], key: TypeSortKey, dir: 'a
 
 /** Only a type with this many funds over a period speaks for its kind in the sentences; one or two funds are one or two funds. */
 export const SENTENCE_MIN_FUNDS = 3
+
+/** Whether a row's figure rests on fewer than SENTENCE_MIN_FUNDS funds: shown greyed with its count, sorted after the rest. */
+export function thinFigure(r: TypeRow, figure: 'median5y' | 'median10y' | 'worstYear'): boolean {
+  switch (figure) {
+    case 'median5y':
+      return r.median5yPct != null && r.funds5y < SENTENCE_MIN_FUNDS
+    case 'median10y':
+      return r.median10yPct != null && r.funds10y < SENTENCE_MIN_FUNDS
+    case 'worstYear':
+      return r.worstYearPct != null && r.worstYearFunds < SENTENCE_MIN_FUNDS
+  }
+}
 
 const pct1 = (v: number) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}%`
 
@@ -602,7 +636,7 @@ export function typeSentences(types: readonly MutualFundType[]): string[] {
     const fast = sorted[0]
     const slow = sorted[sorted.length - 1]
     out.push(
-      `Over the last 5 years the middle ${named(fast)} grew fastest of these types, ${pct1(fast.stats!.median5yPct!)} a year, and the middle ${named(slow)} slowest, ${pct1(slow.stats!.median5yPct!)}.`,
+      `Over the last 5 years, of the types with ${SENTENCE_MIN_FUNDS} or more funds that old, the middle ${named(fast)} grew fastest, ${pct1(fast.stats!.median5yPct!)} a year, and the middle ${named(slow)} slowest, ${pct1(slow.stats!.median5yPct!)}.`,
     )
   }
 

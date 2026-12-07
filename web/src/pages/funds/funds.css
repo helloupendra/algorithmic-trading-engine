@@ -314,6 +314,7 @@
 /* Fund types (/funds/types): the comparison table, then a card a type in four families. */
 .ft-sentences { display: grid; gap: 6px; max-width: 820px; margin: 0 0 14px; padding-left: 20px; font-size: 15px; line-height: 1.55; color: var(--text); }
 .ft-table td .cell-sub { white-space: nowrap; }
+.ft-table td.ft-thin { color: var(--text-2); }
 .ft-sort {
   display: inline-flex;
   align-items: center;
@@ -340,6 +341,8 @@
   align-content: start;
   gap: 8px;
   min-width: 0;
+  /* /funds/types#liquid lands the card below the sticky ticker and breadcrumb bars, not under them. */
+  scroll-margin-top: 120px;
   padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--line);
@@ -365,6 +368,7 @@
 .ft-card__foot { font-size: 13px; }
 .ft-card--compact { margin-bottom: 12px; }
 .mf-amfi { margin: 4px 0 0; font-size: 12px; line-height: 1.45; color: var(--text-2); }
+span.mf-amfi { display: block; }
 @media (max-width: 640px) {
   .ft-grid { grid-template-columns: 1fr; }
   .ft-table th:first-child,
