@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Infrastructure.Patterns;
 using AlgoTrading.Infrastructure.Persistence;
@@ -72,11 +73,19 @@ public sealed class OptionChainMetricsState
 /// pass (a few hundred rows of the snapshot table a minute). Then it spends what
 /// is left of the pass on the backfill: the recorded days, newest first, a batch
 /// of <see cref="OptionChainMinuteWriter.BatchCaptures"/> captures at a time with
-/// a pause after each. While NSE's derivatives are open (and from half an hour
-/// before) the backfill takes one batch a pass and only for today, so a restart
-/// mid-session fills the morning without loading the server; outside those hours
-/// it takes up to <see cref="OffHoursBudget"/> of each pass. A minute already
+/// a pause after each, up to <see cref="OffHoursBudget"/> of each pass. While
+/// NSE's derivatives are open (from half an hour before to a quarter hour
+/// after) there is no backfill at all, only the live edge; a restart mid-session
+/// looks back <see cref="FirstLookBack"/> live, enough for the alerts' windows,
+/// and the rest of the morning is filled after the close. A minute already
 /// written is skipped, so it resumes after a restart where it stopped.
+/// </para>
+/// <para>
+/// Once every recorded day has been through, the date is kept in
+/// <c>system_settings</c> (<see cref="ProgressKey"/>), and later plans, after a
+/// restart too, cover only the last <see cref="RecentDays"/> days: older days do
+/// not change, and walking them again every night would be a few thousand reads
+/// for nothing. Delete the key to have every day checked again.
 /// </para>
 /// <para>
 /// After a day's recorded captures, the minutes the recorder never captured are
@@ -100,8 +109,17 @@ public sealed class OptionChainMetricsService : BackgroundService
     /// <summary>The pause after each backfill batch, so the database serves others between them.</summary>
     public static readonly TimeSpan BatchPause = TimeSpan.FromMilliseconds(250);
 
-    /// <summary>How far back the first live pass after a start looks; the backfill covers the rest.</summary>
-    private static readonly TimeSpan FirstLookBack = TimeSpan.FromMinutes(10);
+    /// <summary>How far back the first live pass after a start looks; the backfill covers the rest after the close.</summary>
+    public static readonly TimeSpan FirstLookBack = TimeSpan.FromMinutes(30);
+
+    /// <summary>Where the date of the last complete pass over every recorded day is kept.</summary>
+    public const string ProgressKey = "option_chain.minutes.backfill";
+
+    /// <summary>After one complete pass, the days each later plan covers.</summary>
+    public const int RecentDays = 14;
+
+    /// <summary>Days found already complete in one step before it gives the pass back its pause.</summary>
+    private const int WalkPerStep = 20;
 
     /// <summary>How far behind the newest capture each live pass starts again, for a capture that committed late.</summary>
     private static readonly TimeSpan Overlap = TimeSpan.FromMinutes(3);
@@ -123,6 +141,8 @@ public sealed class OptionChainMetricsService : BackgroundService
     private DateTime _plannedUtc;
     private int _planned;
     private int _done;
+    private bool _finishedSaved;
+    private DateTime? _finishedUtc;
     private (string Underlying, DateOnly Day, Queue<OptionChainMinuteWriter.CaptureKey> Missing)? _current;
 
     public OptionChainMetricsService(
@@ -192,27 +212,40 @@ public sealed class OptionChainMetricsService : BackgroundService
             _state.Live(now, liveWritten, newest);
         }
 
-        bool busy = InMarketHours(now);
-        var budget = busy ? TimeSpan.Zero : OffHoursBudget;
-        int batches = 0;
+        // The backfill waits for the market to close.
         int written = 0, fromHistory = 0;
-        do
+        if (!InMarketHours(now))
         {
-            var step = await BackfillStepAsync(now, todayOnly: busy, cancellationToken);
-            if (step is null) break;
-            written += step.Value.Written;
-            fromHistory += step.Value.FromHistory;
-            batches++;
-            await Task.Delay(BatchPause, cancellationToken);
+            do
+            {
+                var step = await BackfillStepAsync(now, cancellationToken);
+                if (step is null) break;
+                written += step.Value.Written;
+                fromHistory += step.Value.FromHistory;
+                await Task.Delay(BatchPause, cancellationToken);
+            }
+            while (started.Elapsed < OffHoursBudget);
         }
-        while (started.Elapsed < budget || batches == 0 && busy);
 
+        bool finished = _plan is { Count: 0 } && _current is null;
+        if (finished && !_finishedSaved) await SaveProgressAsync(now, cancellationToken);
         _state.Backfill(_planned, _done, _current is { } c ? $"{c.Underlying} {c.Day:yyyy-MM-dd}" : null, written, fromHistory,
-            _plan is { Count: 0 } && _current is null ? now : null);
+            finished ? _finishedUtc ?? now : null);
+    }
+
+    /// <summary>Notes that every planned day is in, so later plans start from the recent days.</summary>
+    private async Task SaveProgressAsync(DateTime now, CancellationToken cancellationToken)
+    {
+        using var scope = _scopes.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<IProcessSettingsStore>();
+        await store.SetAsync(ProgressKey, IstTime.DateOf(now).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), "chain-minutes", cancellationToken);
+        _finishedSaved = true;
+        _finishedUtc = now;
+        _logger.LogInformation("Chain minutes: backfill complete ({Days} underlying-days).", _planned);
     }
 
     /// <summary>One batch of the backfill; null when there is nothing to do now.</summary>
-    private async Task<(int Written, int FromHistory)?> BackfillStepAsync(DateTime now, bool todayOnly, CancellationToken cancellationToken)
+    private async Task<(int Written, int FromHistory)?> BackfillStepAsync(DateTime now, CancellationToken cancellationToken)
     {
         var today = IstTime.DateOf(now);
         using var scope = _scopes.CreateScope();
@@ -221,14 +254,15 @@ public sealed class OptionChainMetricsService : BackgroundService
 
         if (_plan is null || now - _plannedUtc > PlanFor) await PlanAsync(services, now, cancellationToken);
 
+        int walked = 0;
         while (true)
         {
             if (_current is null)
             {
                 if (_plan is not { Count: > 0 } plan) return null;
-                var (u, day) = plan.Peek();
-                if (todayOnly && day != today) return null;
-                plan.Dequeue();
+                // Complete days cost a few reads each; a long run of them still pauses between steps.
+                if (walked++ >= WalkPerStep) return (0, 0);
+                var (u, day) = plan.Dequeue();
                 var missing = await writer.MissingCapturesAsync(u, day, cancellationToken);
                 _current = (u, day, new Queue<OptionChainMinuteWriter.CaptureKey>(missing));
             }
@@ -269,16 +303,27 @@ public sealed class OptionChainMetricsService : BackgroundService
         var chain = services.GetRequiredService<OptionChainService>();
         var today = IstTime.DateOf(now);
 
+        // After one complete pass only the recent days can still change.
+        var saved = await db.SystemSettings.AsNoTracking()
+            .Where(x => x.Key == ProgressKey)
+            .Select(x => x.Value)
+            .FirstOrDefaultAsync(cancellationToken);
+        DateOnly? floor = DateOnly.TryParseExact(saved, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var completed)
+            ? completed.AddDays(-RecentDays)
+            : null;
+
         var items = new HashSet<(string, DateOnly)>();
         foreach (var underlying in await UnderlyingsAsync(db, cancellationToken))
         {
             if (!OptionChainMinuteWriter.Kept(underlying)) continue;
             var days = (await chain.GetRecordedDaysAsync(underlying, cancellationToken)).Days;
-            foreach (var day in days) items.Add((underlying, day));
+            foreach (var day in days)
+                if (floor is null || day >= floor) items.Add((underlying, day));
 
             if (HistoryUnderlyings().Contains(underlying) && days.Count > 0)
             {
-                for (var day = days.Min(); day < today; day = day.AddDays(1))
+                var from = floor is { } f && f > days.Min() ? f : days.Min();
+                for (var day = from; day < today; day = day.AddDays(1))
                     if (IsTradingDay(day)) items.Add((underlying, day));
             }
         }
@@ -290,7 +335,10 @@ public sealed class OptionChainMetricsService : BackgroundService
         _planned = _plan.Count;
         _done = 0;
         _plannedUtc = now;
-        _logger.LogInformation("Chain minutes: backfill plan of {Days} underlying-days.", _planned);
+        _finishedSaved = false;
+        _finishedUtc = null;
+        _logger.LogInformation("Chain minutes: backfill plan of {Days} underlying-days{From}.", _planned,
+            floor is { } d ? $" from {d:yyyy-MM-dd}" : string.Empty);
     }
 
     /// <summary>Every underlying the snapshot table holds: a loose walk of its (underlying, expiry, time) index.</summary>
