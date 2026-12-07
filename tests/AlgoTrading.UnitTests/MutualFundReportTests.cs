@@ -238,7 +238,10 @@ public class MutualFundReportTests
         Assert.Equal(10, three.HighestPct!.Value, 9);
         Assert.Equal(5, three.LowestPct!.Value, 9);
         Assert.Null(report.Category.Missing);
-        Assert.Equal("Other Scheme - Index Funds (open-ended)", report.Category.PeerGroup);
+        Assert.Equal("Index funds that track Nifty 50", report.Category.PeerGroup);
+        Assert.Equal("index", report.Category.PeerBasis);
+        Assert.Contains("only against funds of its kind that copy the same index", report.Category.Note, StringComparison.Ordinal);
+        Assert.Equal(FundTypes.Nifty50Index, report.TypeId);
         Assert.Equal(AsOf, report.Sources.Single(s => s.Key == "category").AsOf);
     }
 

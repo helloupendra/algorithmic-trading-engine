@@ -373,7 +373,10 @@ export interface MutualFundBenchmark {
 }
 
 export interface MutualFundCategory {
+  /** "Large Cap Fund", "Index funds that track Nifty 50". */
   peerGroup: string | null
+  /** "type", "index" (funds that copy the same index) or "category" (AMFI's, outside the types). */
+  peerBasis?: string | null
   /** "direct" or "regular": peers have the same plan, growth option. */
   plan: string | null
   asOf: string | null
@@ -420,6 +423,8 @@ export interface MutualFundReport {
   scheme: MutualFundScheme
   categoryName: string
   schemeType: string
+  /** The fund type ("liquid", "index-nifty-50"); null for an AMFI category the desk does not know. */
+  typeId?: string | null
   /** The NAV day every figure ends on. */
   asOf: string
   nav: number
@@ -566,6 +571,8 @@ export function ordinal(n: number): string {
 /** "4th of 31": a place by return among the peers that have one; "—" when there is no place. */
 export function rankText(rank: number | null | undefined, peers: number | null | undefined): string {
   if (rank == null || peers == null || peers <= 0) return '—'
+  // An index fund alone on its index has nothing to be placed among.
+  if (peers === 1) return 'Only one ranked'
   return `${ordinal(rank)} of ${formatNumber(peers)}`
 }
 
@@ -1294,7 +1301,7 @@ export function compareSections(funds: readonly MutualFundReport[]): CompareSect
 export const MF_JOBS: readonly { key: MutualFundJob; label: string; what: string }[] = [
   { key: 'benchmarks', label: 'Benchmark indices', what: 'Total-return index values the schemes are compared with.' },
   { key: 'ter', label: 'TER', what: "AMFI's total expense ratios, regular and direct." },
-  { key: 'stats', label: 'Category ranking', what: "Every scheme's returns placed among its category's." },
+  { key: 'stats', label: 'Category ranking', what: "Every scheme's returns placed among its type's (an index fund's among funds copying the same index)." },
 ]
 
 /** A job's last run, from the analytics coverage. */

@@ -186,6 +186,8 @@ public sealed class MutualFundTypesTests
     [InlineData("Open Ended Schemes(Index Funds - Debt Funds)", "Any Fund", "index-debt")]
     [InlineData("Open Ended Schemes(Other Scheme - Other ETFs)", "Nippon India ETF Nifty 1D Rate Liquid BeES", "etf-debt")]
     [InlineData("Open Ended Schemes(Other Scheme - Other ETFs)", "Nippon India ETF Nifty 50 BeES", "etf-equity")]
+    [InlineData("Open Ended Schemes(Other Scheme - Other ETFs)", "Bandhan Silver ETF", "etf-silver")]
+    [InlineData("Open Ended Schemes(Other ETFs)", "Some Gold ETF", "etf-gold")]
     public void Index_funds_split_three_ways_by_the_index_they_track(string category, string name, string id) =>
         Assert.Equal(id, FundTypes.Of(category, name)?.Id);
 

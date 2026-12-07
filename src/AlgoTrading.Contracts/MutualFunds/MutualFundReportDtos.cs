@@ -282,8 +282,12 @@ public class MutualFundBenchmarkDto
 /// <summary>The scheme among its peers, from the nightly ranking.</summary>
 public class MutualFundCategoryDto
 {
-    /// <summary>"Equity Scheme - Large Cap Fund (open-ended)"; null for a pre-2017 category.</summary>
+    /// <summary>"Large Cap Fund", "Index funds that track Nifty 50"; null for a pre-2017 category.</summary>
     public string? PeerGroup { get; set; }
+
+    /// <summary>"type" (the fund type), "index" (funds that copy the same index) or "category" (AMFI's category, for
+    /// close-ended, interval and life-cycle schemes); null with <see cref="PeerGroup"/>.</summary>
+    public string? PeerBasis { get; set; }
 
     /// <summary>"direct" or "regular": peers have the same plan, growth option.</summary>
     public string? Plan { get; set; }
@@ -347,6 +351,9 @@ public class MutualFundReportResponse
     public MutualFundSchemeDto Scheme { get; set; } = new();
     public string CategoryName { get; set; } = string.Empty;
     public string SchemeType { get; set; } = string.Empty;
+
+    /// <summary>The fund type ("liquid", "index-nifty-50"; GET api/MutualFunds/types); null for an AMFI category the desk does not know.</summary>
+    public string? TypeId { get; set; }
 
     /// <summary>The NAV day every figure ends on.</summary>
     public DateOnly AsOf { get; set; }

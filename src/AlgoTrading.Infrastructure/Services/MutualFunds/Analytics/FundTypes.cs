@@ -30,8 +30,9 @@ public sealed record FundType(string Id, string Name, string Family, bool ForBeg
 /// "Other Scheme - Index Funds" with the share-index funds).
 /// </para>
 /// <para>
-/// <see cref="MutualFundCategories"/> stays the explorer's and the ranking's peer group, which keeps the spellings apart
-/// it cannot prove equal; this is the reading for people new to funds, where one name per kind of fund matters more.
+/// The nightly ranking's peer groups are these types too (<see cref="FundPeers"/>), with index funds and ETFs narrowed
+/// to the index each tracks; <see cref="MutualFundCategories"/> remains AMFI's own reading, for the explorer's old
+/// category filter and for the schemes outside the types (close-ended, interval, life cycle).
 /// </para>
 /// </remarks>
 public static class FundTypes
@@ -224,6 +225,9 @@ public static class FundTypes
             "index" when TracksNifty50(schemeName) => Nifty50Index,
             "index" => "index-equity",
             "etf-other" when BondIndexName(schemeName) => "etf-debt",
+            // AMFI files some silver and gold ETFs under "Other ETFs" ("Bandhan Silver ETF", "SBI Silver ETF").
+            "etf-other" when MutualFundNames.Words(schemeName).Contains("silver") => "etf-silver",
+            "etf-other" when MutualFundNames.Words(schemeName).Contains("gold") => "etf-gold",
             "etf-other" => "etf-equity",
             _ => id,
         };

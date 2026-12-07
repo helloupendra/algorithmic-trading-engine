@@ -25,8 +25,8 @@ namespace AlgoTrading.Infrastructure.Services.MutualFunds;
 /// The rules are the report's, on the same checked series (<see cref="NavJumps.Check"/>, then
 /// <see cref="FundAnalytics.Trailing"/>): a period counts only when the stored history starts on or before its
 /// anniversary, starts on the first NAV on or after the anniversary, within 7 days, and does not span a jump no
-/// return is computed across. Peers: same SEBI category and scheme type (<see cref="MutualFundCategories"/>), same
-/// plan, growth option, active, with a NAV on the day. Rank 1 is the highest return; equal returns share a rank.
+/// return is computed across. Peers: same fund type, or for an index fund or ETF the same index (<see cref="FundPeers"/>),
+/// same plan, growth option, active, with a NAV on the day. Rank 1 is the highest return; equal returns share a rank.
 /// </para>
 /// <para>
 /// The volatility is the report's (<see cref="FundAnalytics.Volatility"/>); the TER is the report's match, by the
@@ -108,13 +108,13 @@ public sealed class MutualFundStatsJob
     {
         var schemes = await _db.MutualFundSchemes.AsNoTracking()
             .Where(s => s.IsActive && s.Option == "growth" && (s.Plan == "direct" || s.Plan == "regular") && s.LastNavDate >= asOf)
-            .Select(s => new { s.SchemeCode, s.SchemeName, s.Plan, s.Category, s.FirstNavDate })
+            .Select(s => new { s.SchemeCode, s.SchemeName, s.Amc, s.Plan, s.Category, s.FirstNavDate })
             .ToListAsync(ct);
         var eligible = schemes
             .Select(s =>
             {
                 var category = MutualFundCategories.Parse(s.Category);
-                return (s.SchemeCode, s.SchemeName, s.Plan, s.FirstNavDate, Peer: category.PeerKey, category.Debt,
+                return (s.SchemeCode, s.SchemeName, s.Plan, s.FirstNavDate, Peer: FundPeers.Of(s.Category, s.SchemeName, s.Amc)?.Key, category.Debt,
                     Type: FundTypes.Of(s.Category, s.SchemeName));
             })
             .Where(s => s.Peer is not null)

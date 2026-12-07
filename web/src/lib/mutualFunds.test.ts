@@ -344,6 +344,7 @@ describe('ranks and periods', () => {
     expect(rankText(1, 1250)).toBe('1st of 1,250')
     expect(rankText(null, 31)).toBe('—')
     expect(rankText(3, 0)).toBe('—')
+    expect(rankText(1, 1)).toBe('Only one ranked')
   })
 
   it('names periods, and the whole history', () => {

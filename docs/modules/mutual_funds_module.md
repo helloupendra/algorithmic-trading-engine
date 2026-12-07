@@ -343,7 +343,7 @@ For one scheme, as of its last NAV (or a day asked for):
 - **Against the benchmark**: the benchmark's return over the same dates and the
   difference (the tracking difference for an index fund), beta, upside and
   downside capture, and for an index fund or ETF the tracking error.
-- **Category**: the scheme's rank by 1, 3 and 5-year return among its peers,
+- **Category**: the scheme's rank by 1, 3 and 5-year return among its peers (its fund type, or the funds that copy the same index),
   with the peers' median, highest and lowest, from the nightly ranking.
 - **Cost**: the TER in effect (both plans, and this plan's), and the
   direct-versus-regular gap in ₹ on the same SIP and lump sum, from the two
@@ -427,18 +427,36 @@ every fund.
 
 ### Category comparison
 
-Peers are the active schemes AMFI lists under the same SEBI category and scheme
-type (open-ended, close-ended, interval), same plan, growth option, with a NAV on
-the day ranked. AMFI's daily file of 1 Nov 2026 writes some categories two ways
-(SEBI's 2017 names and the renamed sections of 2026: "Equity Scheme - Large Cap
-Fund" for 110 schemes, "Equity Schemes - Large Cap Fund" for 54; "ELSS" and
-"ELSS- Tax Saver Fund"; "Sectoral/ Thematic", "Sectoral Fund" and "Thematic
-Fund"); spelling differences are folded together. Debt categories renamed in
-substance ("Liquid Fund" under "Debt Scheme" and under "Income/Debt Oriented
-Schemes") stay apart: the desk cannot tell that their schemes match. Pre-2017
-sections ("Income", "Growth") have no peer group. A rank is 1 for the highest
-return, shared on ties, among the peers with a return for the period; while the
-NAV backfill runs, the 3 and 5-year counts are smaller, and the report says so.
+Peers (`FundPeers`, since 8 Dec 2026) are the active schemes of the same fund
+type (`FundTypes`), same plan, growth option, with a NAV on the day ranked. A
+type is one SEBI category under either of AMFI's names for it: the daily file
+writes SEBI's 2017 names and the sections renamed in 2026 side by side ("Debt
+Scheme - Short Duration Fund" and "Income/Debt Oriented Schemes - Short Term
+Fund", "Equity Scheme - Large Cap Fund" and "Equity Schemes - Large Cap Fund"),
+and read apart a category looked a third of its size. Until 8 Dec the groups were
+AMFI's spellings, with only the obvious ones folded.
+
+An index fund or an ETF is ranked only against funds of its kind (index funds
+apart from ETFs) that copy the same index, read from the scheme's name: the run
+of words from the index's provider (Nifty, BSE, Sensex, CRISIL, MSCI, FTSE,
+Nasdaq, NYSE, Hang Seng, S&P) without the wrapper's words (Index, Fund, ETF,
+BeES, Exchange Traded, Maturity), the plan's, or a former name, with months and
+a few spellings made one ("April 2033" and "Apr 2033", "Large Midcap" and
+"LargeMidcap", "3 to 6 Months" and "3-6 Months", "S&P BSE Sensex" and "BSE
+Sensex", "Nifty" alone as the Nifty 50). Ranked among every index fund, UTI
+Nifty 50 Index Fund (direct) was 189th of 245 on 7 Dec 2026, a place that
+described the Nifty 50 against midcap and sector indices rather than the fund.
+On the stored names of 8 Dec 2026, 27 direct-plan index funds copy the Nifty 50,
+19 the Nifty Next 50, 16 the Nifty Midcap 150 and 11 the BSE Sensex; a fund
+alone on its index shows "Only one ranked". Gold and silver ETFs all follow the
+metal's price and rank by type. Close-ended, interval and life-cycle schemes keep
+AMFI's category and scheme type; pre-2017 sections ("Income", "Growth") have no
+peer group. The report names the group ("Index funds that track Nifty 50") and
+says on what basis.
+
+A rank is 1 for the highest return, shared on ties, among the peers with a return
+for the period; while the NAV backfill runs, the 3 and 5-year counts are smaller,
+and the report says so.
 
 ### TER and the gap between plans
 
@@ -595,7 +613,7 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 | Page | URL | What it shows |
 | --- | --- | --- |
 | Start here | `/funds` | The first screen, for someone new to money: short questions, one a screen, with big buttons and a Back button (income, spending, a costly loan, emergency money and how much of it, when the money is needed, what the reader would do if ₹1,00,000 showed ₹70,000), "Your plan so far" filling in beside them, then a printable plan whose answers stay editable. English or Hinglish (the words in `web/src/lib/startHereText.ts`; the choice kept in the browser). The rule and the table are in `web/src/lib/startHere.ts` (below). |
-| Fund types | `/funds/types` | Every type in plain words. "How each fund type did": a table of the types for a beginner (close-ended, interval, life cycle and pre-2017 types left out), sortable by any column, 5-year growth highest first: avg yearly growth over 5 and 10 years, worst year (with its months) and usual risk; above it three or four sentences written from the figures (`typeSentences`: the fastest and slowest 5-year growth, the deepest and the mildest worst year, share funds against debt funds; a type with fewer than 3 funds over the period is left out of them). Then a card a type in four families (debt "Safe-ish, for money needed soon", hybrid, equity, other "Copies of an index, and other wrappers"): what it is, who it is for, usual risk, how long money usually stays, and its figures (median 1/3/5/10-year growth, the middle half over 5 years, the biggest fall since 2016, the worst year, volatility), with a link to its direct growth funds in the explorer. `/funds/types#liquid` lands on a card; Start here links each type in a plan there ("Why this type? See how it did"). Sources listed at the foot. |
+| Fund types | `/funds/types` | Every type in plain words. "How each fund type did": a table of the types for a beginner (close-ended, interval, life cycle and pre-2017 types left out), sortable by any column, 5-year growth highest first: avg yearly growth over 5 and 10 years, worst year (with its months) and usual risk; above it three or four sentences written from the figures (`typeSentences`: the fastest and slowest 5-year growth, the deepest and the mildest worst year, share funds against debt funds; a type with fewer than 3 funds over the period is left out of them; in the table such a figure is greyed with its count and sorted after the others). Then a card a type in four families (debt "Safe-ish, for money needed soon", hybrid, equity, other "Copies of an index, and other wrappers"): what it is, who it is for, usual risk, how long money usually stays, and its figures (median 1/3/5/10-year growth, the middle half over 5 years, the biggest fall since 2016, the worst year, volatility), with a link to its direct growth funds in the explorer. `/funds/types#liquid` lands on a card; Start here links each type in a plan there ("Why this type? See how it did"). Sources listed at the foot. |
 | More tools | `/funds/tools` | One link each to the explorer, compare, the calculators, the goal and the budget. |
 | Explore | `/funds/explore` | The explorer: search, fund type (in `<optgroup>` families, the plain name with the count; the AMFI names it covers in a tooltip and in grey under the filters, and the type's card above the list), plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Each row: past 1, 3, 5 and 10-year returns with the place among peers, volatility, TER and the latest NAV. Opens sorted by name. Ticks pick 2 to 4 schemes to compare. |
 | A scheme's report | `/funds/{code}` | The fund report (above); a growth option links to the calculators with the scheme picked. Lit as More tools in the tab strip, like Explore, Compare and the calculators. |

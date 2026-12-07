@@ -49,7 +49,9 @@ import {
 } from '../../lib/mutualFunds'
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { FundsDisclaimer } from './FundsDisclaimer'
+import { plainTypeName } from '../../lib/fundTypes'
 import '../data/data.css'
+import './funds.css'
 
 function toneClass(value: number | null | undefined): string {
   if (value == null || Math.abs(value) < 0.005) return ''
@@ -142,7 +144,9 @@ function Header({ r }: { r: MutualFundReport }) {
           <Pair label="Plan · option">
             {planLabel(s.plan)} · {s.optionLabel || optionLabel(s.option)}
           </Pair>
-          <Pair label="Category">{r.categoryName || splitCategory(s.category).name}</Pair>
+          <Pair label="Fund type">
+            <FundTypeName typeId={r.typeId} amfi={r.categoryName || splitCategory(s.category).name} />
+          </Pair>
           <Pair label="Type">{r.schemeType || '—'}</Pair>
           <Pair label="Scheme code">
             <span className="mono">{s.schemeCode}</span>
@@ -162,6 +166,18 @@ function Header({ r }: { r: MutualFundReport }) {
         <p className={`small-note${r.history.complete ? '' : ' small-note--warn'}`}>{historyLine(r.history)}</p>
         <p className="small-note">{reportAsOfLine(r.asOf, r.nav)}</p>
       </Panel>
+    </>
+  )
+}
+
+/** The fund type in plain words, linked to its card, with AMFI's own name for the category in grey. */
+function FundTypeName({ typeId, amfi }: { typeId: string | null | undefined; amfi: string }) {
+  const plain = plainTypeName(typeId)
+  if (!typeId || !plain) return <>{amfi || '—'}</>
+  return (
+    <>
+      <Link to={`/funds/types#${typeId}`}>{plain}</Link>
+      {amfi && <span className="mf-amfi">AMFI: {amfi}</span>}
     </>
   )
 }
@@ -734,7 +750,7 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
           <h1 className="page__title">{s.schemeName}</h1>
           <p className="page__subtitle">
             {s.amc || '—'} · {planLabel(s.plan)} · {s.optionLabel || optionLabel(s.option)} ·{' '}
-            {r.categoryName || splitCategory(s.category).name}
+            {plainTypeName(r.typeId, r.categoryName || splitCategory(s.category).name)}
           </p>
         </div>
         {s.option === 'growth' && (

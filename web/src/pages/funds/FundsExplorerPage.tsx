@@ -123,7 +123,7 @@ function ExploreTable({
                   key={p.years}
                   scope="col"
                   className="r"
-                  title={`${p.years === 1 ? 'The NAV change over the past year' : `The yearly rate (CAGR) over the past ${p.years} years`}, and the place among schemes of the same category and plan (1st is the highest past return)`}
+                  title={`${p.years === 1 ? 'The NAV change over the past year' : `The yearly rate (CAGR) over the past ${p.years} years`}, and the place among funds of the same type and plan, an index fund among those copying the same index (1st is the highest past return)`}
                 >
                   {p.label}
                   <span className="cell-sub">{p.sub} · place</span>
@@ -295,7 +295,7 @@ export function FundsExplorerPage() {
         <div>
           <h1 className="page__title">Mutual funds</h1>
           <p className="page__subtitle">
-            Every active scheme AMFI lists, with its past returns, its place among schemes of its category, its volatility,
+            Every active scheme AMFI lists, with its past returns, its place among funds of its type, its volatility,
             its cost and its latest NAV. Open a scheme for its full report, or tick {MF_COMPARE_MIN} to {MF_COMPARE_MAX} to
             compare them. Past returns say what happened, not what will.
           </p>

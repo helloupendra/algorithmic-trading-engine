@@ -87,6 +87,7 @@ public static class MutualFundReportBuilder
             Scheme = input.Scheme,
             CategoryName = category.Name,
             SchemeType = category.Type,
+            TypeId = FundTypes.Of(input.Scheme.Category, input.Scheme.SchemeName)?.Id,
             AsOf = analysis.AsOf,
             Nav = analysis.LastValue,
             History = History(input, navs, notes),
@@ -101,7 +102,7 @@ public static class MutualFundReportBuilder
         report.Examples = analysis.Examples.Select(Example).ToList();
         report.Risk = Risk(analysis, navs, input);
         report.Benchmark = Benchmark(input, analysis, benchmarkValues, indexFund);
-        report.Category = Category(input, category, notes);
+        report.Category = Category(input, notes);
         report.Cost = Cost(input, navs, analysis.AsOf);
         report.Sources = Sources(input, analysis, benchmarkValues, report);
 
@@ -380,16 +381,22 @@ public static class MutualFundReportBuilder
         return dto;
     }
 
-    private static MutualFundCategoryDto Category(MutualFundReportInputs input, FundCategory category, List<string> notes)
+    private static MutualFundCategoryDto Category(MutualFundReportInputs input, List<string> notes)
     {
-        var dto = new MutualFundCategoryDto { PeerGroup = category.PeerKey is null ? null : category.PeerName, Plan = input.Scheme.Plan };
+        var group = FundPeers.Of(input.Scheme.Category, input.Scheme.SchemeName, input.Scheme.Amc);
+        var dto = new MutualFundCategoryDto { PeerGroup = group?.Name, PeerBasis = group?.Basis, Plan = input.Scheme.Plan };
         string plan = input.Scheme.Plan is "direct" or "regular" ? input.Scheme.Plan + "-plan" : input.Scheme.Plan;
-        dto.Note = category.PeerKey is null
+        dto.Note = group is null
             ? "No peer group: AMFI lists the scheme under a category from before SEBI's 2017 categories."
-            : $"Among the active {plan} growth-option schemes AMFI lists as {category.PeerName} with a NAV on the day ranked, by trailing return to that day; 1 is the highest. " +
-              "AMFI writes some categories in more than one way (\"Equity Scheme\" and \"Equity Schemes\"); those are counted together.";
+            : $"Among the active {plan} growth-option schemes in the group \"{group.Name}\" with a NAV on the day, ranked by trailing return to that day; 1 is the highest. " +
+              group.Basis switch
+              {
+                  "index" => "A fund that copies an index is ranked only against funds of its kind that copy the same index: among other funds its place would describe the index, not how closely the fund follows it.",
+                  "type" => "The group is the fund type, under either of AMFI's names for it (SEBI's 2017 name and its 2026 section's).",
+                  _ => "The group is AMFI's category and scheme type, as AMFI files the scheme.",
+              };
 
-        string? missing = category.PeerKey is null ? "AMFI lists the scheme under a category from before SEBI's 2017 categories, which has no peer group."
+        string? missing = group is null ? "AMFI lists the scheme under a category from before SEBI's 2017 categories, which has no peer group."
             : input.Scheme.Option != "growth" ? "Only growth options are ranked: an IDCW option's NAV falls by its payouts, so its returns are not comparable."
             : input.Scheme.Plan is not ("direct" or "regular") ? "The scheme's plan is not stated (an ETF, or a plan from before direct plans existed), so it has no peer group by plan."
             : input.StatsComputedUtc is null ? "The category ranking has not run yet: it runs after the nightly NAV sync."
