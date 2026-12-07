@@ -242,19 +242,15 @@ public sealed class ChainMetricsReader
                 .OrderByDescending(m => m.CapturedUtc)
                 .Take(1),
             cancellationToken);
-        if (row.Count == 0 || row[0].StraddleLtp is not > 0m)
+        if (row.Count == 0)
         {
-            response.Reason = row.Count == 0
-                ? "The chain was not recorded between 09:25 and 09:30 IST."
-                : "The 09:30 capture has no last trade on both sides of the ATM strike.";
+            response.Reason = "The chain was not recorded between 09:25 and 09:30 IST.";
             return response;
         }
 
         var reading = row[0];
         response.SetAtUtc = reading.CapturedUtc;
         response.Source = reading.Source;
-        response.AtmStrike = reading.SpotAtmStrike;
-        response.Straddle = reading.StraddleLtp;
 
         string spotSymbol = UnderlyingCatalog.SpotSymbolFor(key);
         var barStart = setAtUtc.AddMinutes(-1);
@@ -266,9 +262,24 @@ public sealed class ChainMetricsReader
         response.SpotAtSet = spotAtSet;
         response.SpotBasis = bar is > 0m ? "bar" : "capture";
 
+        // The straddle at the strike nearest the index at 09:30, at its last
+        // trades in that capture, as the study read it: on 7 Dec the index
+        // closed 09:29 at 25,721.30 while the 09:29:29 capture's spot said
+        // 25,741.95, and the study's straddle is the 25,700 one (239.85), not
+        // the 25,750. A minute filled from the option history has no capture
+        // to read; its own straddle stands.
+        var exact = await StraddleAtAsync(key, e, reading.CapturedUtc, spotAtSet, cancellationToken);
+        response.AtmStrike = exact?.Strike ?? reading.SpotAtmStrike;
+        response.Straddle = exact?.Straddle ?? reading.StraddleLtp;
+        if (response.Straddle is not > 0m)
+        {
+            response.Reason = "The 09:30 capture has no last trade on both sides of the ATM strike.";
+            return response;
+        }
+
         string exchange = OptionChainService.ExchangeOf(key, new OptionChainResponse());
         int sessions = StraddleBand.SessionsToExpiry(session, e, d => IsTradingDay(exchange, d));
-        var band = StraddleBand.From(spotAtSet, reading.StraddleLtp!.Value, sessions);
+        var band = StraddleBand.From(spotAtSet, response.Straddle.Value, sessions);
         if (band is not { } b) return response;
 
         response.State = "set";
@@ -314,6 +325,29 @@ public sealed class ChainMetricsReader
         }
 
         return response;
+    }
+
+    /// <summary>
+    /// In one capture, the strike nearest <paramref name="spot"/> (the lower on a
+    /// tie, as the chain marks it) and its call plus put at their last trades;
+    /// null when the capture is not stored or a side has not traded.
+    /// </summary>
+    private async Task<(decimal Strike, decimal Straddle)?> StraddleAtAsync(
+        string key, DateOnly expiry, DateTime capturedUtc, decimal spot, CancellationToken cancellationToken)
+    {
+        decimal reach = spot * 0.03m;
+        var legs = await _db.OptionChainSnapshots.AsNoTracking()
+            .Where(x => x.Underlying == key && x.ExpiryDate == expiry && x.CapturedUtc == capturedUtc
+                        && x.StrikePrice >= spot - reach && x.StrikePrice <= spot + reach)
+            .Select(x => new { x.StrikePrice, x.OptionType, x.LastTradedPrice })
+            .ToListAsync(cancellationToken);
+        if (legs.Count == 0) return null;
+
+        var atm = OptionChainAnalytics.AtTheMoney(legs.Select(l => l.StrikePrice).Distinct().ToList(), spot);
+        if (atm is not { } strike) return null;
+        decimal? call = legs.FirstOrDefault(l => l.StrikePrice == strike && string.Equals(l.OptionType, "CE", StringComparison.OrdinalIgnoreCase))?.LastTradedPrice;
+        decimal? put = legs.FirstOrDefault(l => l.StrikePrice == strike && string.Equals(l.OptionType, "PE", StringComparison.OrdinalIgnoreCase))?.LastTradedPrice;
+        return call is > 0m && put is > 0m ? (strike, call.Value + put.Value) : null;
     }
 
     private static async Task<DateTime?> FirstBarAsync(IQueryable<LiveBar> bars, CancellationToken cancellationToken)

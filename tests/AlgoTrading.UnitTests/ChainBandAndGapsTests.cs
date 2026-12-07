@@ -1,4 +1,8 @@
+using AlgoTrading.Domain.Entities;
+using AlgoTrading.Infrastructure.Persistence;
+using AlgoTrading.Infrastructure.Services;
 using AlgoTrading.Infrastructure.Services.ChainMetrics;
+using Microsoft.EntityFrameworkCore;
 
 namespace AlgoTrading.UnitTests;
 
@@ -203,4 +207,88 @@ public class ChainBandAndGapsTests
         Assert.Equal(50, ChainMetricsReader.StrikeStep([25_600, 25_650, 25_700, 25_800, 25_850, 25_900]));
         Assert.Equal(1, ChainMetricsReader.StrikeStep([25_600]));
     }
+
+    // ------------------------------------------------------ the band, read
+
+    [Fact]
+    public async Task The_band_reads_the_straddle_at_the_strike_nearest_the_index_at_09_30()
+    {
+        // 7 Dec 2026: NIFTY's 09:29 bar closed at 25,721.30 while the 09:29:29
+        // capture's own spot said 25,741.95, which rounds to the 25,750 strike.
+        // The study took the 25,700 straddle at its last trades, 239.85.
+        await using var db = Db();
+        db.OptionChainMinutes.Add(Minute(spot: 25_741.95m, spotAtm: 25_750m, straddle: 230.75m));
+        db.LiveBars.Add(new LiveBar
+        {
+            Symbol = "NSE:NIFTY50-INDEX", Resolution = "1m", BarStartUtc = Ist(9, 29), Open = 25_730m, High = 25_745m,
+            Low = 25_715m, Close = 25_721.30m, TickCount = 60, UpdatedUtc = Ist(9, 30), SourceKey = "dhan",
+        });
+        Leg(db, 25_650m, "CE", 182.10m); Leg(db, 25_650m, "PE", 66.40m);
+        Leg(db, 25_700m, "CE", 153.30m); Leg(db, 25_700m, "PE", 86.55m);
+        Leg(db, 25_750m, "CE", 130.00m); Leg(db, 25_750m, "PE", 100.75m);
+        Leg(db, 25_800m, "CE", 109.20m); Leg(db, 25_800m, "PE", 128.90m);
+        await db.SaveChangesAsync();
+
+        var band = await Reader(db).GetBandAsync("NIFTY", new DateOnly(2026, 12, 7));
+
+        Assert.Equal("set", band.State);
+        Assert.Equal(25_721.30m, band.SpotAtSet);
+        Assert.Equal("bar", band.SpotBasis);
+        Assert.Equal(25_700m, band.AtmStrike);
+        Assert.Equal(239.85m, band.Straddle);
+        Assert.Equal(1, band.SessionsToExpiry);
+        Assert.Equal(167.86m, band.ExpectedMove);
+        Assert.Equal(25_449m, Math.Round(band.Lower!.Value));
+        Assert.Equal(25_993m, Math.Round(band.Upper!.Value));
+    }
+
+    [Fact]
+    public async Task A_minute_with_no_capture_behind_it_keeps_its_own_straddle()
+    {
+        // A minute filled from the option history has no capture to read the
+        // legs from: the straddle it was stored with stands.
+        await using var db = Db();
+        db.OptionChainMinutes.Add(Minute(spot: 25_741.95m, spotAtm: 25_750m, straddle: 230.75m, source: OptionChainMinute.HistorySource));
+        await db.SaveChangesAsync();
+
+        var band = await Reader(db).GetBandAsync("NIFTY", new DateOnly(2026, 12, 7));
+
+        Assert.Equal("set", band.State);
+        Assert.Equal("capture", band.SpotBasis);
+        Assert.Equal(25_750m, band.AtmStrike);
+        Assert.Equal(230.75m, band.Straddle);
+    }
+
+    private static readonly DateOnly Expiry = new(2026, 12, 8);
+    private static readonly DateTime Capture0929 = Ist(9, 29).AddSeconds(29);
+
+    private static OptionChainMinute Minute(decimal spot, decimal spotAtm, decimal straddle, string source = "dhan") => new()
+    {
+        Underlying = "NIFTY", ExpiryDate = Expiry, MinuteUtc = Ist(9, 29), CapturedUtc = Capture0929, Source = source,
+        SpotPrice = spot, Forward = spot + 13m, ForwardBasis = "parity", ForwardStrikes = 3, YearsToExpiry = 1.25 / 365,
+        AtmStrike = spotAtm, SpotAtmStrike = spotAtm, SpotStraddleLtp = straddle, StraddlePrice = straddle,
+        StrikeCount = 4, PricedStrikeCount = 4,
+    };
+
+    private static void Leg(TradingDbContext db, decimal strike, string type, decimal last) =>
+        db.OptionChainSnapshots.Add(new OptionChainSnapshot
+        {
+            Underlying = "NIFTY", ExpiryDate = Expiry, StrikePrice = strike, OptionType = type,
+            Symbol = $"NSE:NIFTY{Expiry:yyMMdd}{strike:0}{type}", CapturedUtc = Capture0929, SpotPrice = 25_741.95m,
+            LastTradedPrice = last, OpenInterest = 1_000, OpenInterestAtOpen = 900, SourceKey = "dhan",
+        });
+
+    private static ChainMetricsReader Reader(TradingDbContext db) =>
+        new(db, new OptionChainService(db), time: new FixedClock(Ist(12, 0)));
+
+    private static DateTime Ist(int hour, int minute) =>
+        new DateTime(2026, 12, 7, hour, minute, 0, DateTimeKind.Utc).AddMinutes(-330);
+
+    private sealed class FixedClock(DateTime utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utc, TimeSpan.Zero);
+    }
+
+    private static TradingDbContext Db() =>
+        new(new DbContextOptionsBuilder<TradingDbContext>().UseInMemoryDatabase($"chain-band-{Guid.NewGuid():N}").Options);
 }

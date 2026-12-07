@@ -260,7 +260,7 @@ minute; a row is never rewritten):
 | `AtmStrike` | the strike nearest the forward |
 | `AtmIv`, `AtmCallIv`, `AtmPutIv`, `VendorAtmIv` | ATM IV, ours (mean of the two sides) and the vendor's |
 | `StraddlePrice`, `StraddleBasis` | the ATM straddle at mids (`mid`, `ltp` or `mixed`) |
-| `SpotAtmStrike`, `SpotStraddleLtp` | the strike nearest the spot and its straddle at last trades: the straddle band's input |
+| `SpotAtmStrike`, `SpotStraddleLtp` | the strike nearest the spot and its straddle at last trades (the band's fallback when the capture's legs cannot be read) |
 | `Skew25` | the 25-delta put's IV less the 25-delta call's |
 | `TotalCallOi` … `PcrVolume`, `MaxPain`, `CallWall`, `PutWall` | the whole chain's totals; null on a history row |
 | `Strikes` and the per-strike arrays | prices, IVs (ours and the vendor's), greeks, OI and OI change for every strike within 6% of the forward |
@@ -312,9 +312,13 @@ E = (ATM call + ATM put at their last trades, 09:30) × √(0.96 ÷ (0.96 + n))
 band = the index at 09:30 ± 1.62 × E
 ```
 
-The ATM strike is the one nearest the spot; the straddle is the last capture
-between 09:25 and 09:30; the index at 09:30 is its 09:29 one-minute bar's close
-(the capture's spot when there is no bar). The band held the rest of the session
+The index at 09:30 is its 09:29 one-minute bar's close (the capture's spot when
+there is no bar). The capture is the last one between 09:25 and 09:30, and the
+straddle is the call plus put at their last trades in it at the strike nearest
+the index at 09:30, not the capture's own spot: on 7 Dec the capture said
+25,741.95, which would have priced the 25,750 straddle. A minute filled from the
+option history has no capture behind it and keeps the straddle it was stored
+with. The band held the rest of the session
 on 80.0% of development sessions and 80.1% of the unseen years. On expiry day the
 narrower band breaks too often, and the page adds the wide band at 1.97 × E (1.85
 on the development years). On 7 Dec: 25,721.30 at 09:30, the 25,700 straddle
