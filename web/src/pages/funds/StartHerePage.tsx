@@ -69,6 +69,8 @@ function readLang(): Lang {
 
 function soFarLine(t: StartText, item: SoFarItem): string {
   switch (item.kind) {
+    case 'income':
+      return t.soIncome(formatInrWhole(item.amount))
     case 'left':
       return t.soLeft(formatInrWhole(item.amount))
     case 'stop':

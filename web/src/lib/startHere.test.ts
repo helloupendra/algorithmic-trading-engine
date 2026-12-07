@@ -11,12 +11,14 @@ import {
   digitsBefore,
   emergencyContext,
   emergencyFor,
+  fillsPastGoal,
   explorerAddress,
   firstMissing,
   fundTypeFor,
   groupDigits,
   growthRate,
   lowestOfLakh,
+  monthStartBefore,
   planFor,
   planGrowth,
   planInputOf,
@@ -275,6 +277,24 @@ describe('planFor: the amount rule', () => {
   })
 })
 
+describe('fillsPastGoal: emergency money still filling when the goal comes due', () => {
+  it('is so when the filling takes as long as the goal or longer', () => {
+    // ₹6,000 a month to ₹2,10,000: 35 months, past a 1–3 year goal (2 years) but not a 3–5 year one (4 years).
+    const short = plan({ horizon: '1-3y' })
+    expect(short.buckets[0]).toMatchObject({ kind: 'emergency', months: 35 })
+    expect(fillsPastGoal(short, '1-3y')).toBe(true)
+    expect(fillsPastGoal(plan({ horizon: '3-5y' }), '3-5y')).toBe(false)
+    expect(fillsPastGoal(plan(), '5y-plus')).toBe(false)
+    // ₹10,000 a month to ₹2,40,000: exactly 24 months, so the full amount would start only after the goal.
+    expect(fillsPastGoal(plan({ income: 65_000, spending: 40_000, horizon: '1-3y' }), '1-3y')).toBe(true)
+  })
+
+  it('is never so without emergency money to build, or for a goal within a year', () => {
+    expect(fillsPastGoal(plan({ horizon: '1-3y', emergency: 'enough' }), '1-3y')).toBe(false)
+    expect(fillsPastGoal(plan({ horizon: 'within-1y' }), 'within-1y')).toBe(false)
+  })
+})
+
 describe('emergencyFor: the money kept aside', () => {
   it('counts none as nothing, some as the amount given, 6 months or more as the target', () => {
     expect(emergencyFor(35_000, 'none')).toEqual({ target: 210_000, held: 0, met: false })
@@ -362,7 +382,11 @@ describe('which questions come, in what order', () => {
 describe('"your plan so far" fills in answer by answer', () => {
   it('is empty until income and spending are in', () => {
     expect(planSoFar(NO_ANSWERS)).toEqual([])
-    expect(planSoFar(answers({ income: 50_000 }))).toEqual([])
+  })
+
+  it('shows what comes in as soon as the income is in', () => {
+    expect(planSoFar(answers({ income: 50_000 }))).toEqual([{ kind: 'income', amount: 50_000 }])
+    expect(planSoFar(answers({ income: 0 }))).toEqual([])
   })
 
   it('shows what is left, to the nearest ₹100', () => {
@@ -580,7 +604,7 @@ describe('the plan replayed on past NAVs', () => {
   it('buys each month at that day’s NAV and finds the lowest point', () => {
     // ₹12,000 a month into the goal; its NAV halves on 1 July.
     const goal = navs('2015-01-01', '2015-12-31', (d) => (d < '2015-07-01' ? 10 : 5))
-    const r = replayPlan(plan({ emergency: 'enough' }), steadyLiquid, goal, '2015-01-01')
+    const r = replayPlan(plan({ emergency: 'enough' }), steadyLiquid, goal, '2015-12-31', 1)
     expect(r).not.toBeNull()
     expect(r!.start).toBe('2015-01-01')
     expect(r!.end).toBe('2015-12-31')
@@ -601,7 +625,7 @@ describe('the plan replayed on past NAVs', () => {
     ])
     const liquid = navs('2015-01-01', '2015-06-30', (d) => (d < '2015-04-01' ? 10 : 11))
     const goal = navs('2015-01-01', '2015-06-30', () => 20)
-    const r = replayPlan(p, liquid, goal, '2015-01-01')!
+    const r = replayPlan(p, liquid, goal, '2015-06-30', 0.5)!
     expect(r.instalments).toBe(6)
     expect(r.invested).toBe(6 * 32_000)
     // Liquid: 2 × 1,600 units at ₹11 = ₹35,200. Goal: (2 × 16,000 + 4 × 32,000) / 20 = 8,000 units at ₹20 = ₹1,60,000.
@@ -611,13 +635,13 @@ describe('the plan replayed on past NAVs', () => {
 
   it('skips a month with no NAV within 7 days', () => {
     const goal = navs('2015-01-01', '2015-12-31', (d) => (d.startsWith('2015-03') ? null : 10))
-    const r = replayPlan(plan({ emergency: 'enough' }), steadyLiquid, goal, '2015-01-01')!
+    const r = replayPlan(plan({ emergency: 'enough' }), steadyLiquid, goal, '2015-12-31', 1)!
     expect(r.instalments).toBe(11)
     expect(r.invested).toBe(11 * 12_000)
   })
 
   it('replays a goal within a year on the liquid fund alone', () => {
-    const r = replayPlan(plan({ horizon: 'within-1y' }), steadyLiquid, [], '2015-01-01')!
+    const r = replayPlan(plan({ horizon: 'within-1y' }), steadyLiquid, [], '2015-12-31', 1)!
     expect(r.instalments).toBe(12)
     expect(r.invested).toBe(144_000)
     expect(r.value).toBeCloseTo(144_000, 6)
@@ -629,10 +653,30 @@ describe('the plan replayed on past NAVs', () => {
         plan({ emergency: 'enough' }),
         steadyLiquid,
         navs('2015-01-01', '2015-12-31', () => 10),
-        '2014-01-01',
+        '2014-12-31',
+        1,
       ),
     ).toBeNull()
-    expect(replayPlan(plan(), [], steadyLiquid, '2015-01-01')).toBeNull()
+    expect(replayPlan(plan(), [], steadyLiquid, '2015-12-31', 1)).toBeNull()
+  })
+
+  it('counts 12 instalments a year, the last in the month of the figures, like the fund report', () => {
+    expect(monthStartBefore('2026-12-07', 119)).toBe('2017-01-01')
+    expect(monthStartBefore('2026-12-07', 59)).toBe('2022-01-01')
+    expect(monthStartBefore('2026-03-31', 2)).toBe('2026-01-01')
+    expect(monthStartBefore('2026-03-31', 3)).toBe('2025-12-01')
+    // Weekdays only, so 1 Jan 2017 (a Sunday) has no NAV: the first instalment is on Monday 2 Jan.
+    const weekdays = (d: string) => ([0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay()) ? null : 10)
+    const liquid = navs('2016-12-01', '2026-12-07', weekdays)
+    const goal = navs('2016-12-01', '2026-12-07', weekdays)
+    const ten = replayPlan(plan({ emergency: 'enough' }), liquid, goal, '2026-12-07', 10)!
+    expect(ten.instalments).toBe(120)
+    expect(ten.invested).toBe(120 * 12_000)
+    expect(ten.start).toBe('2017-01-02')
+    expect(ten.end).toBe('2026-12-07')
+    const five = replayPlan(plan({ emergency: 'enough' }), liquid, goal, '2026-12-07', 5)!
+    expect(five.instalments).toBe(60)
+    expect(five.start).toBe('2022-01-03')
   })
 })
 

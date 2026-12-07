@@ -347,9 +347,21 @@ export function planFor(input: PlanInput): PlanResult {
   return { ...base, buckets, afterTarget: { monthly: investable, typeId: goalType }, quick: months < QUICK_MONTHS }
 }
 
+/**
+ * Whether the emergency money is still filling when the goal comes due (at
+ * the years the "when" answer stands for, the ones "What this could grow to"
+ * starts on): "after that, put the full ₹X in …" would then describe a time
+ * after the goal, so the plan says to start a new one instead.
+ */
+export function fillsPastGoal(plan: Plan, horizon: Horizon): boolean {
+  const emergency = plan.buckets.find((b) => b.kind === 'emergency')
+  return emergency?.kind === 'emergency' && plan.afterTarget != null && emergency.months >= HORIZON_YEARS[horizon] * 12
+}
+
 // ---------- "your plan so far" ----------
 
 export type SoFarItem =
+  | { kind: 'income'; amount: number }
   | { kind: 'left'; amount: number }
   | { kind: 'stop'; amount: number }
   | { kind: 'loan'; amount: number; start: number }
@@ -359,15 +371,16 @@ export type SoFarItem =
   | { kind: 'both'; monthly: number }
 
 /**
- * The plan as far as the answers go, one line per thing known: what is left
- * once income and spending are in; the loan's share once that is answered;
+ * The plan as far as the answers go, one line per thing known: what comes in
+ * once the income is in, then what is left once spending is in too (it says
+ * more, and the bar stays short on a phone); the loan's share once that is answered;
  * the emergency money once it is answered (with half going to it, as the
  * rule says, until the "when" answer says otherwise); the goal once the type
  * is known.
  */
 export function planSoFar(a: Answers): SoFarItem[] {
   const left = leftOf(a)
-  if (left == null) return []
+  if (left == null) return a.income != null && a.income > 0 ? [{ kind: 'income', amount: a.income }] : []
   // The exact amount: ₹460 rounded to ₹500 would read as enough for a ₹500 SIP.
   if (left < MIN_SIP) return [{ kind: 'stop', amount: Math.max(0, left) }]
   const items: SoFarItem[] = [{ kind: 'left', amount: roundTo100(left) }]
@@ -541,24 +554,42 @@ export interface Replay {
 }
 
 /**
- * The plan as if started on `start`, on the funds' real past NAVs: each
- * month's amounts bought at the NAV of that day of the month (or the next NAV
- * within 7 days; a month with none is skipped), the emergency line into
+ * The first day of the month `months` months before the one `iso` falls in:
+ * monthStartBefore('2026-12-07', 119) is '2017-01-01', where a 10-year replay of
+ * 120 monthly instalments ending in December 2026 starts.
+ */
+export function monthStartBefore(iso: string, months: number): string {
+  const year = Number(iso.slice(0, 4))
+  const month = Number(iso.slice(5, 7)) - 1 - months
+  const y = year + Math.floor(month / 12)
+  const m = ((month % 12) + 12) % 12
+  return `${String(y).padStart(4, '0')}-${String(m + 1).padStart(2, '0')}-01`
+}
+
+/**
+ * The plan as if started `years` years before `asOf`, on the funds' real past
+ * NAVs, the way the fund report's worked examples run: `years` × 12 monthly
+ * instalments on the first NAV day of each month (within 7 days; a month with
+ * none is skipped), the last in the month of `asOf`, so 10 years is 2 Jan 2017
+ * to 1 Dec 2026 for figures to 7 Dec 2026. The emergency line goes into
  * `liquid` until its months are done, then everything into `goal`. Valued on
  * every NAV day of the goal fund (the liquid fund at its NAV on or before
  * that day) to the last one both have.
  */
-export function replayPlan(plan: Plan, liquid: readonly NavPoint[], goal: readonly NavPoint[], start: string): Replay | null {
+export function replayPlan(plan: Plan, liquid: readonly NavPoint[], goal: readonly NavPoint[], asOf: string, years: number): Replay | null {
   const goalFund = plan.goalType === 'liquid' ? liquid : goal
   if (liquid.length === 0 || goalFund.length === 0) return null
-  const end =
+  const lastBoth =
     liquid[liquid.length - 1].date < goalFund[goalFund.length - 1].date ? liquid[liquid.length - 1].date : goalFund[goalFund.length - 1].date
+  const end = lastBoth < asOf ? lastBoth : asOf
+  const count = Math.round(years * 12)
+  const start = monthStartBefore(asOf, count - 1)
   const emergency = plan.buckets.find((b) => b.kind === 'emergency')
   const other = plan.buckets.find((b) => b.kind !== 'emergency')
 
   // Each month: what goes into the liquid fund and what into the goal's fund.
   const buys: { date: string; toLiquid: number; toGoal: number }[] = []
-  for (let k = 0; ; k++) {
+  for (let k = 0; k < count; k++) {
     const due = addMonths(start, k)
     if (due > end) break
     const building = emergency != null && k < emergency.months

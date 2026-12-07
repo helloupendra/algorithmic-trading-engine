@@ -124,6 +124,7 @@ const en = {
 
   soFarTitle: 'Your plan so far',
   soFarEmpty: 'Answer the questions and your plan fills in here.',
+  soIncome: (x: string) => `Comes in: ${x}`,
   soLeft: (x: string) => `Left each month: ${x}`,
   soStop: (x: string) => `Left each month: ${x}, too little for a plan yet`,
   soLoan: (x: string) => `Loan first: ${x} a month`,
@@ -173,6 +174,7 @@ const en = {
     `${amount} every month → Liquid fund. It keeps your emergency money and the money you need within a year in one place.`,
   lineWithinYear: (amount: string) => `${amount} every month → Liquid fund (the money you need within a year).`,
   lineAfter: (amount: string, type: string) => `After that, put the full ${amount} in the ${type}.`,
+  lineFillsPastGoal: 'Your emergency money will still be filling when this goal comes due; when the goal is done, start a new plan.',
   lineBank: (amount: string) => `${amount} every month stays in your bank, for surprises in spending.`,
   months: (n: number) => (n === 1 ? '1 month' : `${n} months`),
   /** A long wait in years: 420 months is "35 years"; under 3 years in months. */
@@ -407,6 +409,7 @@ const hi: StartText = {
 
   soFarTitle: 'Ab tak ka plan',
   soFarEmpty: 'Sawaalon ke jawaab dijiye, aapka plan yahan bharta jayega.',
+  soIncome: (x: string) => `Aata hai: ${x}`,
   soLeft: (x: string) => `Har mahine bachta hai: ${x}`,
   soStop: (x: string) => `Har mahine bachta hai: ${x}, plan ke liye abhi kam`,
   soLoan: (x: string) => `Pehle loan: ${x} har mahine`,
@@ -458,6 +461,7 @@ const hi: StartText = {
     `${amount} har mahine → Liquid fund. Isme emergency ka paisa aur 1 saal ke andar chahiye wala paisa, dono ek jagah rehte hain.`,
   lineWithinYear: (amount: string) => `${amount} har mahine → Liquid fund (1 saal ke andar chahiye wala paisa).`,
   lineAfter: (amount: string, type: string) => `Uske baad poore ${amount} ${type} mein daaliye.`,
+  lineFillsPastGoal: 'Jab yeh goal aayega, tab bhi aapka emergency paisa ban raha hoga; goal poora hone ke baad naya plan banaiye.',
   lineBank: (amount: string) => `${amount} har mahine aapke bank mein rehta hai, achaanak kharch ke liye.`,
   months: (n: number) => (n === 1 ? '1 mahina' : `${n} mahine`),
   duration: (n: number) => (n < 36 ? (n === 1 ? '1 mahina' : `${n} mahine`) : `${Math.round(n / 12)} saal`),

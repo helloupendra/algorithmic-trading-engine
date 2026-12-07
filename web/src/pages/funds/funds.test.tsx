@@ -352,11 +352,12 @@ describe("Start here's plan", () => {
 
   it('replays the plan on past NAVs, and says when no listed fund is old enough', () => {
     const html = renderPlan(WORKED)
-    expect(html).toContain('Started 5 years ago (4 Dec 2021)')
-    // 61 months of ₹12,000 at a steady NAV.
-    expect(html).toContain('Put in ₹7,32,000; worth ₹7,32,000 on 4 Dec 2026.')
+    // 60 instalments, the last in December 2026, like the fund report: 1 Jan 2022 is a Saturday, so the first is on 3 Jan.
+    expect(html).toContain('Started 5 years ago (3 Jan 2022)')
+    // 60 months of ₹12,000 at a steady NAV.
+    expect(html).toContain('Put in ₹7,20,000; worth ₹7,20,000 on 4 Dec 2026.')
     expect(html).toContain('It was never worth less than what had been put in by then.')
-    expect(html).toContain('Started 10 years ago (4 Dec 2016)')
+    expect(html).toContain('Started 10 years ago (1 Jan 2017)')
     expect(html).toContain('No listed fund of this type has 10 years of prices.')
     expect(html).toContain('The money that goes into the Nifty 50 index fund could be about')
   })
@@ -380,6 +381,15 @@ describe("Start here's plan", () => {
     expect(html).toContain('₹12,000 every month → Liquid fund. It keeps your emergency money and the money you need within a year in one place.')
     expect(html).not.toContain('After a fall:')
     expect(html).toContain('Funds used: Steady Liquid Fund - Direct Plan - Growth.')
+  })
+
+  it('does not say "after that" when the emergency money is still filling at the goal’s date', () => {
+    // 1–3 years (2 years) while the emergency money takes 35 months.
+    const html = renderPlan({ ...WORKED, horizon: '1-3y', reaction: null })
+    expect(html).toContain('₹6,000 every month → Short duration debt fund.')
+    expect(html).toContain('Your emergency money will still be filling when this goal comes due; when the goal is done, start a new plan.')
+    expect(html).not.toContain('After that, put the full')
+    expect(renderPlan({ ...WORKED, horizon: '1-3y', reaction: null }, 'hi')).toContain('goal poora hone ke baad naya plan banaiye.')
   })
 
   it('opens the answer a change made necessary', () => {

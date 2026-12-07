@@ -600,7 +600,11 @@ How Start here works it out, the same for every reader:
   already. Until it is there, half goes to a liquid fund for it (with the
   months it takes; under 3 months is called quick) and half to the goal's
   type, then the full amount to the goal's type; once there, all of it. When
-  either half would be under ₹500, all of it goes to the emergency money first;
+  either half would be under ₹500, all of it goes to the emergency money first.
+  When the emergency money is still filling at the goal's date (the years the
+  "when" answer starts the growth figure on: 1, 2, 4 or 10), the plan says to
+  start a new one once the goal is done instead of "after that, put the full
+  ₹X in ..." (`fillsPastGoal`);
 - a goal within a year: everything in one liquid fund line;
 - the type: within a year, liquid; 1 to 3 years, short duration; 3 to 5 years,
   conservative hybrid for a reader who would take the money out after a fall,
@@ -623,9 +627,11 @@ How Start here works it out, the same for every reader:
   the 25th and 75th percentile returns as a band. A chart draws it year by
   year: one line, the band shaded, one axis, a tooltip on hover, tap or arrow
   keys, and a table of the same numbers. Rounded to ₹1,000, past, not promised;
-- the plan replayed on real past NAVs from 5 and 10 years before the latest:
-  each month's amounts bought at the NAV of that day (or the next within 7
-  days) of the first listed fund of each type with prices from then, the NAVs
+- the plan replayed on real past NAVs over the last 5 and 10 years: 60 and
+  120 monthly instalments, the last in the month of the figures, as the fund
+  report's worked examples count them (2 Jan 2017 to 1 Dec 2026 for figures to
+  7 Dec 2026), each bought at the first NAV of its month (within 7 days) of
+  the first listed fund of each type with prices from then, the NAVs
   checked for jumps first; "put in ₹X; worth ₹Y" and the day it was furthest
   below what had been put in by then. A type with no listed fund that old says
   so;
@@ -638,7 +644,8 @@ changes the type; the count ("Question 3 of 7") follows. Each question says why
 it is asked. The "when" question opens with what the loan and the emergency
 money mean for the rest (half goes to emergency money first, all of it, or all
 of it to the goal). "Your plan so far" sits beside the questions on a wide
-screen and is a bar above the bottom tabs on a phone (`planSoFar`). On the
+screen and is a bar above the bottom tabs on a phone (`planSoFar`); it shows
+what comes in from the first answer, then what is left. On the
 plan, every answer is a chip ("Salary ₹50,000 ✎"); tapping one opens its
 control in place and the plan is worked out again at once; an answer a change
 makes necessary opens by itself. Amount boxes group the digits as they are

@@ -11,16 +11,18 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { formatInrWhole } from '../../lib/format'
-import { checkedNavs, yearsBefore } from '../../lib/fundCalc'
+import { checkedNavs } from '../../lib/fundCalc'
 import { formatDay, reportHref, tidyName, type MutualFundType, type MutualFundTypeFund } from '../../lib/mutualFunds'
 import { useMutualFundNavs, useMutualFundTypeFunds, useMutualFundTypes } from '../../lib/queries'
 import {
   HORIZON_YEARS,
   digitsBefore,
+  fillsPastGoal,
   firstMissing,
   groupDigits,
   growthRate,
   lowestOfLakh,
+  monthStartBefore,
   planGrowth,
   questionsFor,
   replayPlan,
@@ -28,6 +30,7 @@ import {
   leftOf,
   type Answers,
   type Bucket,
+  type Horizon,
   type Plan,
   type Question,
   type StartTypeId,
@@ -289,7 +292,7 @@ export function AnswerChips({ t, a, set }: { t: StartText; a: Answers; set: SetA
 
 // ---------- the plan's lines ----------
 
-function bucketLines(t: StartText, plan: Plan): string[] {
+function bucketLines(t: StartText, plan: Plan, horizon: Horizon): string[] {
   const name = (id: StartTypeId) => t.types[id].name
   const lines: string[] = []
   for (const b of plan.buckets) {
@@ -302,7 +305,9 @@ function bucketLines(t: StartText, plan: Plan): string[] {
     else if (b.typeId === 'liquid' && plan.buckets.length === 1 && plan.goalType === 'liquid') lines.push(t.lineWithinYear(amount))
     else lines.push(t.lineGoal(amount, name(b.typeId)))
   }
-  if (plan.afterTarget) lines.push(t.lineAfter(formatInrWhole(plan.afterTarget.monthly), name(plan.afterTarget.typeId)))
+  // "After that" would be after the goal when the emergency money is still filling at its date.
+  if (plan.afterTarget)
+    lines.push(fillsPastGoal(plan, horizon) ? t.lineFillsPastGoal : t.lineAfter(formatInrWhole(plan.afterTarget.monthly), name(plan.afterTarget.typeId)))
   return lines
 }
 
@@ -558,7 +563,8 @@ function ReplayPeriod({
   liquidRows: MutualFundTypeFund[] | undefined
   goalRows: MutualFundTypeFund[] | undefined
 }) {
-  const start = yearsBefore(asOf, years)
+  // years × 12 instalments, the last in the figures' month, as the fund report's worked examples count them.
+  const start = monthStartBefore(asOf, years * 12 - 1)
   const liquidFund = fundFrom(liquidRows, start)
   const goalFund = plan.goalType === 'liquid' ? liquidFund : fundFrom(goalRows, start)
   const liquidNavs = useMutualFundNavs(liquidFund?.schemeCode ?? null)
@@ -567,8 +573,8 @@ function ReplayPeriod({
     if (!liquidNavs.data) return null
     const liquid = checkedNavs(liquidNavs.data.rows, liquidNavs.data.jumps).navs
     const goal = goalFund === liquidFund ? liquid : goalNavs.data ? checkedNavs(goalNavs.data.rows, goalNavs.data.jumps).navs : null
-    return goal ? replayPlan(plan, liquid, goal, start) : null
-  }, [plan, start, liquidNavs.data, goalNavs.data, goalFund, liquidFund])
+    return goal ? replayPlan(plan, liquid, goal, asOf, years) : null
+  }, [plan, asOf, years, liquidNavs.data, goalNavs.data, goalFund, liquidFund])
 
   if (!liquidFund || !goalFund)
     return (
@@ -581,7 +587,7 @@ function ReplayPeriod({
   const names = [...new Set((usesLiquid ? [liquidFund, goalFund] : [goalFund]).map((f) => tidyName(f.schemeName)))].join(` ${t.and} `)
   return (
     <div className="sh-replay">
-      <h4>{t.replayAgo(years, formatDay(start))}</h4>
+      <h4>{t.replayAgo(years, formatDay(result?.start ?? start))}</h4>
       {result == null ? (
         <p className="sh-help">{liquidNavs.isError || goalNavs.isError ? t.noFigures : t.replayLoading}</p>
       ) : (
@@ -669,7 +675,7 @@ export function PlanView({
   if (stopsAfterSpending(answers)) body = <StopWords t={t} a={answers} />
   else if (plan) {
     const fastest = fastestType(t, byId)
-    const lines = bucketLines(t, plan)
+    const lines = bucketLines(t, plan, answers.horizon!)
     const sips = plan.buckets.map((b) => t.inType(formatInrWhole(b.monthly), t.types[b.typeId].name)).join(` ${t.and} `)
     body = (
       <>
