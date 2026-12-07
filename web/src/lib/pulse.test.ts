@@ -11,6 +11,7 @@ import {
   livePulse,
   marketPulses,
   recapVendors,
+  statusItemsFor,
 } from './pulse'
 import type { Pulse } from './pulse'
 import type { IngestorStatus, LiveFeed, MarketSessionInfo, Provider } from './types'
@@ -358,5 +359,16 @@ describe('short labels for the health item', () => {
     expect(feedPulses([truedataOff], [], true, NOW)[0]).toMatchObject({ label: 'No feed running', short: 'No feed' })
     // A feed that is simply on keeps its name: it was short already.
     expect(feedPulses([fyers], [beat('python-live-ingestor', 3)], false, NOW)[0].short).toBeUndefined()
+  })
+})
+
+describe('statusItemsFor', () => {
+  it('gives the plumbing and the incidents to an admin only', () => {
+    expect(statusItemsFor({ isAdmin: true, isViewer: false })).toEqual({ health: true, incidents: true, live: true, killSwitch: true })
+    expect(statusItemsFor({ isAdmin: false, isViewer: false })).toEqual({ health: false, incidents: false, live: true, killSwitch: true })
+  })
+
+  it('shows a view-only account no kill switch, no live connection and no health item (the holiday calendar warning is in it)', () => {
+    expect(statusItemsFor({ isAdmin: false, isViewer: true })).toEqual({ health: false, incidents: false, live: false, killSwitch: false })
   })
 })

@@ -97,7 +97,7 @@ export function NotViewOnly() {
   return <Outlet />
 }
 
-/** Keeps a signed-in user off the login page: they go to their home (Today for an admin, the Desk for a trader). */
+/** Keeps a signed-in user off the login page: they go to their home (Today for an admin, the Desk for a trader, Mutual funds for a view-only account). */
 export function RedirectIfAuthenticated() {
   const { user, isAuthenticated, isLoading } = useAuth()
 

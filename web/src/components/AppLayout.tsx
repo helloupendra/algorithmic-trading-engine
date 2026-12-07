@@ -20,7 +20,7 @@ import { Fragment, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from '../lib/auth'
 import { useLiveFeed } from '../lib/live'
-import { ACCOUNT_PAGE, accessFor, allows, locate, nameRoute, navFor, routeTitle, tabGroups } from '../lib/modules'
+import { ACCOUNT_PAGE, accessFor, allows, homeFor, locate, nameRoute, navFor, routeTitle, tabGroups } from '../lib/modules'
 import type { NavPage, NavWorkspace } from '../lib/modules'
 import { isPaletteShortcut } from '../lib/palette'
 import { installScrollCues } from '../lib/scrollCues'
@@ -158,8 +158,9 @@ export function AppLayout() {
     await logout()
   }
 
-  // The brand goes home: the first workspace (Today for an admin, the Desk for a trader).
-  const home = nav[0]
+  // The brand goes home, where signing in lands (homeFor): Today for an admin, the Desk for a trader, Start here for a viewer.
+  const homeTo = homeFor(user)
+  const home = nav.find((w) => w.to === homeTo) ?? nav[0]
   const workspaceLinks = (withIcons: boolean) =>
     nav.map((ws) => {
       const Icon = ws.icon

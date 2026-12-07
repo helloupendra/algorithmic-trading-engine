@@ -108,7 +108,8 @@ export default function App() {
             <Routes>
               {/* Public homepage. Signing out lands here; "Open console" goes to
                   /login, which bounces authenticated users to their home
-                  (lib/modules.ts homeFor: Today for an admin, the Desk for a trader). */}
+                  (lib/modules.ts homeFor: Today for an admin, the Desk for a trader,
+                  Mutual funds → Start here for a view-only account). */}
               <Route path="/" element={<LandingPage />} />
 
               <Route element={<RedirectIfAuthenticated />}>

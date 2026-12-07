@@ -82,7 +82,11 @@ the metrics scrape) do not accept a console session at all.
 refuses any hub method not marked `[ViewerMayCall]`; the four marked ones (Subscribe, Unsubscribe,
 SubscribeAll, UnsubscribeAll) only shape what that connection is sent.
 
-**Console.** The header shows a *View only* badge. Buttons that would change something are off,
+**Console.** Signing in lands a Viewer on Mutual funds → Start here (`homeFor` in
+`web/src/lib/modules.ts`, `VIEWER_HOME`), as does the logo, unless the sign-in page remembered a
+deeper address. The header shows a *View only* badge, the clock, the markets and its level
+alerts, and none of the desk's machinery (`statusItemsFor` in `web/src/lib/pulse.ts`): no kill
+switch, no live connection item, no health item (where "Holiday calendar missing" is). Buttons that would change something are off,
 with the tooltip "View-only account: this cannot be changed here." Admin navigation is hidden. The
 readable research pages (backtest overview, runs, compare, Strategy Lab, forecasts) are open to
 `Admin` and `Viewer`; the pages that only write (the order ticket, the filter lab, a new backtest,

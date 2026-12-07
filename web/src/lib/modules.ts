@@ -794,13 +794,20 @@ export function navFor(access: Access): NavWorkspace[] {
   return collect((tab, page) => shows(access, tab, page))
 }
 
+/** Where a view-only account lands: Mutual funds → Start here, the part of the console made for someone who is not trading. */
+export const VIEWER_HOME = '/funds'
+
 /**
  * Where a signed-in user lands (after signing in, or on /login with a
  * session): the first workspace they can reach. Today for an admin, the Desk
- * for a trader, who has no Today.
+ * for a trader, who has no Today, and Mutual funds → Start here for a
+ * view-only account, whose Desk would only show buttons that are off.
  */
 export function homeFor(user: Pick<MeResponse, 'role' | 'moduleGrants'> | null): string {
-  return navFor(accessFor(user))[0]?.to ?? '/desk'
+  const access = accessFor(user)
+  const nav = navFor(access)
+  if (access.isViewer && nav.some((w) => w.to === VIEWER_HOME)) return VIEWER_HOME
+  return nav[0]?.to ?? '/desk'
 }
 
 /**

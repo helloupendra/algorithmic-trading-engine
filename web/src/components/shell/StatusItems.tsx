@@ -2,6 +2,8 @@
  * The top bar's status items: the IST clock, the market sessions, whether
  * prices are being pushed, the caller's new level alerts, and for an
  * operator the desk's health, Sentinel's live incidents and the kill switch.
+ * Who sees which is `statusItemsFor` (lib/pulse.ts): a view-only account has
+ * the clock, the markets and its alerts, none of the desk's plumbing.
  *
  * Every item says only what it knows. A question not yet answered renders
  * nothing rather than a comfortable default: an unknown kill switch is not
@@ -35,6 +37,7 @@ import {
   livePulse,
   marketPulses,
   recapVendors,
+  statusItemsFor,
 } from '../../lib/pulse'
 import type { ConnectorState, Pulse } from '../../lib/pulse'
 import type { IngestorStatus, MarketSessionInfo } from '../../lib/types'
@@ -411,7 +414,8 @@ function KillSwitchDialog({ onClose }: { onClose: () => void }) {
 }
 
 export function StatusItems() {
-  const { isAdmin, user } = useAuth()
+  const { isAdmin, isViewer, user } = useAuth()
+  const shown = statusItemsFor({ isAdmin, isViewer })
   // The page and its API are the market-data grant's; the API checks it again.
   const levelAlerts = allows(accessFor(user), 'market-data')
   const backend = useBackendStatus()
@@ -458,11 +462,11 @@ export function StatusItems() {
           )}
         </span>
       ))}
-      {!down && <LiveItem />}
-      {isAdmin && <HealthItem backend={backend} nse={nse} mcx={mcx} heartbeats={heartbeats} />}
+      {shown.live && !down && <LiveItem />}
+      {shown.health && <HealthItem backend={backend} nse={nse} mcx={mcx} heartbeats={heartbeats} />}
       {levelAlerts && !down && <LevelAlertsItem />}
-      {isAdmin && !down && <IncidentsItem />}
-      {!down && <KillSwitchItem isAdmin={isAdmin} />}
+      {shown.incidents && !down && <IncidentsItem />}
+      {shown.killSwitch && !down && <KillSwitchItem isAdmin={isAdmin} />}
     </div>
   )
 }

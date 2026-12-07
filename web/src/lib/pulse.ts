@@ -475,6 +475,24 @@ export function backendPulse(b: BackendReading): Pulse | null {
  * is said once it has lasted (`sustained`): the first connect and a blip take
  * well under that, and a warning nobody could act on is noise.
  */
+/**
+ * Which of the top bar's own items a signed-in role sees, beyond the clock and
+ * the markets. The plumbing (the API process, the connectors, the feeds, the
+ * holiday calendar) and Sentinel's incidents are an operator's: only an admin
+ * can act on them. A trader also sees the live connection and a pulled kill
+ * switch, since both change what their screen and their strategies do. A
+ * view-only account sees neither: it places no trade and runs no strategy, so
+ * "Reconnecting" or "Halted" would be an alarm it can do nothing about.
+ */
+export function statusItemsFor(access: { isAdmin: boolean; isViewer: boolean }): {
+  health: boolean
+  incidents: boolean
+  live: boolean
+  killSwitch: boolean
+} {
+  return { health: access.isAdmin, incidents: access.isAdmin, live: !access.isViewer, killSwitch: !access.isViewer }
+}
+
 export function livePulse(connection: LiveConnection, sustained: boolean): Pulse | null {
   if (connection === 'connected') {
     return { key: 'live', label: 'Live', tone: 'live', title: 'Prices, fills and stops are pushed to this screen as they happen' }

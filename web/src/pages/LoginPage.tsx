@@ -97,7 +97,7 @@ export function LoginPage() {
       // RequireAuth (and the Ira app's gate) store the full Location; keep search
       // and hash so deep links such as /markets/chart?symbol=NIFTY survive the
       // sign-in detour, and the phone app comes back to /ira.
-      // Otherwise their home: Today for an admin, the Desk for a trader.
+      // Otherwise their home: Today for an admin, the Desk for a trader, Start here for a view-only account.
       navigate(returnTarget(location.state) ?? homeFor(me), { replace: true })
     } catch (err) {
       // An ApiError carries a message the server chose to show a user ("wrong

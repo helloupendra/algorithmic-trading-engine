@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { GRANT_KEYS, WORKSPACES, accessFor, allows, homeFor, locate, nameRoute, navFor, routeTitle, tabGroups } from './modules'
+import { GRANT_KEYS, VIEWER_HOME, WORKSPACES, accessFor, allows, homeFor, locate, nameRoute, navFor, routeTitle, tabGroups } from './modules'
 import type { Access, NavWorkspace } from './modules'
 
 const admin: Access = accessFor({ role: 'Admin' })
@@ -318,6 +318,15 @@ describe('homeFor', () => {
 
   it('sends someone not known yet to the Desk, never to an admin page', () => {
     expect(homeFor(null)).toBe('/desk')
+  })
+
+  it('lands a view-only account on Mutual funds → Start here, whatever its grants', () => {
+    expect(VIEWER_HOME).toBe('/funds')
+    expect(homeFor({ role: 'Viewer' })).toBe('/funds')
+    expect(homeFor({ role: 'Viewer', moduleGrants: [...GRANT_KEYS] })).toBe('/funds')
+    expect(homeFor({ role: 'Viewer', moduleGrants: [] })).toBe('/funds')
+    // Start here is the Mutual funds workspace's first page, so the brand and the sidebar agree.
+    expect(navFor(accessFor({ role: 'Viewer', moduleGrants: [...GRANT_KEYS] })).find((w) => w.key === 'funds')?.to).toBe(VIEWER_HOME)
   })
 })
 

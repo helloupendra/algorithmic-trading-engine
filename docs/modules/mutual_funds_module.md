@@ -645,7 +645,8 @@ its factsheet.
 
 Since 7 Dec 2026 the console has a **Mutual funds** workspace for every
 signed-in person, an admin's, a trader's and a view-only account's, with no
-grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
+grant. A view-only account lands on its Start here when it signs in
+(`homeFor`, see [Users](users_module.md)). Its pages are in `web/src/pages/funds/`; the arithmetic is in
 `web/src/lib/fundCalc.ts` and the wording helpers in
 `web/src/lib/mutualFunds.ts`.
 
