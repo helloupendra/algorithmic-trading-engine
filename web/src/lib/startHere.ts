@@ -352,7 +352,7 @@ export function planFor(input: PlanInput): PlanResult {
 export type SoFarItem =
   | { kind: 'left'; amount: number }
   | { kind: 'stop'; amount: number }
-  | { kind: 'loan'; amount: number }
+  | { kind: 'loan'; amount: number; start: number }
   | { kind: 'emergency'; monthly: number; months: number }
   | { kind: 'emergency-ready' }
   | { kind: 'goal'; monthly: number; typeId: StartTypeId }
@@ -381,7 +381,7 @@ export function planSoFar(a: Answers): SoFarItem[] {
     reaction: a.reaction ?? 'wait',
   })
   if (draft.kind !== 'plan') return items
-  if (a.debt === 'yes' && draft.loan) items.push({ kind: 'loan', amount: draft.loan.monthly })
+  if (a.debt === 'yes' && draft.loan) items.push({ kind: 'loan', amount: draft.loan.monthly, start: draft.loan.start })
 
   const emergencyKnown = a.emergency != null && (a.emergency !== 'some' || a.kept != null)
   const typeKnown = a.horizon != null && (!asksReaction(a.horizon) || a.reaction != null)

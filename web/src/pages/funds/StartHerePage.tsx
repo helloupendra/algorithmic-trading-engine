@@ -16,7 +16,7 @@
  * every figure is past and says so, and mutualFunds.test.ts scans the words.
  */
 
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router-dom'
 import { formatInrWhole } from '../../lib/format'
 import {
@@ -76,7 +76,7 @@ function soFarLine(t: StartText, item: SoFarItem): string {
     case 'loan':
       return t.soLoan(formatInrWhole(item.amount))
     case 'emergency':
-      return t.soEmergency(formatInrWhole(item.monthly), t.months(item.months))
+      return t.soEmergency(formatInrWhole(item.monthly), t.duration(item.months))
     case 'emergency-ready':
       return t.soEmergencyReady
     case 'goal':
@@ -96,10 +96,15 @@ function SoFar({ t, a }: { t: StartText; a: Answers }) {
         <p className="sh-sofar__empty">{t.soFarEmpty}</p>
       ) : (
         <ul className="sh-sofar__list">
-          {items.map((item) => (
-            <li key={item.kind} className={`sh-sofar__item sh-sofar__item--${item.kind}`}>
-              {soFarLine(t, item)}
-            </li>
+          {items.map((item, i) => (
+            <Fragment key={item.kind}>
+              <li className={`sh-sofar__item sh-sofar__item--${item.kind}`}>{soFarLine(t, item)}</li>
+              {/* While the loan is paid off, a small liquid start; what follows is for after it is cleared. */}
+              {item.kind === 'loan' && item.start > 0 && (
+                <li className="sh-sofar__item sh-sofar__item--emergency">{t.soLoanStart(formatInrWhole(item.start))}</li>
+              )}
+              {item.kind === 'loan' && i < items.length - 1 && <li className="sh-sofar__sub">{t.afterLoan}</li>}
+            </Fragment>
           ))}
         </ul>
       )}

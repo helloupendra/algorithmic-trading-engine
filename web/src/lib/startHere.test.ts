@@ -377,7 +377,7 @@ describe('"your plan so far" fills in answer by answer', () => {
   it('adds the loan once that is answered', () => {
     expect(planSoFar(answers({ income: 50_000, spending: 35_000, debt: 'yes' }))).toEqual([
       { kind: 'left', amount: 15_000 },
-      { kind: 'loan', amount: 9_600 },
+      { kind: 'loan', amount: 9_600, start: 2_400 },
     ])
     expect(planSoFar(answers({ income: 50_000, spending: 35_000, debt: 'no' }))).toEqual([{ kind: 'left', amount: 15_000 }])
   })

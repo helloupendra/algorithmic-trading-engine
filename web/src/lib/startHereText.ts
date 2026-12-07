@@ -22,7 +22,7 @@ export type Lang = 'en' | 'hi'
  * is null is left out.
  */
 export interface TypeFacts {
-  /** The typical fund's biggest fall since 2016. */
+  /** The middle fund's biggest fall since 2016 (the median of every fund's largest fall). */
   fall: string | null
   /** The middle fund's yearly growth over 10 years. */
   g10: string | null
@@ -127,6 +127,7 @@ const en = {
   soLeft: (x: string) => `Left each month: ${x}`,
   soStop: (x: string) => `Left each month: ${x}, too little for a plan yet`,
   soLoan: (x: string) => `Loan first: ${x} a month`,
+  soLoanStart: (x: string) => `Liquid fund meanwhile: ${x} a month`,
   soEmergency: (x: string, months: string) => `Emergency: ${x} a month for ${months}`,
   soEmergencyReady: 'Emergency: ready',
   soGoal: (x: string, type: string) => `Goal: ${x} a month → ${type}`,
@@ -174,6 +175,8 @@ const en = {
   lineAfter: (amount: string, type: string) => `After that, put the full ${amount} in the ${type}.`,
   lineBank: (amount: string) => `${amount} every month stays in your bank, for surprises in spending.`,
   months: (n: number) => (n === 1 ? '1 month' : `${n} months`),
+  /** A long wait in years: 420 months is "35 years"; under 3 years in months. */
+  duration: (n: number) => (n < 36 ? (n === 1 ? '1 month' : `${n} months`) : `${Math.round(n / 12)} years`),
 
   forType: (type: string) => `About the ${type}`,
   whyTitle: 'Why this type',
@@ -183,6 +186,7 @@ const en = {
       ? `In ${to}, a typical fund of this type fell from ₹1,00,000 to ${low}.`
       : `From ${from} to ${to}, a typical fund of this type fell from ₹1,00,000 to ${low}.`,
   fallBack: (month: string) => `It was back by ${month}.`,
+  fallBackDays: (days: number) => (days === 1 ? 'It was back the next day.' : `It was back ${days} days later.`),
   fallNotBack: (day: string) => `It was not back at ₹1,00,000 by ${day}.`,
   didTitle: 'How this type did',
   pastNote: 'Past, not promised.',
@@ -241,12 +245,13 @@ const en = {
 
   replayTitle: 'What if you had started this plan earlier?',
   replayLead: 'Your plan, replayed on the real past prices (NAVs) of the first fund listed for each type that has that many years of prices.',
-  replayAfterLoan: 'This replays the plan for after the loan is cleared.',
+  replayAfterLoan: 'This is the plan for after the loan is cleared.',
   replayFunds: (names: string) => `Funds used: ${names}.`,
   replayAgo: (years: number, day: string) => `Started ${years} years ago (${day})`,
   replayLine: (put: string, today: string, day: string) => `Put in ${put}; worth ${today} on ${day}.`,
   replayLow: (day: string, put: string, worth: string) => `Lowest point along the way: on ${day} the ${put} put in by then was worth ${worth}.`,
   replayNeverBelow: 'It was never worth less than what had been put in by then.',
+  replayNeverBelow100: 'It was never more than ₹100 below what had been put in by then.',
   replayNoFund: (years: number) => `No listed fund of this type has ${years} years of prices.`,
   replayNote: 'Past prices, not a promise. No exit load, stamp duty or tax counted.',
   replayLoading: 'Replaying on past prices…',
@@ -268,7 +273,7 @@ const en = {
       name: 'Liquid fund',
       why: (f) => [
         'It lends money for up to 91 days to the government, banks and big companies.',
-        f.fall ? `Since 2016 the biggest fall of its typical fund was ${f.fall}.` : 'You can usually get your money back the next working day.',
+        f.fall ? `Since 2016 the biggest fall of its middle fund was ${f.fall}.` : 'You can usually get your money back the next working day.',
         'It fits money you need soon, and emergency money.',
       ],
       wrong: (f) =>
@@ -290,7 +295,7 @@ const en = {
       why: (f) => [
         'Most of the money (75 to 90 of every 100 rupees) is lent out as bonds; the rest is in shares.',
         f.fall && f.niftyFall
-          ? `Since 2016 the biggest fall of its typical fund was ${f.fall}, against ${f.niftyFall} for a Nifty 50 index fund.`
+          ? `Since 2016 the biggest fall of its middle fund was ${f.fall}, against ${f.niftyFall} for a Nifty 50 index fund.`
           : null,
         'It fits a 3 to 5 year goal when a big fall would make you want your money out.',
       ],
@@ -301,7 +306,7 @@ const en = {
       why: (f) => [
         'It moves money between shares and bonds as prices change.',
         f.fall && f.niftyFall
-          ? `Since 2016 the biggest fall of its typical fund was ${f.fall}, against ${f.niftyFall} for a Nifty 50 index fund.`
+          ? `Since 2016 the biggest fall of its middle fund was ${f.fall}, against ${f.niftyFall} for a Nifty 50 index fund.`
           : null,
         'It fits money you can leave alone for 3 years or more.',
       ],
@@ -405,6 +410,7 @@ const hi: StartText = {
   soLeft: (x: string) => `Har mahine bachta hai: ${x}`,
   soStop: (x: string) => `Har mahine bachta hai: ${x}, plan ke liye abhi kam`,
   soLoan: (x: string) => `Pehle loan: ${x} har mahine`,
+  soLoanStart: (x: string) => `Tab tak Liquid fund: ${x} har mahine`,
   soEmergency: (x: string, months: string) => `Emergency: ${x} har mahine, ${months} tak`,
   soEmergencyReady: 'Emergency: ready',
   soGoal: (x: string, type: string) => `Goal: ${x} har mahine → ${type}`,
@@ -454,6 +460,7 @@ const hi: StartText = {
   lineAfter: (amount: string, type: string) => `Uske baad poore ${amount} ${type} mein daaliye.`,
   lineBank: (amount: string) => `${amount} har mahine aapke bank mein rehta hai, achaanak kharch ke liye.`,
   months: (n: number) => (n === 1 ? '1 mahina' : `${n} mahine`),
+  duration: (n: number) => (n < 36 ? (n === 1 ? '1 mahina' : `${n} mahine`) : `${Math.round(n / 12)} saal`),
 
   forType: (type: string) => `${type} ke baare mein`,
   whyTitle: 'Yeh type kyun',
@@ -463,6 +470,7 @@ const hi: StartText = {
       ? `${to} mein is type ka ek aam fund ₹1,00,000 se girkar ${low} par aa gaya.`
       : `${from} se ${to} ke beech is type ka ek aam fund ₹1,00,000 se girkar ${low} par aa gaya.`,
   fallBack: (month: string) => `${month} tak woh wapas aa gaya.`,
+  fallBackDays: (days: number) => (days === 1 ? 'Agle hi din woh wapas aa gaya.' : `${days} din baad woh wapas aa gaya.`),
   fallNotBack: (day: string) => `${day} tak woh ₹1,00,000 par wapas nahi aaya.`,
   didTitle: 'Is type ne pehle kaisa kiya',
   pastNote: 'Pichhla record hai, aage ka vaada nahi.',
@@ -521,12 +529,13 @@ const hi: StartText = {
   replayTitle: 'Agar aapne yeh plan pehle shuru kiya hota to?',
   replayLead:
     'Aapka plan, har type ke us pehle listed fund ki asli pichhli keemat (NAV) par dobara chalaaya gaya jiske paas utne saal ki keemat hai.',
-  replayAfterLoan: 'Yeh loan chukne ke baad wala plan dobara chalaata hai.',
+  replayAfterLoan: 'Yeh loan chukne ke baad wala plan hai.',
   replayFunds: (names: string) => `Funds: ${names}.`,
   replayAgo: (years: number, day: string) => `${years} saal pehle shuru (${day})`,
   replayLine: (put: string, today: string, day: string) => `Daala ${put}; ${day} ko keemat ${today}.`,
   replayLow: (day: string, put: string, worth: string) => `Raaste ka sabse neecha point: ${day} ko tab tak daale gaye ${put} ki keemat ${worth} thi.`,
   replayNeverBelow: 'Iski keemat kabhi bhi tab tak daale gaye paise se kam nahi hui.',
+  replayNeverBelow100: 'Iski keemat kabhi bhi tab tak daale gaye paise se ₹100 se zyada kam nahi hui.',
   replayNoFund: (years: number) => `Is type ke kisi listed fund ke paas ${years} saal ki keemat nahi hai.`,
   replayNote: 'Pichhli keemat, vaada nahi. Exit load, stamp duty ya tax nahi gina gaya.',
   replayLoading: 'Pichhli keemat par chalaaya ja raha hai…',
@@ -548,7 +557,7 @@ const hi: StartText = {
       name: 'Liquid fund',
       why: (f) => [
         'Yeh 91 din tak ke liye sarkaar, banks aur badi companies ko paisa udhaar deta hai.',
-        f.fall ? `2016 se iske aam fund ki sabse badi giraavat ${f.fall} rahi.` : 'Aksar agle working day paisa wapas mil jaata hai.',
+        f.fall ? `2016 se iske beech wale fund ki sabse badi giraavat ${f.fall} rahi.` : 'Aksar agle working day paisa wapas mil jaata hai.',
         'Jaldi chahiye wale paise aur emergency ke paise ke liye theek baithta hai.',
       ],
       wrong: (f) =>
@@ -569,7 +578,7 @@ const hi: StartText = {
       name: 'Conservative hybrid fund',
       why: (f) => [
         'Zyaadatar paisa (har 100 rupaye mein 75 se 90) bonds mein udhaar diya jaata hai; baaki shares mein.',
-        f.fall && f.niftyFall ? `2016 se iske aam fund ki sabse badi giraavat ${f.fall} rahi, Nifty 50 index fund ki ${f.niftyFall}.` : null,
+        f.fall && f.niftyFall ? `2016 se iske beech wale fund ki sabse badi giraavat ${f.fall} rahi, Nifty 50 index fund ki ${f.niftyFall}.` : null,
         '3 se 5 saal ke goal ke liye theek baithta hai jab badi giraavat dekhkar aap paisa nikaalna chahenge.',
       ],
       wrong: () => 'Shares ke bure saal mein share wala hissa ise neeche kheench sakta hai.',
@@ -578,7 +587,7 @@ const hi: StartText = {
       name: 'Balanced advantage fund',
       why: (f) => [
         'Yeh keematon ke hisaab se paisa shares aur bonds ke beech badalta rehta hai.',
-        f.fall && f.niftyFall ? `2016 se iske aam fund ki sabse badi giraavat ${f.fall} rahi, Nifty 50 index fund ki ${f.niftyFall}.` : null,
+        f.fall && f.niftyFall ? `2016 se iske beech wale fund ki sabse badi giraavat ${f.fall} rahi, Nifty 50 index fund ki ${f.niftyFall}.` : null,
         '3 saal ya usse zyada ke liye chhode ja sakne wale paise ke liye theek baithta hai.',
       ],
       wrong: () => 'Shares ke bure saal mein yeh phir bhi girta hai, aur kai mahine neeche reh sakta hai.',

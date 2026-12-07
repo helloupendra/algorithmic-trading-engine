@@ -41,6 +41,20 @@ export const pct = (v: number) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)
 const rupees100 = (v: number) => formatInrWhole(Math.round(v / 100) * 100)
 const rupees1000 = (v: number) => formatInrWhole(Math.round(v / 1000) * 1000)
 
+/** Two percents for a range; to two places when one place would make them the same ("6.06% and 6.15%", not "6.1% and 6.1%"). */
+export function pctPair(low: number, high: number): [string, string] {
+  if (pct(low) !== pct(high)) return [pct(low), pct(high)]
+  const two = (v: number) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(2)}%`
+  return [two(low), two(high)]
+}
+
+/** How the typical fund came back after its fall: by a month, within days, or not yet by the last NAV day. */
+function fallBackText(t: StartText, fall: { trough: string; recovered: string | null }, asOf: string | null): string {
+  if (!fall.recovered) return t.fallNotBack(formatDay(asOf))
+  const days = Math.round((Date.parse(fall.recovered) - Date.parse(fall.trough)) / 86_400_000)
+  return days <= 31 ? t.fallBackDays(days) : t.fallBack(shortMonthYear(fall.recovered))
+}
+
 // ---------- the two answer controls ----------
 
 /** A rupee box that groups its digits as they are typed (35000 → 35,000), the caret kept after the same digit. */
@@ -281,7 +295,7 @@ function bucketLines(t: StartText, plan: Plan): string[] {
   for (const b of plan.buckets) {
     const amount = formatInrWhole(b.monthly)
     if (b.kind === 'emergency') {
-      lines.push(t.lineEmergency(amount, formatInrWhole(b.target), t.months(b.months)))
+      lines.push(t.lineEmergency(amount, formatInrWhole(b.target), t.duration(b.months)))
       if (plan.emergencyHeld > 0) lines.push(t.lineEmergencyHeld(formatInrWhole(plan.emergencyHeld), formatInrWhole(plan.emergencyTarget)))
       if (plan.quick) lines.push(t.lineQuick)
     } else if (b.kind === 'both') lines.push(t.lineBoth(amount))
@@ -318,11 +332,11 @@ function factsFor(typeId: StartTypeId, byId: Map<string, MutualFundType>, rows: 
     .filter((v): v is number => v != null)
   const fall = s?.typicalFall ?? null
   return {
-    fall: fall ? pct(fall.fallPct) : null,
+    fall: s?.worstFallPct != null ? pct(s.worstFallPct) : null,
     g10: s?.median10yPct != null ? pct(s.median10yPct) : null,
     liquidG10: liquid?.median10yPct != null ? pct(liquid.median10yPct) : null,
     niftyG10: nifty?.median10yPct != null ? pct(nifty.median10yPct) : null,
-    niftyFall: nifty?.typicalFall ? pct(nifty.typicalFall.fallPct) : null,
+    niftyFall: nifty?.worstFallPct != null ? pct(nifty.worstFallPct) : null,
     costLow: costs.length ? `${Math.min(...costs).toFixed(2)}%` : null,
     costHigh: costs.length ? `${Math.max(...costs).toFixed(2)}%` : null,
     backMonths: fall?.recovered ? monthsBetween(fall.trough, fall.recovered) : null,
@@ -420,7 +434,7 @@ function TypeSection({ t, typeId, byId, asOf }: { t: StartText; typeId: StartTyp
         {fall && (
           <p className="sh-text">
             {t.fallStory(shortMonthYear(fall.peak), shortMonthYear(fall.trough), formatInrWhole(lowestOfLakh(fall.fallPct)))}{' '}
-            {fall.recovered ? t.fallBack(shortMonthYear(fall.recovered)) : t.fallNotBack(formatDay(asOf))}
+            {fallBackText(t, fall, asOf)}
           </p>
         )}
       </div>
@@ -435,10 +449,10 @@ function TypeSection({ t, typeId, byId, asOf }: { t: StartText; typeId: StartTyp
               {t.grewLine(s.median5yPct == null ? t.notKnown : pct(s.median5yPct), s.median10yPct == null ? t.notKnown : pct(s.median10yPct))}
             </p>
             {s.quartile1_5yPct != null && s.quartile3_5yPct != null && (
-              <p className="sh-text">{t.middleHalf(pct(s.quartile1_5yPct), pct(s.quartile3_5yPct), 5)}</p>
+              <p className="sh-text">{t.middleHalf(...pctPair(s.quartile1_5yPct, s.quartile3_5yPct), 5)}</p>
             )}
             {s.quartile1_10yPct != null && s.quartile3_10yPct != null && (
-              <p className="sh-text">{t.middleHalf(pct(s.quartile1_10yPct), pct(s.quartile3_10yPct), 10)}</p>
+              <p className="sh-text">{t.middleHalf(...pctPair(s.quartile1_10yPct, s.quartile3_10yPct), 10)}</p>
             )}
             {s.worstFallPct != null && (
               <p className="sh-text">
@@ -465,6 +479,15 @@ function Grow({ t, plan, type, startYears }: { t: StartText; plan: Plan; type: M
   const growth = rate ? planGrowth(plan, years, rate.pct) : null
   const low = growth && band[0] != null ? planGrowth(plan, years, band[0]).value : null
   const high = growth && band[1] != null ? planGrowth(plan, years, band[1]).value : null
+  // The band to ₹1,000, or to ₹100 when that makes both ends the same; left out when they still are.
+  const bandText =
+    low == null || high == null
+      ? null
+      : rupees1000(low) !== rupees1000(high)
+        ? [rupees1000(low), rupees1000(high)]
+        : rupees100(low) !== rupees100(high)
+          ? [rupees100(low), rupees100(high)]
+          : null
   const typeName = t.types[plan.goalType].name
   const paid = growth
     ? [growth.first, ...(growth.then ? [growth.then] : [])]
@@ -494,7 +517,7 @@ function Grow({ t, plan, type, startYears }: { t: StartText; plan: Plan; type: M
               <p className="sh-text">
                 {t.growHow(paid, formatInrWhole(growth.invested), pct(rate.pct), t.years(rate.overYears), rupees1000(growth.value))}
               </p>
-              {low != null && high != null && <p className="sh-text">{t.growBand(rupees1000(low), rupees1000(high))}</p>}
+              {bandText && <p className="sh-text">{t.growBand(bandText[0], bandText[1])}</p>}
               <GrowthChart
                 t={t}
                 plan={plan}
@@ -565,9 +588,12 @@ function ReplayPeriod({
         <>
           <p className="sh-line">{t.replayLine(rupees100(result.invested), rupees100(result.value), formatDay(result.end))}</p>
           <p className="sh-text">
-            {result.lowest
-              ? t.replayLow(formatDay(result.lowest.date), rupees100(result.lowest.invested), rupees100(result.lowest.value))
-              : t.replayNeverBelow}
+            {result.lowest == null
+              ? t.replayNeverBelow
+              : // A dip of a few rupees would read "₹12,000 was worth ₹12,000" once rounded to ₹100.
+                result.lowest.invested - result.lowest.value < 100
+                ? t.replayNeverBelow100
+                : t.replayLow(formatDay(result.lowest.date), rupees100(result.lowest.invested), rupees100(result.lowest.value))}
           </p>
         </>
       )}
@@ -652,12 +678,13 @@ export function PlanView({
           {plan.minimumStart && <p className="sh-lines__note">{t.lineMinimum}</p>}
           {plan.loan && (
             <>
-              <p className="sh-lines__lead">
-                {t.loanFirst} {fastest ? t.loanFastest(fastest.name, pct(fastest.pct)) : ''}
-              </p>
+              <p className="sh-lines__lead">{t.loanFirst}</p>
+              {fastest && <p className="sh-lines__note">{t.loanFastest(fastest.name, pct(fastest.pct))}</p>}
               <ul>
                 <li>{t.lineLoan(formatInrWhole(plan.loan.monthly))}</li>
                 {plan.loan.start > 0 && <li>{t.lineLoanStart(formatInrWhole(plan.loan.start))}</li>}
+                {/* The bank's share holds while the loan is paid off and after: it goes with the first lines. */}
+                {plan.bank > 0 && <li>{t.lineBank(formatInrWhole(plan.bank))}</li>}
               </ul>
               <p className="sh-lines__lead">{t.afterLoan}</p>
             </>
@@ -666,7 +693,7 @@ export function PlanView({
             {lines.map((l) => (
               <li key={l}>{l}</li>
             ))}
-            {plan.bank > 0 && <li>{t.lineBank(formatInrWhole(plan.bank))}</li>}
+            {!plan.loan && plan.bank > 0 && <li>{t.lineBank(formatInrWhole(plan.bank))}</li>}
           </ul>
         </div>
         <div className="sh-block">

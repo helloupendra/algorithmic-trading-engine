@@ -16,9 +16,10 @@ import type { StartText } from '../../lib/startHereText'
 const HEIGHT = 240
 const PAD = { top: 14, right: 14, bottom: 28, left: 56 }
 
-/** ₹ on an axis: in full under ₹10,000, then K, L (lakh) and Cr (crore), one style per axis. */
+/** ₹ on an axis, as people say it: ₹0, in full under ₹10,000, then K, L (lakh) and from ₹1 crore Cr ("₹50L", "₹1Cr"). */
 function axisRupees(v: number, step: number): string {
-  if (step >= 1e7) return `₹${trim(v / 1e7)}Cr`
+  if (v === 0) return '₹0'
+  if (v >= 1e7) return `₹${trim(v / 1e7)}Cr`
   if (step >= 1e5 || v >= 1e5) return `₹${trim(v / 1e5)}L`
   if (step >= 1e3 && v >= 1e4) return `₹${trim(v / 1e3)}K`
   return formatInrWhole(v)
@@ -140,6 +141,9 @@ export function GrowthChart({
               </text>
             </g>
           ))}
+          <text className="sh-chart__tick" x={PAD.left - 14} y={HEIGHT - 8} textAnchor="end">
+            {t.growSlider}
+          </text>
           {yearTicks.map((i) => (
             <text key={i} className="sh-chart__tick" x={x(i * 12)} y={HEIGHT - 8} textAnchor="middle">
               {i}

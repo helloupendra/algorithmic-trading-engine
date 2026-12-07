@@ -249,8 +249,8 @@ const fundTypes: MutualFundTypes = {
         median10yPct: 6.1,
         quartile1_5yPct: 6.3,
         quartile3_5yPct: 6.6,
-        quartile1_10yPct: 6,
-        quartile3_10yPct: 6.3,
+        quartile1_10yPct: 6.06,
+        quartile3_10yPct: 6.08,
         worstFallPct: -0.16,
         typicalFall: { schemeCode: 101, schemeName: 'Steady Liquid Fund', fallPct: -0.16, peak: '2019-06-03', trough: '2019-06-05', recovered: '2019-06-20' },
       }),
@@ -340,6 +340,11 @@ describe("Start here's plan", () => {
     expect(html).toContain('the funds listed here cost 0.10% to 0.20% a year')
     expect(html).toContain('back at its old high 8 months after the low')
     expect(html).toContain('over 10 years its middle fund grew 6.1% a year, against 13.2% for a Nifty 50 index fund.')
+    // The middle fund's fall, the same figure the type's own section gives; the rupee story is the typical fund's.
+    expect(html).toContain('Since 2016 the biggest fall of its middle fund was −0.2%.')
+    expect(html).toContain('In Jun 2019, a typical fund of this type fell from ₹1,00,000 to ₹99,840. It was back 15 days later.')
+    // Two places when one would make both ends the same.
+    expect(html).toContain('The middle half of the funds grew between 6.06% and 6.08% a year over the last 10 years.')
     expect(html).toContain('Its biggest fall from a high since January 2016: −38.0%.')
     // An all-capitals AMFI name is tidied.
     expect(html).toContain('Steady Liquid Fund - Direct Plan - Growth')
@@ -365,6 +370,9 @@ describe("Start here's plan", () => {
     expect(html).toContain('After the loan is cleared:')
     expect(html).toContain('Until the loan is cleared, pay it each month first')
     expect(html).toContain('Costly loan: yes')
+    // The bank's share holds during the loan too, so it is with the first lines.
+    expect(html.indexOf('stays in your bank')).toBeLessThan(html.indexOf('After the loan is cleared:'))
+    expect(html).toContain('This is the plan for after the loan is cleared.')
   })
 
   it('keeps a goal within a year in one liquid line, without the "after a fall" chip', () => {

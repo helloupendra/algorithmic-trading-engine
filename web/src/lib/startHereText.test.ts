@@ -32,11 +32,15 @@ function shape(value: unknown, path = ''): Record<string, string> {
   return { [path]: typeof value }
 }
 
-/** Every piece of text, with any function called on sample values. */
+/** Every piece of text, with any function called on sample values: words, and numbers for the ones that count (months, years, days). */
 function texts(value: unknown): string[] {
   if (typeof value === 'string') return [value]
   if (Array.isArray(value)) return value.flatMap(texts)
-  if (typeof value === 'function') return [String((value as (...a: unknown[]) => unknown)('₹1,000', '₹2,000', '₹3,000', '₹4,000', '₹5,000'))]
+  if (typeof value === 'function') {
+    const fn = value as (...a: unknown[]) => unknown
+    const words = String(fn('₹1,000', '₹2,000', '₹3,000', '₹4,000', '₹5,000'))
+    return /NaN/.test(words) ? [String(fn(48, 60, 72))] : [words]
+  }
   if (value !== null && typeof value === 'object') return Object.values(value).flatMap(texts)
   return []
 }
@@ -106,6 +110,11 @@ describe('Start here in both languages', () => {
     expect(en.middleHalf('9.1%', '12.4%', 5)).toBe('The middle half of the funds grew between 9.1% and 12.4% a year over the last 5 years.')
     expect(en.loanFirst).toBe('Pay this off first. It costs 18–40% a year, more than any fund has grown.')
     expect(en.lineMinimum).toBe('Start with ₹500, the smallest SIP most funds take.')
+    expect(en.fallBackDays(1)).toBe('It was back the next day.')
+    expect(en.fallBackDays(15)).toBe('It was back 15 days later.')
+    expect(en.duration(35)).toBe('35 months')
+    expect(en.duration(420)).toBe('35 years')
+    expect(START_TEXT.hi.duration(420)).toBe('35 saal')
     expect(en.replayLine('₹1,44,000', '₹1,08,000', '31 December 2015')).toBe('Put in ₹1,44,000; worth ₹1,08,000 on 31 December 2015.')
   })
 
