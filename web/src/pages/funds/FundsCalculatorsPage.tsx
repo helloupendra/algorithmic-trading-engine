@@ -15,7 +15,7 @@
  * mutualFunds.test.ts scans this page's words.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type InputHTMLAttributes } from 'react'
 import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { useMutualFundNavs, useMutualFundTypes } from '../../lib/queries'
 import { formatInrSigned, formatInrWhole, formatNumber } from '../../lib/format'
@@ -31,7 +31,7 @@ import {
   yearsBefore,
   type InvestResult,
 } from '../../lib/fundCalc'
-import { formatDay, formatNav, formatPct, formatReturn, optionLabel, planLabel, reportHref } from '../../lib/mutualFunds'
+import { formatDay, formatNav, formatPct, formatReturn, planLabel, reportHref, schemeOptionText } from '../../lib/mutualFunds'
 import type { MutualFundScheme } from '../../lib/mutualFunds'
 import { Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { DateField } from '../../components/DateField'
@@ -39,6 +39,7 @@ import { HistoryChart } from '../portfolio/HistoryChart'
 import { useWidth } from '../desk/data'
 import { GOAL_RATE_TYPES, middleHalf, pastRate, plainTypeName } from '../../lib/fundTypes'
 import { startHereState } from '../../lib/startHere'
+import { useGroupedDigits } from './useGroupedDigits'
 import { FundsDisclaimer } from './FundsDisclaimer'
 import { SchemeSearch } from './SchemeSearch'
 import '../data/data.css'
@@ -48,6 +49,19 @@ import './funds.css'
 type Kind = 'sip' | 'lumpsum'
 
 const DEFAULT_AMOUNT: Record<Kind, string> = { sip: '10,000', lumpsum: '2,00,000' }
+
+/**
+ * A rupee box: whole rupees, the digits grouped the Indian way as they are
+ * typed ("150000" → "1,50,000"), as Start here's boxes do.
+ */
+function RupeeInput({
+  value,
+  onText,
+  ...rest
+}: { value: string; onText: (text: string) => void } & Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'inputMode'>) {
+  const { ref, regroup } = useGroupedDigits(value)
+  return <input ref={ref} {...rest} inputMode="numeric" value={value} onChange={(e) => onText(regroup(e))} />
+}
 
 function signTone(value: number): string {
   if (Math.abs(value) < 0.5) return ''
@@ -232,7 +246,7 @@ function PastNavCalculator() {
               <p className="mf-lead">
                 <Link to={reportHref(data.scheme.schemeCode)}>{data.scheme.schemeName}</Link>{' '}
                 <span className="muted">
-                  {data.scheme.amc || '—'} · {planLabel(data.scheme.plan)} · {data.scheme.optionLabel || optionLabel(data.scheme.option)} ·
+                  {data.scheme.amc || '—'} · {planLabel(data.scheme.plan)} · {schemeOptionText(data.scheme)} ·
                   NAVs {formatDay(firstDay)} to {formatDay(lastDay)}
                 </span>{' '}
                 <button type="button" className="btn btn--ghost btn--sm" onClick={() => pick(null)}>
@@ -262,13 +276,7 @@ function PastNavCalculator() {
               <div className="form-row">
                 <label className="field">
                   <span className="field__label">{kind === 'sip' ? 'Each month (₹)' : 'Amount (₹)'}</span>
-                  <input
-                    className="field__input"
-                    inputMode="decimal"
-                    value={amountText}
-                    onChange={(e) => setAmountText(e.target.value)}
-                    aria-invalid={amount == null || amount <= 0}
-                  />
+                  <RupeeInput className="field__input" value={amountText} onText={setAmountText} aria-invalid={amount == null || amount <= 0} />
                 </label>
                 <label className="field">
                   <span className="field__label">{kind === 'sip' ? 'First instalment' : 'Put in on'}</span>
@@ -348,7 +356,7 @@ function GoalCalculator() {
         <div className="form-row">
           <label className="field">
             <span className="field__label">How much money do you want? (₹)</span>
-            <input className="field__input" inputMode="decimal" value={targetText} onChange={(e) => setTargetText(e.target.value)} />
+            <RupeeInput className="field__input" value={targetText} onText={setTargetText} />
           </label>
           <label className="field">
             <span className="field__label">In how many years?</span>
@@ -436,7 +444,7 @@ function BudgetHelper() {
         <div className="form-row">
           <label className="field">
             <span className="field__label">Take-home pay a month (₹)</span>
-            <input className="field__input" inputMode="decimal" value={payText} onChange={(e) => setPayText(e.target.value)} placeholder="80,000" />
+            <RupeeInput className="field__input" value={payText} onText={setPayText} placeholder="80,000" />
           </label>
         </div>
         <div className="funds-budget-lines">
@@ -448,11 +456,10 @@ function BudgetHelper() {
                 onChange={(e) => edit(i, { label: e.target.value })}
                 aria-label={`Expense ${i + 1}: what it is`}
               />
-              <input
+              <RupeeInput
                 className="field__input"
-                inputMode="decimal"
                 value={l.text}
-                onChange={(e) => edit(i, { text: e.target.value })}
+                onText={(text) => edit(i, { text })}
                 placeholder="₹ a month"
                 aria-label={`${l.label || `Expense ${i + 1}`}: rupees a month`}
               />

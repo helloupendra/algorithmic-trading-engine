@@ -3,7 +3,9 @@
  * report's own figures, by fixed rules, with no model asked. What the fund is
  * (its type's words, fundTypes.ts); what ₹5,000 a month would have grown to
  * over the last 5 and 10 years; its deepest fall in rupees, with the dates and
- * when it was back; its yearly cost beside its peers'; and for a fund that copies
+ * when it was back, and, for a fund whose NAVs start after its type's typical
+ * fund had its deepest fall, that fall too (a young fund's own deepest fall
+ * would read as "falls less"); its yearly cost beside its peers'; and for a fund that copies
  * an index, how far it trailed or led that index. Compare shows the same
  * figures as its first rows (compareInShort).
  *
@@ -12,7 +14,7 @@
  */
 
 import { formatInrWhole } from './format'
-import { FUND_TYPE_INFO, RISK_LABEL, lockInText, plainTypeName } from './fundTypes'
+import { FUND_TYPE_INFO, RISK_LABEL, lockInText, monthSpan, plainTypeName } from './fundTypes'
 import {
   drawdownMissing,
   formatDay,
@@ -21,6 +23,8 @@ import {
   type CompareCell,
   type CompareSection,
   type MutualFundReport,
+  type MutualFundTypes,
+  type MutualFundTypicalFall,
 } from './mutualFunds'
 
 /** The monthly instalment the box speaks of. The report's worked examples use their own amount; a SIP's value scales with it. */
@@ -38,6 +42,14 @@ export interface ShortLine {
   text: string
 }
 
+/** A fund type's typical fall (the types answer's `typicalFall`), by type id; undefined while the types are not known. */
+export type TypeFallOf = (typeId: string) => MutualFundTypicalFall | null | undefined
+
+/** The lookup over the types answer, or one that knows none before it arrives. */
+export function typeFallOf(types: MutualFundTypes | undefined): TypeFallOf {
+  return (id) => types?.types.find((t) => t.id === id)?.stats?.typicalFall
+}
+
 /** The figures behind the lines, each null (or empty) when the report does not have it. */
 export interface ShortFigures {
   /** With the scheme's lock-in in years, null for none (an ELSS index fund is typed by its index). */
@@ -46,6 +58,12 @@ export interface ShortFigures {
   sips: { years: number; invested: number; value: number; valuedOn: string }[]
   /** ₹1,00,000 at the deepest fall the report measures. */
   fall: { peak: string; trough: string; recovery: string | null; value: number } | null
+  /**
+   * The typical fall of the fund's type, when the fund's NAVs start after it
+   * began, so its own deepest fall cannot include it: ₹1,00,000 at that
+   * fund's high, at its low.
+   */
+  missedFall: { start: string; peak: string; trough: string; value: number } | null
   /** The TER, and the middle TER of the peers when 2 or more have one. */
   cost: { own: number; median: number | null; funds: number; plan: string; sameIndex: boolean } | null
   /** An index fund's return less its index's, a year, over 5 years (else 3, 1 or 10). */
@@ -73,7 +91,7 @@ function monthsText(months: number): string {
   return rest === 0 ? y : `${y} ${rest === 1 ? '1 month' : `${rest} months`}`
 }
 
-export function shortFigures(r: MutualFundReport): ShortFigures {
+export function shortFigures(r: MutualFundReport, typeFall?: TypeFallOf): ShortFigures {
   const info = r.typeId ? FUND_TYPE_INFO[r.typeId] : undefined
   const type =
     r.typeId && info
@@ -99,6 +117,14 @@ export function shortFigures(r: MutualFundReport): ShortFigures {
       ? { peak: deepest.peak, trough: deepest.trough, recovery: deepest.recovery, value: SHORT_FALL * (1 + deepest.maxDrawdownPct / 100) }
       : null
 
+  // The first NAV the figures rest on, and the type's typical fall when that came after it began.
+  const start = r.history.firstDate ?? r.scheme.firstNavDate
+  const typical = r.typeId && typeFall ? typeFall(r.typeId) : null
+  const missedFall =
+    start && typical && start > typical.peak
+      ? { start, peak: typical.peak, trough: typical.trough, value: SHORT_FALL * (1 + typical.fallPct / 100) }
+      : null
+
   const own = r.cost.ter?.thisPlanPct
   const n = r.cost.peerTerFunds ?? 0
   const cost =
@@ -118,7 +144,12 @@ export function shortFigures(r: MutualFundReport): ShortFigures {
     if (p && p.excessPct != null) tracking = { years: p.years, excessPct: p.excessPct, benchmark: r.benchmark.name }
   }
 
-  return { type, sips, fall, cost, tracking }
+  return { type, sips, fall, missedFall, cost, tracking }
+}
+
+/** "Its NAVs start on 16 Jul 2021, after a typical fund of its type fell from ₹1,00,000 to about ₹61,900 (Jan 2020 to Mar 2020)." */
+function missedFallText(m: NonNullable<ShortFigures['missedFall']>): string {
+  return `Its NAVs start on ${formatDay(m.start)}, after a typical fund of its type fell from ${formatInrWhole(SHORT_FALL)} to about ${about(m.value)} (${monthSpan(m.peak, m.trough)}).`
 }
 
 /**
@@ -126,8 +157,8 @@ export function shortFigures(r: MutualFundReport): ShortFigures {
  * left out. `today` is false for a report as of an earlier day (?asOf=), whose
  * sums are then dated instead.
  */
-export function inShort(r: MutualFundReport, { today }: { today: boolean }): ShortLine[] {
-  const f = shortFigures(r)
+export function inShort(r: MutualFundReport, { today, typeFall }: { today: boolean; typeFall?: TypeFallOf }): ShortLine[] {
+  const f = shortFigures(r, typeFall)
   const out: ShortLine[] = []
 
   if (f.type) {
@@ -146,14 +177,18 @@ export function inShort(r: MutualFundReport, { today }: { today: boolean }): Sho
     })
   }
 
-  if (f.fall) {
-    const back = f.fall.recovery
-      ? `, and was back by ${formatDay(f.fall.recovery)}, ${monthsText(monthsBetween(f.fall.trough, f.fall.recovery))} after the low`
-      : `, and was not back by ${formatDay(r.asOf)}`
+  if (f.fall || f.missedFall) {
+    const own = f.fall
+      ? `${formatInrWhole(SHORT_FALL)} in it on ${formatDay(f.fall.peak)} showed as ${about(f.fall.value)} on ${formatDay(f.fall.trough)}${
+          f.fall.recovery
+            ? `, and was back by ${formatDay(f.fall.recovery)}, ${monthsText(monthsBetween(f.fall.trough, f.fall.recovery))} after the low`
+            : `, and was not back by ${formatDay(r.asOf)}`
+        }.`
+      : ''
     out.push({
       key: 'fall',
       label: 'Deepest fall',
-      text: `${formatInrWhole(SHORT_FALL)} in it on ${formatDay(f.fall.peak)} showed as ${about(f.fall.value)} on ${formatDay(f.fall.trough)}${back}.`,
+      text: [own, f.missedFall ? missedFallText(f.missedFall) : ''].filter(Boolean).join(' '),
     })
   }
 
@@ -189,8 +224,8 @@ const NOT_IN_REPORT = 'Not in this report.'
  * funds' order. The tracking row is there only when one of the funds copies an
  * index. Sums are rounded to ₹100, as in the box.
  */
-export function compareInShort(funds: readonly MutualFundReport[]): CompareSection {
-  const figures = funds.map(shortFigures)
+export function compareInShort(funds: readonly MutualFundReport[], typeFall?: TypeFallOf): CompareSection {
+  const figures = funds.map((r) => shortFigures(r, typeFall))
   const sip = formatInrWhole(SHORT_SIP)
 
   const rows: CompareSection['rows'] = [
@@ -220,9 +255,11 @@ export function compareInShort(funds: readonly MutualFundReport[]): CompareSecti
       hint: `What ${formatInrWhole(SHORT_FALL)} put in at the high before the deepest fall showed at its low`,
       cells: funds.map((r, i): CompareCell => {
         const d = figures[i].fall
-        if (!d) return { text: '—', missing: r.risk.drawdowns.length > 0 ? 'No fall in the stored NAVs.' : drawdownMissing(r.risk, null) }
+        const m = figures[i].missedFall
+        const note = m ? missedFallText(m) : undefined
+        if (!d) return { text: '—', missing: r.risk.drawdowns.length > 0 ? 'No fall in the stored NAVs.' : drawdownMissing(r.risk, null), note }
         const back = d.recovery ? `back by ${formatDay(d.recovery)}` : `not back by ${formatDay(r.asOf)}`
-        return { text: about(d.value), sub: `on ${formatDay(d.trough)}; ${back}` }
+        return { text: about(d.value), sub: `on ${formatDay(d.trough)}; ${back}`, note }
       }),
     },
     {
@@ -252,4 +289,30 @@ export function compareInShort(funds: readonly MutualFundReport[]): CompareSecti
   }
 
   return { title: 'In short', rows }
+}
+
+/**
+ * Compare's line for deepest falls that cover different dates: the funds
+ * whose NAVs start after the earliest of the others' deepest falls began, so
+ * that fall is not in their figure. Null when every fund was there for every
+ * one of them.
+ */
+export function compareFallNote(funds: readonly MutualFundReport[]): string | null {
+  const figures = funds.map((r) => shortFigures(r))
+  const starts = funds.map((r) => r.history.firstDate ?? r.scheme.firstNavDate)
+  const first = figures
+    .map((f, i) => ({ i, peak: f.fall?.peak ?? null }))
+    .filter((x): x is { i: number; peak: string } => x.peak != null)
+    .sort((a, b) => a.peak.localeCompare(b.peak))[0]
+  if (!first) return null
+  const late = funds.flatMap((r, i) => {
+    const start = starts[i]
+    return i !== first.i && start && start > first.peak ? [`${r.scheme.schemeName} (from ${formatDay(start)})`] : []
+  })
+  if (late.length === 0) return null
+  const list = late.length === 1 ? late[0] : `${late.slice(0, -1).join(', ')} and ${late[late.length - 1]}`
+  return (
+    `The deepest falls cover different dates: the NAVs of ${list} start after ${funds[first.i].scheme.schemeName}’s deepest fall began on ` +
+    `${formatDay(first.peak)}, so that fall is not in ${late.length === 1 ? 'its' : 'their'} figure${late.length === 1 ? '' : 's'}.`
+  )
 }

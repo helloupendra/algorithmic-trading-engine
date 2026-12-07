@@ -32,6 +32,9 @@
 }
 .funds-page .funds-picks { list-style: none; padding-left: 0; }
 
+/* Compare: a line a figure needs read with it, such as the fall a young fund's type had before its NAVs start. */
+.funds-page .mf-compare .mf-cell-note { margin-top: 4px; color: var(--warn); }
+
 /* A phone (390px). Every table on these pages either keeps its first column
    in place while the rest scrolls (.table--sticky, data.css) or becomes one
    card a row (Start here's fund lists, .sh-table); funds.test.tsx holds

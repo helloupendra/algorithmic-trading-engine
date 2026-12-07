@@ -118,6 +118,16 @@ export const planLabel = (key: string) => PLAN_LABELS[key] ?? key
 export const optionLabel = (key: string) => OPTION_LABELS[key] ?? key
 
 /**
+ * A scheme's option as the pages write it: "Growth" or "IDCW" for the two the
+ * desk knows, whatever AMFI's own label ("GROWTH Option", "Growth Plan"); AMFI's
+ * label only for another option, where it says more ("Bonus Option").
+ */
+export function schemeOptionText(s: { option: string; optionLabel?: string | null }): string {
+  if (s.option === 'growth' || s.option === 'idcw') return optionLabel(s.option)
+  return s.optionLabel || optionLabel(s.option)
+}
+
+/**
  * AMFI's section line split for a table: "Open Ended Schemes(Equity Scheme - Large Cap Fund)"
  * → type "Open Ended", category "Equity Scheme - Large Cap Fund".
  */
@@ -1139,6 +1149,8 @@ export interface MutualFundNavResponse {
 export interface CompareCell {
   text: string
   sub?: string
+  /** A line the figure needs read with it, under the rest. */
+  note?: string
   /** Why the figure is "—", shown under it. */
   missing?: string
   tone?: 'pos' | 'neg'

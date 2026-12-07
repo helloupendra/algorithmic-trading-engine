@@ -38,6 +38,7 @@ import {
   reportAsOfLine,
   reportWords,
   rollingAboveText,
+  schemeOptionText,
   searchScope,
   sipSentence,
   splitCategory,
@@ -45,8 +46,10 @@ import {
   type MutualFundBackfill,
   type MutualFundNavCoverage,
   type MutualFundRolling,
+  type MutualFundTypeStats,
+  type MutualFundTypes,
 } from './mutualFunds'
-import { compareInShort, inShort, SHORT_SIP } from './fundReportShort'
+import { compareFallNote, compareInShort, inShort, SHORT_SIP, typeFallOf } from './fundReportShort'
 import { category, period, report } from './mutualFunds.fixture'
 
 const nav = (over: Partial<MutualFundNavCoverage> = {}): MutualFundNavCoverage => ({
@@ -658,6 +661,80 @@ describe('the report’s In short box', () => {
       'usual risk very high · 3-year lock-in',
       'usual risk very high',
     ])
+  })
+})
+
+describe('a young fund’s deepest fall', () => {
+  // The Nifty 50 type's typical fall, as the types answer gives it (mf_type_stats).
+  const NIFTY_FALL = { schemeCode: 120307, schemeName: 'Typical Nifty 50 Fund', fallPct: -38.11, peak: '2020-01-14', trough: '2020-03-23', recovered: '2020-11-09' }
+  const typeFall = (id: string) => (id === 'index-nifty-50' ? NIFTY_FALL : null)
+  const lastFall = report(1).risk.drawdowns[0]
+  /** An index fund whose NAVs start on `start`, its deepest fall the one in 2022. */
+  const young = (code: number, name: string, start: string) =>
+    report(code, {
+      typeId: 'index-nifty-50',
+      scheme: { ...report(code).scheme, schemeName: name, firstNavDate: start },
+      history: { ...report(code).history, firstDate: start },
+      risk: {
+        ...report(code).risk,
+        drawdowns: [{ ...lastFall, years: null, start, maxDrawdownPct: -16.6, peak: '2022-01-17', trough: '2022-06-17', recovery: '2022-11-28' }],
+      },
+    })
+  const old = report(118482, {
+    typeId: 'index-nifty-50',
+    scheme: { ...report(118482).scheme, schemeName: 'Bandhan Nifty 50 Index Fund', firstNavDate: '2013-01-02' },
+    history: { ...report(118482).history, firstDate: '2013-01-02' },
+  })
+  const navi = young(149039, 'Navi Nifty 50 Index Fund', '2021-07-16')
+  const kotak = young(148978, 'Kotak Nifty 50 Index Fund', '2021-06-24')
+
+  it('in the report, adds the fall a typical fund of its type had before its NAVs start', () => {
+    const fall = inShort(navi, { today: true, typeFall }).find((l) => l.key === 'fall')!
+    expect(fall.text).toBe(
+      '₹1,00,000 in it on 17 Jan 2022 showed as ₹83,400 on 17 Jun 2022, and was back by 28 Nov 2022, 5 months after the low. ' +
+        'Its NAVs start on 16 Jul 2021, after a typical fund of its type fell from ₹1,00,000 to about ₹61,900 (Jan 2020 to Mar 2020).',
+    )
+    // A fund that was there for it, a type with no typical fall, or the types not known yet: its own fall alone.
+    for (const [r, tf] of [[old, typeFall], [navi, () => null], [navi, undefined]] as const)
+      expect(inShort(r, { today: true, typeFall: tf }).find((l) => l.key === 'fall')!.text).not.toContain('NAVs start')
+    // With no fall of its own stored, the type's still says what it missed.
+    const none = { ...navi, risk: { ...navi.risk, drawdowns: [] } }
+    expect(inShort(none, { today: true, typeFall }).find((l) => l.key === 'fall')!.text).toMatch(/^Its NAVs start on 16 Jul 2021, after/)
+  })
+
+  it('in Compare, puts it in the fund’s cell, and says in one line that the deepest falls cover different dates', () => {
+    const cells = compareInShort([navi, kotak, old], typeFall).rows.find((r) => r.key === 'short-fall')!.cells
+    expect(cells.map((c) => c.text)).toEqual(['₹83,400', '₹83,400', '₹61,800'])
+    expect(cells[0].note).toBe('Its NAVs start on 16 Jul 2021, after a typical fund of its type fell from ₹1,00,000 to about ₹61,900 (Jan 2020 to Mar 2020).')
+    expect(cells[1].note).toMatch(/^Its NAVs start on 24 Jun 2021, after/)
+    expect(cells[2].note).toBeUndefined()
+    expect(compareFallNote([navi, kotak, old])).toBe(
+      'The deepest falls cover different dates: the NAVs of Navi Nifty 50 Index Fund (from 16 Jul 2021) and Kotak Nifty 50 Index Fund (from 24 Jun 2021) ' +
+        'start after Bandhan Nifty 50 Index Fund’s deepest fall began on 17 Jan 2020, so that fall is not in their figures.',
+    )
+    expect(compareFallNote([navi, old])).toMatch(/Navi Nifty 50 Index Fund \(from 16 Jul 2021\) start after .* so that fall is not in its figure\.$/)
+    // Funds that were all there for every deepest fall among them: no line.
+    expect(compareFallNote([navi, kotak])).toBeNull()
+    expect(compareFallNote([old, report(2)])).toBeNull()
+  })
+
+  it('reads the typical falls from the types answer, none before it arrives', () => {
+    const types: MutualFundTypes = { asOf: '2026-12-07', computedUtc: '2026-12-07T23:16:07Z', notes: [], types: [
+      { id: 'index-nifty-50', name: 'Nifty 50 index fund', family: 'other' as const, forBeginners: true, stats: { typicalFall: NIFTY_FALL } as MutualFundTypeStats },
+      { id: 'liquid', name: 'Liquid fund', family: 'debt' as const, forBeginners: true, stats: null },
+    ] }
+    expect(typeFallOf(types)('index-nifty-50')).toEqual(NIFTY_FALL)
+    expect(typeFallOf(types)('liquid')).toBeUndefined()
+    expect(typeFallOf(undefined)('index-nifty-50')).toBeUndefined()
+  })
+})
+
+describe('a scheme’s option', () => {
+  it('reads Growth or IDCW whatever AMFI calls it, and AMFI’s own words for another option', () => {
+    expect(schemeOptionText({ option: 'growth', optionLabel: 'GROWTH Option' })).toBe('Growth')
+    expect(schemeOptionText({ option: 'idcw', optionLabel: 'Dividend Payout Option' })).toBe('IDCW')
+    expect(schemeOptionText({ option: 'other', optionLabel: 'Bonus Option' })).toBe('Bonus Option')
+    expect(schemeOptionText({ option: 'unknown', optionLabel: null })).toBe('Not stated')
   })
 })
 

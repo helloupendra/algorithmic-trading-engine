@@ -15,7 +15,7 @@
 
 import type { ReactNode } from 'react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
-import { useMutualFundReport } from '../../lib/queries'
+import { useMutualFundReport, useMutualFundTypes } from '../../lib/queries'
 import { formatDateTime, formatInrWhole, formatNumber } from '../../lib/format'
 import {
   calculatorHref,
@@ -35,7 +35,6 @@ import {
   historyLine,
   lumpSumSentence,
   missingLine,
-  optionLabel,
   periodLabel,
   planGapWords,
   planLabel,
@@ -43,6 +42,7 @@ import {
   reportAsOfLine,
   reportHref,
   rollingAboveText,
+  schemeOptionText,
   sipSentence,
   splitCategory,
   type MissingNote,
@@ -51,7 +51,7 @@ import {
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { FundsDisclaimer } from './FundsDisclaimer'
 import { fundTypeLine, lockInText, plainTypeName } from '../../lib/fundTypes'
-import { SHORT_SIP, inShort } from '../../lib/fundReportShort'
+import { SHORT_SIP, inShort, typeFallOf } from '../../lib/fundReportShort'
 import '../data/data.css'
 import './funds.css'
 
@@ -144,7 +144,7 @@ function Header({ r }: { r: MutualFundReport }) {
         <div className="kv-grid">
           <Pair label="AMC">{s.amc || '—'}</Pair>
           <Pair label="Plan · option">
-            {planLabel(s.plan)} · {s.optionLabel || optionLabel(s.option)}
+            {planLabel(s.plan)} · {schemeOptionText(s)}
           </Pair>
           <Pair label="Fund type">
             <FundTypeName typeId={r.typeId} lockInYears={s.lockInYears} amfi={r.categoryName || splitCategory(s.category).name} />
@@ -174,7 +174,9 @@ function Header({ r }: { r: MutualFundReport }) {
 
 /** The box at the top: a few plain lines worked out from the report's own figures by fixed rules (lib/fundReportShort.ts). */
 function InShortPanel({ r, today }: { r: MutualFundReport; today: boolean }) {
-  const lines = inShort(r, { today })
+  // The type's typical fall, for a fund whose NAVs start after it (Fund types reads the same answer).
+  const types = useMutualFundTypes()
+  const lines = inShort(r, { today, typeFall: typeFallOf(types.data) })
   if (lines.length === 0) return null
   return (
     <Panel title="In short">
@@ -765,7 +767,7 @@ function Report({ r, asOfQuery }: { r: MutualFundReport; asOfQuery: string | nul
           </p>
           <h1 className="page__title">{s.schemeName}</h1>
           <p className="page__subtitle">
-            {s.amc || '—'} · {planLabel(s.plan)} · {s.optionLabel || optionLabel(s.option)} ·{' '}
+            {s.amc || '—'} · {planLabel(s.plan)} · {schemeOptionText(s)} ·{' '}
             {fundTypeLine(r.typeId, s.lockInYears, r.categoryName || splitCategory(s.category).name)}
           </p>
         </div>

@@ -16,7 +16,7 @@
 
 import { Fragment } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { useMutualFundCompare, useMutualFundExplore } from '../../lib/queries'
+import { useMutualFundCompare, useMutualFundExplore, useMutualFundTypes } from '../../lib/queries'
 import {
   MF_COMPARE_MAX,
   MF_COMPARE_MIN,
@@ -25,35 +25,39 @@ import {
   compareSections,
   exploreParams,
   lowestCostQuery,
-  optionLabel,
   parseCompareCodes,
   planLabel,
   reportHref,
+  schemeOptionText,
   splitCategory,
   type MutualFundCompare,
 } from '../../lib/mutualFunds'
 import { Panel, QueryBoundary } from '../../components/ui'
 import { FundsDisclaimer } from './FundsDisclaimer'
 import { fundTypeLine } from '../../lib/fundTypes'
-import { SHORT_SIP, compareInShort } from '../../lib/fundReportShort'
+import { SHORT_SIP, compareFallNote, compareInShort, typeFallOf } from '../../lib/fundReportShort'
 import { formatInrWhole } from '../../lib/format'
 import { SchemeSearch } from './SchemeSearch'
 import '../data/data.css'
 import './funds.css'
 
 function CompareTable({ data }: { data: MutualFundCompare }) {
-  const sections = [compareInShort(data.funds), ...compareSections(data.funds)]
+  // The types' typical falls, for a fund whose NAVs start after its type's (Fund types reads the same answer).
+  const types = useMutualFundTypes()
+  const sections = [compareInShort(data.funds, typeFallOf(types.data)), ...compareSections(data.funds)]
+  const fallNote = compareFallNote(data.funds)
+  const notes = fallNote ? [...data.notes, fallNote] : data.notes
   return (
     <>
       <p className="mf-asof" role="status">
         {compareAsOfLine(data.asOf, data.funds.length)}
       </p>
 
-      {data.notes.length > 0 && (
+      {notes.length > 0 && (
         <div className="alert alert--warn alert--stack" role="status">
           <b>Read with these</b>
           <ul className="mf-list mf-flush">
-            {data.notes.map((n, i) => (
+            {notes.map((n, i) => (
               <li key={i}>{n}</li>
             ))}
           </ul>
@@ -70,7 +74,7 @@ function CompareTable({ data }: { data: MutualFundCompare }) {
                   <th key={f.scheme.schemeCode} scope="col">
                     <Link to={reportHref(f.scheme.schemeCode)}>{f.scheme.schemeName}</Link>
                     <span className="cell-sub">
-                      {f.scheme.amc || '—'} · {planLabel(f.scheme.plan)} · {f.scheme.optionLabel || optionLabel(f.scheme.option)}
+                      {f.scheme.amc || '—'} · {planLabel(f.scheme.plan)} · {schemeOptionText(f.scheme)}
                     </span>
                     <span className="cell-sub" title={`AMFI: ${f.categoryName || splitCategory(f.scheme.category).name}`}>
                       {fundTypeLine(f.typeId, f.scheme.lockInYears, f.categoryName || splitCategory(f.scheme.category).name)}
@@ -96,6 +100,7 @@ function CompareTable({ data }: { data: MutualFundCompare }) {
                           <span className={cell.tone ?? (cell.missing ? 'muted' : '')}>{cell.text}</span>
                           {cell.sub && <span className="cell-sub">{cell.sub}</span>}
                           {cell.missing && <span className="cell-sub">{cell.missing}</span>}
+                          {cell.note && <span className="cell-sub mf-cell-note">{cell.note}</span>}
                         </td>
                       ))}
                     </tr>

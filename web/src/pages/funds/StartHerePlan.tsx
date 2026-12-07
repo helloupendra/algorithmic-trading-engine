@@ -8,7 +8,7 @@
  * words lib/startHereText.ts.
  */
 
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { formatInrWhole } from '../../lib/format'
 import { checkedNavs } from '../../lib/fundCalc'
@@ -17,7 +17,6 @@ import { formatDay, reportHref, tidyName, type MutualFundType, type MutualFundTy
 import { useMutualFundNavs, useMutualFundTypeFunds, useMutualFundTypes } from '../../lib/queries'
 import {
   HORIZON_YEARS,
-  digitsBefore,
   fillsPastGoal,
   firstMissing,
   groupDigits,
@@ -39,6 +38,7 @@ import {
 import { monthYear, monthsBetween, shortMonthYear, type StartText, type TypeFacts } from '../../lib/startHereText'
 import { QueryBoundary } from '../../components/ui'
 import { GrowthChart } from './StartHereChart'
+import { useGroupedDigits } from './useGroupedDigits'
 
 /** A percent with a true minus sign: "6.5%", "−37.9%". */
 export const pct = (v: number) => `${v < 0 ? '−' : ''}${Math.abs(v).toFixed(1)}%`
@@ -75,31 +75,21 @@ export function AmountField({
   example: string
   autoFocus?: boolean
 }) {
-  const input = useRef<HTMLInputElement>(null)
-  const caret = useRef<number | null>(null)
   const text = value == null ? '' : groupDigits(String(value))
-  useLayoutEffect(() => {
-    const el = input.current
-    if (caret.current == null || !el) return
-    let pos = 0
-    for (let seen = 0; pos < el.value.length && seen < caret.current; pos++) if (/\d/.test(el.value[pos])) seen++
-    caret.current = null
-    el.setSelectionRange(pos, pos)
-  }, [text])
+  const { ref, regroup } = useGroupedDigits(text)
   return (
     <label className="sh-amount-field">
       <span className="sh-rupee" aria-hidden="true">
         ₹
       </span>
       <input
-        ref={input}
+        ref={ref}
         className="field__input sh-amount"
         inputMode="numeric"
         autoFocus={autoFocus}
         value={text}
         onChange={(e) => {
-          caret.current = digitsBefore(e.target.value, e.target.selectionStart)
-          const grouped = groupDigits(e.target.value)
+          const grouped = regroup(e)
           onValue(grouped === '' ? null : Number(grouped.replace(/,/g, '')))
         }}
         placeholder={example}

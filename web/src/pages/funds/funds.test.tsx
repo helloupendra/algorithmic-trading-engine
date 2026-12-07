@@ -292,6 +292,37 @@ describe('the Mutual funds pages', () => {
     expect(html).not.toContain('The API’s own disclaimer.')
   })
 
+  it('tells a young fund’s deepest fall beside the fall its type had before its NAVs start, in Compare and in its report', () => {
+    const late = fundReport(149039, {
+      typeId: 'index-nifty-50',
+      scheme: { ...fundReport(149039).scheme, schemeName: 'Navi Nifty 50 Index Fund', firstNavDate: '2021-07-16', optionLabel: 'GROWTH Option' },
+      history: { ...fundReport(149039).history, firstDate: '2021-07-16' },
+      risk: { ...fundReport(149039).risk, drawdowns: [fundReport(149039).risk.drawdowns[0]] },
+    })
+    const early = fundReport(118482, { typeId: 'index-nifty-50' })
+    const types = (c: QueryClient) => c.setQueryData(['mutualFunds', 'types'], fundTypes)
+    const compare = render('/funds/compare?codes=149039,118482', '/funds/compare', <MutualFundComparePage />, (c) => {
+      c.setQueryData(['mutualFunds', 'compare', '149039,118482'], { asOf: '2026-10-30', funds: [late, early], notes: [], disclaimer: '' })
+      types(c)
+    })
+    // The type's typical fall in the fixture: −37.948% from 14 Jan 2020 to 23 Mar 2020.
+    expect(compare).toContain(
+      '<span class="cell-sub mf-cell-note">Its NAVs start on 16 Jul 2021, after a typical fund of its type fell from ₹1,00,000 to about ₹62,100 (Jan 2020 to Mar 2020).</span>',
+    )
+    expect(compare).toContain('Read with these')
+    expect(compare).toContain('The deepest falls cover different dates: the NAVs of Navi Nifty 50 Index Fund (from 16 Jul 2021) start after')
+    // AMFI's "GROWTH Option" reads Growth, as everywhere else.
+    expect(compare).not.toContain('GROWTH Option')
+
+    const page = render('/funds/149039', '/funds/:code', <MutualFundReportPage />, (c) => {
+      c.setQueryData(['mutualFunds', 'report', 149039, null], late)
+      types(c)
+    })
+    expect(page).toContain('after a typical fund of its type fell from ₹1,00,000 to about ₹62,100 (Jan 2020 to Mar 2020).')
+    expect(page).not.toContain('GROWTH Option')
+    expect(page).toMatch(/Direct · Growth/)
+  })
+
   it('opens a fund report on its In short box, with the ratios folded away under Detailed figures', () => {
     const html = render('/funds/120716', '/funds/:code', <MutualFundReportPage />, (c) =>
       c.setQueryData(['mutualFunds', 'report', 120716, null], fundReport(120716, { typeId: 'large-cap' })),
