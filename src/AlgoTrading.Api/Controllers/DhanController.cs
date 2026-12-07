@@ -732,6 +732,170 @@ public class DhanController : ControllerBase
     }
 
     /// <summary>
+    /// The trades recorder: whether it is on, today's plan (which contract, when,
+    /// how many starts), what its last process did, what today has stored per
+    /// contract with how much of its volume has a price and how much came several
+    /// trades to a packet, and the table's size on disk by day.
+    /// </summary>
+    [HttpGet("trades")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> TradesStatus(
+        [FromServices] IOptionsMonitor<DhanSettings> settings,
+        [FromServices] IMarketSessionService sessions,
+        [FromServices] DhanDepth200Contracts contracts,
+        [FromServices] DhanTradesState state,
+        [FromServices] DhanTradesStore store,
+        CancellationToken cancellationToken)
+    {
+        var trades = settings.CurrentValue.Trades;
+        var today = AlgoTrading.Infrastructure.Services.IstTime.DateOf(DateTime.UtcNow);
+        var plan = await AlgoTrading.Api.Services.DhanTradesScheduler.PlanForAsync(sessions, contracts, trades.Underlying, today, cancellationToken);
+        var stored = await store.CountsAsync(today, cancellationToken);
+        var chunks = await store.ChunkSizesAsync(cancellationToken);
+
+        static string Ist(DateTime utc) => AlgoTrading.Infrastructure.Services.IstTime.ToIst(utc).ToString("HH:mm", CultureInfo.InvariantCulture);
+        return Ok(new
+        {
+            enabled = trades.Enabled,
+            underlying = trades.Underlying,
+            today,
+            tradingDay = plan is not null,
+            legs = plan?.Legs.Select(l =>
+            {
+                var record = state.Leg(today, l.Contract.SecurityId);
+                return new
+                {
+                    symbol = l.Contract.Symbol,
+                    segment = l.Contract.Segment,
+                    securityId = l.Contract.SecurityId,
+                    expiry = l.Contract.Expiry,
+                    fromIst = Ist(l.FromUtc),
+                    untilIst = Ist(l.UntilUtc),
+                    starts = record.Starts,
+                    running = record.Running,
+                    done = record.Done,
+                };
+            }),
+            warnings = plan?.Warnings ?? [],
+            stoppedForToday = state.StoppedBecause(today),
+            lastOutcome = state.LastOutcome,
+            lastEndedUtc = state.LastEndedUtc,
+            storedToday = stored.Select(c => new
+            {
+                symbol = c.Symbol,
+                securityId = c.SecurityId,
+                rows = c.Rows,
+                firstUtc = c.FirstUtc,
+                lastUtc = c.LastUtc,
+                dayVolume = c.LastVolume,
+                volumePlaced = c.VolumePlaced,
+                placedShare = Share(c.VolumePlaced, c.LastVolume),
+                mergedPackets = c.MergedPackets,
+                mergedVolume = c.MergedVolume,
+                mergedShare = Share(c.MergedVolume, c.VolumePlaced),
+                unplacedTrades = c.UnplacedTrades,
+            }),
+            disk = chunks.Select(c => new
+            {
+                day = DateOnly.FromDateTime(c.DayStartUtc),
+                compressed = c.Compressed,
+                totalMb = Mb(c.TotalBytes),
+                beforeCompressionMb = Mb(c.BeforeCompressionBytes),
+                afterCompressionMb = Mb(c.AfterCompressionBytes),
+            }),
+        });
+
+        static double? Mb(long? bytes) => bytes is { } b ? Math.Round(b / 1e6, 1) : null;
+        static double? Share(long part, long? whole) => whole is > 0 ? Math.Round((double)part / whole.Value, 3) : null;
+    }
+
+    /// <summary>
+    /// One instrument's trade rows for a time range, in the order they arrived,
+    /// prices in rupees. A footprint chart reads one bar this way, beside the
+    /// book from <c>depth200/range</c> over the same range.
+    /// </summary>
+    /// <param name="securityId">Dhan's id of the instrument; the last one recorded when left out.</param>
+    /// <param name="from">ISO 8601 with a zone; a minute before <paramref name="to"/> when left out.</param>
+    /// <param name="to">ISO 8601 with a zone; now when left out.</param>
+    /// <param name="maxRows">At most this many rows (default 5,000, up to 50,000); <c>truncated</c> says when there were more.</param>
+    [HttpGet("trades/range")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> TradesRange(
+        [FromServices] DhanTradesStore store,
+        [FromQuery] long? securityId,
+        [FromQuery] DateTimeOffset? from,
+        [FromQuery] DateTimeOffset? to,
+        [FromQuery] int maxRows = 5000,
+        CancellationToken cancellationToken = default)
+    {
+        var toUtc = (to ?? DateTimeOffset.UtcNow).UtcDateTime;
+        var fromUtc = (from ?? to?.AddMinutes(-1) ?? DateTimeOffset.UtcNow.AddMinutes(-1)).UtcDateTime;
+        if (fromUtc > toUtc) return BadRequest(new { message = "from is after to." });
+        if (toUtc - fromUtc > TimeSpan.FromDays(1)) return BadRequest(new { message = "At most one day per read." });
+
+        var id = securityId ?? await store.LatestSecurityIdAsync(cancellationToken);
+        if (id is null) return NotFound(new { message = "No trades have been recorded yet." });
+
+        var range = await store.ReadAsync(id.Value, fromUtc, toUtc, Math.Clamp(maxRows, 1, 50_000), cancellationToken);
+        return Ok(new
+        {
+            securityId = range.SecurityId,
+            symbol = range.Symbol,
+            fromUtc = range.FromUtc,
+            toUtc = range.ToUtc,
+            rows = range.Rows.Select(p => new
+            {
+                receivedUtc = p.ReceivedUtc,
+                kind = p.Kind,
+                seq = p.Seq,
+                connection = p.Connection,
+                price = Rupees(p.LastPricePaise),
+                quantity = p.LastQuantity,
+                tradeUtc = p.TradeTimeUtc,
+                tradeTime = p.TradeTimeRaw,
+                volume = p.Volume,
+                volumeDelta = p.VolumeDelta,
+                bid = Rupees(p.BidPricePaise),
+                bidQuantity = p.BidQuantity,
+                ask = Rupees(p.AskPricePaise),
+                askQuantity = p.AskQuantity,
+                priorBid = Rupees(p.PriorBidPaise),
+                priorAsk = Rupees(p.PriorAskPaise),
+                avgPrice = Rupees(p.AvgPricePaise),
+                totalBuyQuantity = p.TotalBuyQuantity,
+                totalSellQuantity = p.TotalSellQuantity,
+                code = p.ResponseCode,
+                note = p.Note,
+                reason = p.ReasonCode,
+            }),
+            truncated = range.Truncated,
+            nextFromUtc = range.Truncated && range.Rows.Count > 0 ? range.Rows[^1].ReceivedUtc : (DateTime?)null,
+        });
+
+        static decimal? Rupees(int? paise) => paise is { } p ? p / 100m : null;
+    }
+
+    /// <summary>
+    /// The trades recorder's rows, a couple of seconds' worth at a time. A batch
+    /// that does not validate is refused whole; one posted again stores nothing new.
+    /// </summary>
+    [HttpPost("trades/rows")]
+    [Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Service}")]
+    [RequestSizeLimit(8 * 1024 * 1024)]
+    public async Task<IActionResult> TradesRows([FromBody] DhanTradesBatch? batch, [FromServices] DhanTradesStore store, CancellationToken cancellationToken)
+    {
+        if (batch is null) return BadRequest(new { message = "No batch." });
+        try
+        {
+            return Ok(new { stored = await store.StoreAsync(batch, cancellationToken) });
+        }
+        catch (DhanTradesBatchException ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    /// <summary>
     /// The US stocks recorder: whether it is on, tonight's US session and window (in
     /// IST and New York time, the holiday or early close if any), the listings it
     /// records and those Dhan does not list, its starts and last outcome, what the

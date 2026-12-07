@@ -2724,6 +2724,101 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("dhan_technical_checks", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanTradePacket", b =>
+                {
+                    b.Property<long>("SecurityId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("ReceivedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long>("Seq")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("AskPricePaise")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AskQuantity")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("AvgPricePaise")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("BidPricePaise")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("BidQuantity")
+                        .HasColumnType("integer");
+
+                    b.Property<short>("Connection")
+                        .HasColumnType("smallint");
+
+                    b.Property<string>("ExchangeSegment")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(10)
+                        .HasColumnType("character varying(10)");
+
+                    b.Property<int?>("LastPricePaise")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("LastQuantity")
+                        .HasColumnType("integer");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(120)
+                        .HasColumnType("character varying(120)");
+
+                    b.Property<int?>("PriorAskPaise")
+                        .HasColumnType("integer");
+
+                    b.Property<int?>("PriorBidPaise")
+                        .HasColumnType("integer");
+
+                    b.Property<byte[]>("Raw")
+                        .HasColumnType("bytea");
+
+                    b.Property<int?>("ReasonCode")
+                        .HasColumnType("integer");
+
+                    b.Property<short?>("ResponseCode")
+                        .HasColumnType("smallint");
+
+                    b.Property<DateOnly>("SessionDate")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Symbol")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<long?>("TotalBuyQuantity")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TotalSellQuantity")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("TradeTimeRaw")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("TradeTimeUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<long?>("Volume")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("VolumeDelta")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("SecurityId", "ReceivedUtc", "Seq");
+
+                    b.ToTable("dhan_trade_packets", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.EquityGroup", b =>
                 {
                     b.Property<long>("Id")

@@ -33,6 +33,8 @@ public static class DhanRegistration
                 s.Cas.Enabled = cas;
             if (bool.TryParse(configuration["DHAN_DEPTH200_ENABLED"], out bool depth) && section.GetSection("Depth200")["Enabled"] is null)
                 s.Depth200.Enabled = depth;
+            if (bool.TryParse(configuration["DHAN_TRADES_ENABLED"], out bool trades) && section.GetSection("Trades")["Enabled"] is null)
+                s.Trades.Enabled = trades;
             if (bool.TryParse(configuration["DHAN_GLOBAL_ENABLED"], out bool global) && section.GetSection("Global")["Enabled"] is null)
                 s.Global.Enabled = global;
             if (bool.TryParse(configuration["DHAN_NEWS_ENABLED"], out bool news) && section.GetSection("News")["Enabled"] is null)
@@ -122,6 +124,14 @@ public static class DhanRegistration
         services.AddScoped<DhanDepth200Contracts>();
         services.AddScoped<DhanDepth200Store>();
         services.AddSingleton<DhanDepth200State>();
+
+        // The trades recorder's halves inside the API: where its rows go and its
+        // day. It records the depth recorder's contract on the depth recorder's
+        // legs (DhanDepth200Contracts, DhanTradesSchedule); the socket is a Python
+        // process the API starts before the open on trading days
+        // (DhanTradesScheduler), off unless Dhan:Trades:Enabled.
+        services.AddScoped<DhanTradesStore>();
+        services.AddSingleton<DhanTradesState>();
 
         // The US stocks recorder's halves inside the API: which listings it records
         // (Dhan's US instrument list, read at most every six hours) and where its bars

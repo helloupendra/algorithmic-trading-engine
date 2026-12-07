@@ -400,6 +400,10 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanCasScheduler>();
 // Dhan's 200-level depth of the NIFTY near-month future: `python -m market_data.live.dhan_depth`
 // from the open to the derivatives close on trading days, off unless Dhan:Depth200:Enabled.
 builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanDepth200Scheduler>();
+// Every trade-bearing packet of the same future, unconflated, for the footprint:
+// `python -m market_data.live.dhan_trades` from 15 minutes before the open to the
+// derivatives close on trading days, off unless Dhan:Trades:Enabled.
+builder.Services.AddHostedService<AlgoTrading.Api.Services.DhanTradesScheduler>();
 // Dhan's Global Stocks Live Feed at night: `python -m market_data.live.dhan_global` for each
 // US session, five minutes before the New York open to ten after the close, off unless
 // Dhan:Global:Enabled. The reader gives the morning job and Ira the night's line.

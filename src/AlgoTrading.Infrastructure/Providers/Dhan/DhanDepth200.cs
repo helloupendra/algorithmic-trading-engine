@@ -169,8 +169,10 @@ public sealed record DhanDepth200LegRecord(int Starts, DateTime? LastStartUtc, b
 /// The recorder's day, shared by the scheduler that starts it and the status
 /// endpoint that reports it. A singleton; an API restart starts the day afresh,
 /// which allows each leg <see cref="DhanDepth200Schedule.MaxStartsPerLeg"/> more starts.
+/// Not sealed: the trades recorder keeps its own day the same way, in a singleton
+/// of its own (<see cref="DhanTradesState"/>).
 /// </summary>
-public sealed class DhanDepth200State
+public class DhanDepth200State
 {
     private readonly object _gate = new();
     private DateOnly? _session;

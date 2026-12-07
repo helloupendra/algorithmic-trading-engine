@@ -54,6 +54,9 @@ public class TradingDbContext : DbContext
     /// <summary>One instrument's 200-level order book from Dhan, as snapshots and per-packet changes. See <see cref="DhanDepth200Update"/>.</summary>
     public DbSet<DhanDepth200Update> DhanDepth200Updates => Set<DhanDepth200Update>();
 
+    /// <summary>One instrument's trade-bearing packets from Dhan's live feed, every one, unconflated. See <see cref="DhanTradePacket"/>.</summary>
+    public DbSet<DhanTradePacket> DhanTradePackets => Set<DhanTradePacket>();
+
     /// <summary>US listings' minute bars from Dhan's Global Stocks Live Feed, recorded at night. See <see cref="DhanGlobalBar"/>.</summary>
     public DbSet<DhanGlobalBar> DhanGlobalBars => Set<DhanGlobalBar>();
 

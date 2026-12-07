@@ -77,6 +77,9 @@ public class DhanSettings
     /// <summary>Recording one instrument's 200-level market depth all session (₹999 plan).</summary>
     public DhanDepth200Settings Depth200 { get; set; } = new();
 
+    /// <summary>Recording every trade-bearing packet of the same contract all session, for the footprint (₹999 plan).</summary>
+    public DhanTradesSettings Trades { get; set; } = new();
+
     /// <summary>The US stocks (Global Stocks Live Feed) recorder, at night; off unless switched on.</summary>
     public DhanGlobalSettings Global { get; set; } = new();
 
@@ -314,6 +317,24 @@ public class DhanDepth200Settings
     /// should take (docs/modules/dhan_connector.md, "200-level depth").
     /// </summary>
     public int MinIntervalMs { get; set; }
+}
+
+/// <summary>"Dhan:Trades" in configuration.</summary>
+public class DhanTradesSettings
+{
+    /// <summary>
+    /// Off unless configured (DHAN_TRADES_ENABLED=true in .env on the server).
+    /// The recorder holds one of the client id's five Dhan sockets all session:
+    /// only the one host that records turns it on.
+    /// </summary>
+    public bool Enabled { get; set; }
+
+    /// <summary>
+    /// The index whose near-month NSE future is recorded: the same contract as the
+    /// depth recorder's by default, so a footprint has the trades and the book of
+    /// one instrument. One instrument on one socket.
+    /// </summary>
+    public string Underlying { get; set; } = "NIFTY";
 }
 
 /// <summary>"Dhan:ChainPoller" in configuration.</summary>

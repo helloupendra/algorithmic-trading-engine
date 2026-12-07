@@ -45,6 +45,12 @@ hypertable of one-day chunks, a night posted twice, or a minute posted again by 
 second recorder process, is merged rather than doubled, and the bars, the session
 rows and the size query read the same after the night's chunk is compressed.
 
+And the footprint's trades table (`DhanTradesStoreTests`): `dhan_trade_packets`
+is a hypertable of one-day chunks, a batch posted twice is stored once, and the
+minute read (in arrival order, cut at its limit) and the day's counts (volume
+placed, packets that merged several trades) give the same answers after the
+day's chunk is compressed.
+
 `OPENFNO_TEST_REDIS` runs the actual Redis consumer-group implementation against a
 disposable Redis 7 server: failed delivery, replacement-consumer reclaim, successful
 acknowledgement and malformed-message dead-letter handling. It owns only random

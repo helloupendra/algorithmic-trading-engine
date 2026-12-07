@@ -301,7 +301,7 @@ public sealed record ForecastRunResult(string? Failure, string? LastLine)
 /// its output drained into the API log, and stopped after a time limit. The
 /// forecasts' issue and score jobs use it, and so does the news scorer
 /// (<see cref="NewsScoringScheduler"/>). <see cref="RunModuleAsync"/> runs any
-/// other engine module the same way (the Dhan closing-auction, depth and US stocks recorders).
+/// other engine module the same way (the Dhan closing-auction, depth, trades and US stocks recorders).
 /// </summary>
 /// <remarks>
 /// The environment is the runners': <c>PYTHONPATH</c> is the engine
@@ -348,8 +348,8 @@ public sealed class ForecastJobRunner
     /// <summary>
     /// Runs any engine module the same way, <c>python -m &lt;package&gt;.&lt;module&gt; …</c>,
     /// and waits for it: the Dhan closing-auction recorder (<see cref="DhanCasScheduler"/>),
-    /// the 200-level depth recorder (<see cref="DhanDepth200Scheduler"/>) and the US stocks recorder
-    /// (<see cref="DhanGlobalScheduler"/>).
+    /// the 200-level depth recorder (<see cref="DhanDepth200Scheduler"/>), the trades recorder
+    /// (<see cref="DhanTradesScheduler"/>) and the US stocks recorder (<see cref="DhanGlobalScheduler"/>).
     /// Its lines in the log say "Engine job" where an analysis job's say "Analysis job".
     /// </summary>
     public Task<ForecastRunResult> RunModuleAsync(string label, IReadOnlyList<string> arguments, TimeSpan timeout, CancellationToken cancellationToken)
