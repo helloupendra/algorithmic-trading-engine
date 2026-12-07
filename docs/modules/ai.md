@@ -1001,7 +1001,8 @@ Reasons over backtest output, never a live change (`StrategyResearcherAgent`, `S
 - **When.** At start and every six hours.
 - **Passages.** Each file is cut into passages at its sections, each under 1,500 characters. A passage carries its
   heading trail ("AI workspace › Desk tools"); HTML comments are left out.
-- **What is embedded.** Only passages that are new or changed, with `nvidia/nemotron-3-embed-1b` as passages. A
+- **What is embedded.** Only passages that are new or changed, with `nvidia/nemotron-3.5-embed-1b` as passages. (Until 23 Nov 2026, when NVIDIA retired it, the model was
+  `nvidia/nemotron-3-embed-1b`; a passage or memory another model embedded is embedded again.) A
   deleted doc's passages are removed.
 - **Audit.** A run that did something is one row on the Calls tab (agent `doc-index`, source `index`).
 - **Scale.** On 30 Sep: 1,297 passages from 56 docs, embedded in 45 s.

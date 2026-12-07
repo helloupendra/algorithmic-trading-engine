@@ -123,7 +123,7 @@ public class AiSettingsTests
     [InlineData(new[] { "moonshotai/kimi-k3", "moonshotai/kimi-k3" }, "twice")]
     [InlineData(new[] { "nope" }, "not a model id")]
     [InlineData(new[] { "vendor/unknown-model" }, "not in the provider's model list")]
-    [InlineData(new[] { "nvidia/nemotron-3-embed-1b" }, "vectors, not answers")]
+    [InlineData(new[] { AiCatalog.EmbeddingModel }, "vectors, not answers")]
     public void A_chain_the_desk_cannot_walk_is_refused_in_words(string[] chain, string expected)
     {
         Assert.Contains(expected, AiSettingsStore.ChainProblem(chain, Known));

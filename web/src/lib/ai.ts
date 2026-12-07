@@ -3080,6 +3080,7 @@ const MODEL_NAMES: Record<string, string> = {
   'nvidia/nemotron-3-super-120b-a12b': 'Nemotron 3 Super',
   'nvidia/nemotron-3.5-lightning-30b-a3b': 'Nemotron 3.5 Lightning',
   'nvidia/nemotron-3-embed-1b': 'Nemotron 3 Embed',
+  'nvidia/nemotron-3.5-embed-1b': 'Nemotron 3.5 Embed',
   'moonshotai/kimi-k3': 'Kimi K3',
   'z-ai/glm-5.3': 'GLM-5.3',
   'z-ai/glm-5.3-flash': 'GLM-5.3 Flash',

@@ -364,9 +364,10 @@ public static partial class AiCatalog
 
     /// <summary>
     /// The model that embeds the docs, the memories and the queries until the owner re-embeds them with Bedrock's
-    /// (<see cref="AiEmbedder"/>): the embed tier's one model.
+    /// (<see cref="AiEmbedder"/>): the embed tier's one model. NVIDIA retired nemotron-3-embed-1b on 23 Nov 2026
+    /// (http 410); a passage or memory it embedded is embedded again with this one, as after any change of model.
     /// </summary>
-    public const string EmbeddingModel = "nvidia/nemotron-3-embed-1b";
+    public const string EmbeddingModel = "nvidia/nemotron-3.5-embed-1b";
 
     /// <summary>The one-off job that embeds every memory and doc passage again with Bedrock's model, then switches to it: named on its call.</summary>
     public const string Reembed = "reembed";
@@ -458,7 +459,7 @@ public static partial class AiCatalog
             OpenChain: ["bedrock-oss:openai.gpt-oss-120b", "bedrock-oss:mistral.mistral-large-3-675b-instruct", "bedrock-oss:deepseek.v3.2", "bedrock-oss:nvidia.nemotron-super-3-120b"],
             ClaudeCodeChain: ["claude-code:claude-haiku-5-5", "claude-code:claude-sonnet-5-5"]),
         new("embed", "Embed", "Search across docs, news and research (vectors, not answers).",
-            ["nvidia/nemotron-3-embed-1b"], Chat: false),
+            [EmbeddingModel], Chat: false),
     ];
 
     private const string NoOrders =
