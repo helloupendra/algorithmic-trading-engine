@@ -51,6 +51,13 @@ minute read (in arrival order, cut at its limit) and the day's counts (volume
 placed, packets that merged several trades) give the same answers after the
 day's chunk is compressed.
 
+And the five-year stock backfill's store (`DhanStockBackfillStoreTests`): the F&O
+stocks and their Dhan cash ids, the raw candle insert against the unique index,
+the stored-day reads its resume rule uses, option bars stored once, a finished
+window compressed with its rows and bytes measured, a repeat insert into the
+compressed chunk that writes only the new minute, and the cursor and pause read
+back from a new context.
+
 `OPENFNO_TEST_REDIS` runs the actual Redis consumer-group implementation against a
 disposable Redis 7 server: failed delivery, replacement-consumer reclaim, successful
 acknowledgement and malformed-message dead-letter handling. It owns only random
