@@ -1614,6 +1614,7 @@ public class DhanController : ControllerBase
         {
             enabled = s.StockBackfill.Enabled,
             quietIst = new { from = s.StockBackfill.QuietFromIst, until = s.StockBackfill.QuietUntilIst },
+            archiveQuietIst = new { from = s.StockBackfill.ArchiveQuietFromIst, until = s.StockBackfill.ArchiveQuietUntilIst },
             progress = state.View(s.StockBackfill.RequestsPerDay, gate.Today(), s.DataRequestsPerDay),
         });
     }

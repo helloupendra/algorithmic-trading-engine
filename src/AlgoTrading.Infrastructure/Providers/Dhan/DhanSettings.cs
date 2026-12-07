@@ -264,6 +264,15 @@ public class DhanStockBackfillSettings
 
     public TimeSpan QuietUntilIst { get; set; } = new(16, 0, 0);
 
+    /// <summary>
+    /// Every day, no request from this time (IST) until <see cref="ArchiveQuietUntilIst"/>:
+    /// the Drive archive (06:00) and the database backup after it read the days
+    /// as they stay.
+    /// </summary>
+    public TimeSpan ArchiveQuietFromIst { get; set; } = new(5, 45, 0);
+
+    public TimeSpan ArchiveQuietUntilIst { get; set; } = new(7, 30, 0);
+
     /// <summary>Units fetched side by side. Every request still waits its turn at the rate gate, behind the desk's own.</summary>
     public int Lanes { get; set; } = 2;
 

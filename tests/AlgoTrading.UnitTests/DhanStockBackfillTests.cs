@@ -278,6 +278,20 @@ public class DhanStockBackfillTests
     }
 
     [Fact]
+    public void Every_morning_it_rests_while_the_drive_archive_and_the_backup_read_the_days()
+    {
+        var from = new TimeSpan(5, 45, 0);
+        var until = new TimeSpan(7, 30, 0);
+        var saturday = D(2026, 12, 12);
+
+        Assert.Null(DhanStockBackfillClock.ArchiveQuietUntil(DhanTestKit.Ist(saturday, 5, 44), from, until));
+        Assert.Equal(DhanTestKit.Ist(saturday, 7, 30), DhanStockBackfillClock.ArchiveQuietUntil(DhanTestKit.Ist(saturday, 5, 45), from, until));
+        Assert.Equal(DhanTestKit.Ist(saturday, 7, 30), DhanStockBackfillClock.ArchiveQuietUntil(DhanTestKit.Ist(saturday, 7, 29), from, until));
+        Assert.Null(DhanStockBackfillClock.ArchiveQuietUntil(DhanTestKit.Ist(saturday, 7, 30), from, until));
+        Assert.Null(DhanStockBackfillClock.ArchiveQuietUntil(DhanTestKit.Ist(saturday, 6, 0), until, from));   // an empty window is no pause
+    }
+
+    [Fact]
     public void It_stops_at_its_daily_share_and_before_the_process_reaches_85_percent_of_the_quota()
     {
         Assert.True(DhanStockBackfillClock.WithinBudget(59_999, 60_000, 70_000, 100_000));

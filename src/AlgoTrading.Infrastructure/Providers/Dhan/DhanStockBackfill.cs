@@ -633,6 +633,9 @@ public sealed class DhanStockBackfillWorker : BackgroundService
     {
         var settings = _settings.CurrentValue;
         var now = Now();
+        if (DhanStockBackfillClock.ArchiveQuietUntil(now, settings.StockBackfill.ArchiveQuietFromIst, settings.StockBackfill.ArchiveQuietUntilIst) is { } archive)
+            return ("the morning's Drive archive and database backup: resumes after them", archive);
+
         if (DhanStockBackfillClock.QuietUntil(now, Session, settings.StockBackfill.QuietFromIst, settings.StockBackfill.QuietUntilIst) is { } quiet)
             return ("market hours: resumes after the close", quiet);
 

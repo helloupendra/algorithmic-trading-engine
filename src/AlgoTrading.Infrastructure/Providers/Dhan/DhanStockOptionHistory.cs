@@ -287,6 +287,20 @@ public static class DhanStockBackfillClock
     }
 
     /// <summary>
+    /// Null outside the morning's archive window; inside it, its end (UTC). Every
+    /// day from <paramref name="fromIst"/> to <paramref name="untilIst"/> the backfill
+    /// writes nothing, so the 06:00 Drive archive and the database backup after it
+    /// see each day's rows as they stay: a day that grew after its archive would
+    /// keep it, and every later day, in the backup.
+    /// </summary>
+    public static DateTime? ArchiveQuietUntil(DateTime nowUtc, TimeSpan fromIst, TimeSpan untilIst)
+    {
+        if (fromIst >= untilIst) return null;
+        var day = IstTime.StartOfDayUtc(IstTime.DateOf(nowUtc));
+        return nowUtc >= day + fromIst && nowUtc < day + untilIst ? day + untilIst : null;
+    }
+
+    /// <summary>
     /// Whether one more request fits today: the backfill's own count under its
     /// daily share, and the process's whole count under 85% of the account's quota.
     /// </summary>
