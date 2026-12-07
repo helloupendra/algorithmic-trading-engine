@@ -200,15 +200,20 @@ not store and dead-letters what never stores to `market:ticks:dead`. It leaves
 ## Phase 3 — Observability
 
 Grafana is provisioned automatically from `docker/grafana/provisioning`, with
-Prometheus wired up as a datasource and the AlgoTrading dashboard preloaded.
+Prometheus wired up as a datasource and the OpenFNO boards preloaded
+([monitoring](modules/monitoring.md)).
 
 - Grafana: <http://localhost:3000> — credentials from `.env`
 - Prometheus: <http://localhost:9090>
 - Raw API metrics: <http://localhost:5025/metrics> — requires the dedicated scrape credential
 
-Prometheus scrapes `host.docker.internal:5025` (the .NET API) and
-`host.docker.internal:8000` (the Python engine), so the natively-run processes
-are visible from inside the container network.
+Prometheus and Grafana run on the host's network and listen on `127.0.0.1`
+only, so Prometheus scrapes `127.0.0.1:5025` (the .NET API) and
+`127.0.0.1:8000` (the first strategy runner) directly. On Docker Desktop turn on
+*Settings > Resources > Network > Enable host networking*; on Linux nothing is
+needed. The server and database exporters are optional locally:
+`./scripts/monitoring/monitor-db-role.sh` then
+`docker compose --profile monitoring up -d`.
 
 The API's `/metrics` endpoint requires `Authorization: Bearer <scrape token>`.
 Anonymous requests return 401, including through the public tunnel and from

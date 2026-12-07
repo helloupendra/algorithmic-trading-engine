@@ -207,5 +207,8 @@ Next (from scripts/aws/README.md):
                    (starts the API once to create the schema, loads the data, copies the encryption keys)
   4. Here:         sudo systemctl start algotrading-desk && ./scripts/status.sh
   5. On the Mac:   ./scripts/install-desk.sh --remove; launchctl bootout gui/\$(id -u)/com.algotrading.tunnel
+  6. Here:         ./scripts/monitoring/monitor-db-role.sh
+                   docker compose --profile monitoring up -d --force-recreate prometheus grafana node-exporter postgres-exporter
+                   (Grafana and its exporters, docs/modules/monitoring.md)
 Log out and back in once so your shell picks up the docker group.
 MSG

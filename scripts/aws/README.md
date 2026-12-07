@@ -185,5 +185,6 @@ Then, in the new account:
 - **At Cloudflare** (dashboard): keep *Always Use HTTPS* on and the minimum TLS at 1.2; the tunnel
   is the only origin.
 
-Grafana's admin password lives only in the host's `.env` (and `~/private/grafana-admin.txt`);
-reach Grafana through an SSH tunnel (`ssh -L 3000:localhost:3000 …`), never by opening the port.
+Grafana's admin password lives only in the host's `.env` (`GRAFANA_ADMIN_PASSWORD`);
+reach Grafana through an SSH tunnel (`ssh -L 3000:127.0.0.1:3000 …`), never by opening the port
+([monitoring](../../docs/modules/monitoring.md)).

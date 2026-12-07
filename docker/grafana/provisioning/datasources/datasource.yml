@@ -1,8 +1,19 @@
 apiVersion: 1
+
+# Recreated on every start with a fixed uid, which the provisioned boards name. (Before Dec 2026 it had no
+# uid, so Grafana gave it a random one.)
+deleteDatasources:
+  - name: Prometheus
+    orgId: 1
+
 datasources:
   - name: Prometheus
+    uid: prometheus
     type: prometheus
     access: proxy
-    url: http://prometheus:9090
+    # Prometheus listens on the host's loopback (docker-compose.yml); Grafana shares the host's network.
+    url: http://127.0.0.1:9090
     isDefault: true
-    editable: true
+    editable: false
+    jsonData:
+      timeInterval: 30s

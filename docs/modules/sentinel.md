@@ -354,9 +354,9 @@ public, beside loopback and the Docker bridges), `SENTINEL_CONTAINERS`,
 Strategy runners serve their Prometheus metrics on `127.0.0.1` since 28 Sep
 (`METRICS_BIND_ADDRESS` overrides it). They listened on every address, and the
 first trading day would have opened an incident for each of the twenty ports.
-The Prometheus container reaches the host through Docker's bridge, so it no
-longer scrapes a runner unless `METRICS_BIND_ADDRESS` is set to that bridge
-address; it only ever scraped the first runner's port.
+Prometheus has run on the host's network since 7 Dec 2026
+([monitoring](monitoring.md)), so it reads the first runner's port on
+`127.0.0.1` again; it only ever scraped that one.
 
 The open-port rule does not count a Docker bridge as public: the networks on
 `docker0` and `br-…` in `/proc/net/route` (just `172.17.0.1` when that file

@@ -1,0 +1,105 @@
+# The Postgres exporter's own questions (docker-compose.yml, service postgres-exporter), asked once per scrape
+# (every 60 s, docker/prometheus.yml). They feed the "Recorders and feeds" panels of the OpenFNO boards
+# (docs/modules/monitoring.md).
+#
+# Every query is cheap on the live database: a one-minute count and a newest-row lookup bounded to three days,
+# so TimescaleDB reads only the newest chunks. The whole scrape took about 75 ms on the desk on 7 Dec 2026.
+# The role they run as (scripts/monitoring/monitor-db-role.sh) can read only the seven tables named here, and
+# its transactions are read-only with a 5 s statement timeout.
+#
+# A newest row older than three days reads as NaN ("none in 3 days" on the board), never as a made-up time.
+
+openfno_recorder:
+  query: |
+    SELECT 'option_chain_snapshots' AS recorder,
+           (SELECT count(*) FROM option_chain_snapshots WHERE "CapturedUtc" >= now() - interval '1 minute') AS rows_last_minute,
+           (SELECT extract(epoch FROM max("CapturedUtc")) FROM option_chain_snapshots WHERE "CapturedUtc" >= now() - interval '3 days') AS last_write_timestamp_seconds
+    UNION ALL
+    SELECT 'live_ticks',
+           (SELECT count(*) FROM live_ticks WHERE "ReceivedUtc" >= now() - interval '1 minute'),
+           (SELECT extract(epoch FROM max("ReceivedUtc")) FROM live_ticks WHERE "ReceivedUtc" >= now() - interval '3 days')
+    UNION ALL
+    SELECT 'dhan_trade_packets',
+           (SELECT count(*) FROM dhan_trade_packets WHERE "ReceivedUtc" >= now() - interval '1 minute'),
+           (SELECT extract(epoch FROM max("ReceivedUtc")) FROM dhan_trade_packets WHERE "ReceivedUtc" >= now() - interval '3 days')
+    UNION ALL
+    SELECT 'dhan_cas_packets',
+           (SELECT count(*) FROM dhan_cas_packets WHERE "ReceivedUtc" >= now() - interval '1 minute'),
+           (SELECT extract(epoch FROM max("ReceivedUtc")) FROM dhan_cas_packets WHERE "ReceivedUtc" >= now() - interval '3 days')
+    UNION ALL
+    SELECT 'dhan_depth200_updates',
+           (SELECT count(*) FROM dhan_depth200_updates WHERE "ReceivedUtc" >= now() - interval '1 minute'),
+           (SELECT extract(epoch FROM max("ReceivedUtc")) FROM dhan_depth200_updates WHERE "ReceivedUtc" >= now() - interval '3 days')
+  metrics:
+    - recorder:
+        usage: "LABEL"
+        description: "The table the recorder writes"
+    - rows_last_minute:
+        usage: "GAUGE"
+        description: "Rows written in the minute before the scrape"
+    - last_write_timestamp_seconds:
+        usage: "GAUGE"
+        description: "When the newest row was written (Unix seconds); NaN when none in three days"
+
+# Ticks per live feed (live_ticks.SourceKey) and when each feed last priced anything (live_quotes_latest, one
+# row per symbol, so this is small whatever the feed's age). Dhan and FYERS are always listed, so a feed that
+# is off reads as 0 ticks and an old time rather than vanishing from the board.
+openfno_feed:
+  query: |
+    WITH recent AS (
+      SELECT "SourceKey" AS source, count(*) AS n
+      FROM live_ticks WHERE "ReceivedUtc" >= now() - interval '1 minute' GROUP BY 1
+    ), latest AS (
+      SELECT "SourceKey" AS source, max("UpdatedUtc") AS at
+      FROM live_quotes_latest WHERE "SourceKey" <> '' GROUP BY 1
+    ), feeds AS (
+      SELECT source FROM (VALUES ('dhan'), ('fyers')) AS known(source)
+      UNION SELECT source FROM recent
+      UNION SELECT source FROM latest
+    )
+    SELECT f.source,
+           coalesce(r.n, 0) AS ticks_last_minute,
+           extract(epoch FROM l.at) AS last_tick_timestamp_seconds
+    FROM feeds f LEFT JOIN recent r USING (source) LEFT JOIN latest l USING (source)
+  metrics:
+    - source:
+        usage: "LABEL"
+        description: "The feed (provider key)"
+    - ticks_last_minute:
+        usage: "GAUGE"
+        description: "Ticks the feed stored in the minute before the scrape"
+    - last_tick_timestamp_seconds:
+        usage: "GAUGE"
+        description: "When the feed last updated any symbol's latest quote (Unix seconds)"
+
+# Each feed process's own heartbeat (live_ingestor_status), one row per feed process.
+openfno_feed_heartbeat:
+  query: |
+    SELECT "SourceName" AS feed,
+           extract(epoch FROM "LastHeartbeatUtc") AS last_heartbeat_timestamp_seconds,
+           CASE WHEN "Status" = 'Running' THEN 1 ELSE 0 END AS running
+    FROM live_ingestor_status
+  metrics:
+    - feed:
+        usage: "LABEL"
+        description: "The feed process"
+    - last_heartbeat_timestamp_seconds:
+        usage: "GAUGE"
+        description: "When the feed process last sent its heartbeat (Unix seconds)"
+    - running:
+        usage: "GAUGE"
+        description: "1 when the feed's last status was Running"
+
+# Connections to the trading database against the server's limit. (Only the count: what each session is
+# doing is hidden from a role without pg_read_all_stats, which this one does not get.)
+openfno_db:
+  query: |
+    SELECT (SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()) AS connections,
+           current_setting('max_connections')::float AS max_connections
+  metrics:
+    - connections:
+        usage: "GAUGE"
+        description: "Sessions connected to the trading database"
+    - max_connections:
+        usage: "GAUGE"
+        description: "The server's max_connections"

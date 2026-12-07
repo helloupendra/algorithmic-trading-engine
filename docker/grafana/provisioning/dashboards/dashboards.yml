@@ -1,10 +1,13 @@
 apiVersion: 1
 providers:
+  # Every JSON under docker/grafana/dashboards; a sub-folder there becomes a Grafana folder (OpenFNO/).
+  # Edits made in the UI do not survive a restart: change the JSON in the repo.
   - name: 'default'
     orgId: 1
-    folder: ''
     type: file
     disableDeletion: false
     editable: true
+    updateIntervalSeconds: 30
     options:
       path: /etc/grafana/dashboards
+      foldersFromFilesStructure: true

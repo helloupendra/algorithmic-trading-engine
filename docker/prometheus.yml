@@ -1,5 +1,10 @@
+# Prometheus runs on the host's network and every target listens on loopback (docker-compose.yml), so nothing
+# here is reachable from outside the machine. 30 s is plenty for boards read at a glance and keeps the live
+# server's load and disk small; the database job asks once a minute because its queries read the tables.
+# docs/modules/monitoring.md
 global:
-  scrape_interval: 5s
+  scrape_interval: 30s
+  scrape_timeout: 10s
 
 scrape_configs:
   - job_name: 'algotrading_csharp_api'
@@ -7,8 +12,27 @@ scrape_configs:
       type: Bearer
       credentials_file: /tmp/metrics-scrape-token
     static_configs:
-      - targets: ['host.docker.internal:5025']
+      - targets: ['127.0.0.1:5025']
+    metric_relabel_configs:
+      # .NET's own meters (HTTP client, DNS, Kestrel, ASP.NET hosting) were three quarters of the page,
+      # about 3,700 series, and no board reads them; prometheus-net's http_* metrics cover the requests.
+      - source_labels: [__name__]
+        regex: 'system_net_.*|microsoft_aspnetcore_.*'
+        action: drop
 
   - job_name: 'algotrading_python_engine'
     static_configs:
-      - targets: ['host.docker.internal:8000']
+      - targets: ['127.0.0.1:8000']
+
+  # CPU, memory, swap, disk and network of the server (node-exporter).
+  - job_name: 'node'
+    static_configs:
+      - targets: ['127.0.0.1:9100']
+
+  # The database's size and connections, and the recorders' and feeds' freshness
+  # (postgres-exporter, docker/postgres-exporter/queries.yml).
+  - job_name: 'postgres'
+    scrape_interval: 60s
+    scrape_timeout: 20s
+    static_configs:
+      - targets: ['127.0.0.1:9187']

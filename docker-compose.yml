@@ -72,29 +72,40 @@ services:
       start_period: 5s
     restart: unless-stopped
 
+  # Monitoring: Prometheus, Grafana and two small exporters (docs/modules/monitoring.md).
+  #
+  # All four use the host's network and listen on 127.0.0.1 only. The API and the
+  # exporters listen on loopback, which a container on the bridge network cannot
+  # reach, and nothing here should be reachable from outside the machine; Grafana
+  # is opened over an SSH tunnel. (Docker Desktop needs "Enable host networking"
+  # under Settings > Resources > Network for this; on Linux it just works.)
+  #
+  # The desk's own `docker compose up` starts only the database and Redis, so a
+  # change here is applied by hand, outside market hours:
+  #   docker compose --profile monitoring up -d --force-recreate prometheus grafana node-exporter postgres-exporter
   prometheus:
     image: prom/prometheus:latest
     container_name: algotrading_prometheus
+    network_mode: host
     environment:
       METRICS_SCRAPE_TOKEN: ${METRICS_SCRAPE_TOKEN:-}
     entrypoint: ["/bin/sh", "/etc/prometheus/start-prometheus.sh"]
-    command: ["--config.file=/etc/prometheus/prometheus.yml", "--storage.tsdb.path=/prometheus"]
-    ports:
-      - "127.0.0.1:9090:9090"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=30d
+      - --storage.tsdb.retention.size=4GB
+      - --web.listen-address=127.0.0.1:9090
     volumes:
       - ./docker/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./docker/start-prometheus.sh:/etc/prometheus/start-prometheus.sh:ro
       - prometheus_data:/prometheus
-    extra_hosts:
-      # Lets Prometheus scrape the .NET API/workers running natively on the host.
-      - "host.docker.internal:host-gateway"
     restart: unless-stopped
 
   grafana:
     image: grafana/grafana:latest
     container_name: algotrading_grafana
-    ports:
-      - "127.0.0.1:3000:3000"
+    network_mode: host
     volumes:
       - grafana_data:/var/lib/grafana
       - ./docker/grafana/provisioning:/etc/grafana/provisioning:ro
@@ -102,8 +113,81 @@ services:
     environment:
       GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
       GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/OpenFNO/overview.json
+      # Quiet: no calls home, no news feed.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
     depends_on:
       - prometheus
+    restart: unless-stopped
+
+  # The server's CPU, memory, swap, disk and network. Only the collectors the
+  # boards read, a few hundred series in all.
+  node-exporter:
+    image: prom/node-exporter:v1.10.2
+    container_name: algotrading_node_exporter
+    profiles: ["monitoring"]
+    network_mode: host
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=127.0.0.1:9100
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.meminfo
+      - --collector.loadavg
+      - --collector.filesystem
+      - --collector.diskstats
+      - --collector.netdev
+      - --collector.pressure
+      - --collector.vmstat
+      - --collector.stat
+      - --collector.uname
+      - --collector.time
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|run|sys|snap|var/lib/docker/.+|var/snap/.+)($$|/)
+      - --collector.netdev.device-exclude=^(lo|docker.*|br-.*|veth.*)$$
+    volumes:
+      - /:/host:ro,rslave
+    restart: unless-stopped
+
+  # The database's size and connections, and the recorders' and feeds'
+  # freshness (docker/postgres-exporter/queries.yml). It signs in as a
+  # read-only role that can read seven tables and nothing else
+  # (scripts/monitoring/monitor-db-role.sh creates it and MONITOR_DB_PASSWORD).
+  postgres-exporter:
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.18.1
+    container_name: algotrading_postgres_exporter
+    profiles: ["monitoring"]
+    network_mode: host
+    environment:
+      DATA_SOURCE_URI: 127.0.0.1:${POSTGRES_PORT:-5432}/${POSTGRES_DB:-algotrading}?sslmode=disable
+      DATA_SOURCE_USER: openfno_monitor
+      DATA_SOURCE_PASS: ${MONITOR_DB_PASSWORD:-}
+    command:
+      - --web.listen-address=127.0.0.1:9187
+      - --extend.query-path=/etc/postgres-exporter/queries.yml
+      # Only the database size and per-database counters; the rest of the
+      # built-in collectors (per-table stats over thousands of chunks among
+      # them) would be heavy and unread.
+      - --disable-default-metrics
+      - --disable-settings-metrics
+      - --no-collector.locks
+      - --no-collector.replication
+      - --no-collector.replication_slot
+      - --no-collector.roles
+      - --no-collector.stat_bgwriter
+      - --no-collector.stat_progress_vacuum
+      - --no-collector.stat_user_tables
+      - --no-collector.statio_user_tables
+      - --no-collector.wal
+    volumes:
+      - ./docker/postgres-exporter/queries.yml:/etc/postgres-exporter/queries.yml:ro
     restart: unless-stopped
 
   # Optional Redis GUI. Not started by default:
