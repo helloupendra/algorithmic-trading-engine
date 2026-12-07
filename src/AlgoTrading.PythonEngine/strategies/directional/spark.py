@@ -1,7 +1,24 @@
 """
 strategies/directional/spark.py
 
-Spark: the 09:20 range break on NIFTY, after a narrow day, entered a little beyond the range, with a trailing stop.
+Spark has two entry modes on NIFTY's 5-minute candles.
+
+`entry_mode: hh_ll` (the default since 2 Dec 2026): before 10:00, every higher high and every lower low.
+
+  - From 09:20, each candle is compared with the candle before it (09:20 with 09:15, 09:25 with 09:20, ...). The
+    moment NIFTY trades above the previous candle's high (a higher high) it buys the ATM call; the moment it trades
+    below the previous candle's low (a lower low), the ATM put. A wick is enough; the candle need not close there.
+  - One position at a time. A break against the position closes it and buys the other side (stop and reverse); a
+    break on the position's own side does nothing.
+  - No new entry at or after `entry_until` (10:00). A position still open then exits at the next break against it,
+    with no reverse (`late_exit: break`), or on Spark's trail (`late_exit: trail`); what is still open is sold at
+    15:15. `break_of: swing` breaks the highest high since the last lower-low candle and the lowest low since the
+    last higher-high candle instead of the previous candle. No day filter unless `max_prev_range` is set.
+  - Live reads every tick of the spot against the closed candles before it; a replay reads each closed candle's high
+    and low against the one before it.
+
+`entry_mode: range`: the 09:20 range break of 30 Nov 2026, after a narrow day, entered a little beyond the range, with a
+trailing stop. `{"entry_mode": "range", "max_prev_range": 0.8}` is that rule exactly:
 
   - The range is the 09:20 and 09:25 five-minute candles together: the higher high and the lower low.
   - The day filter: it trades only when yesterday's range (high - low) is at most `max_prev_range` (0.8) x ADR10,
@@ -18,9 +35,10 @@ Spark: the 09:20 range break on NIFTY, after a narrow day, entered a little beyo
     says so in the run's log and does not trade that day.
 
 The first version of 29 Nov 2026 (no day filter, a plain wick through the range, the stop at the other side) is
-max_prev_range=0, entry_offset_adr=0, stop=range. It failed its check on 2020-25. The defaults are the rule the Spark
-research of 30 Nov kept: chosen on NIFTY 2020-23, then checked on NIFTY 2024-26, BANKNIFTY and SENSEX, all in simple
-P&L before costs. It runs on paper.
+entry_mode=range, max_prev_range=0, entry_offset_adr=0, stop=range. It failed its check on 2020-25. The range rule is
+the one the Spark research of 30 Nov kept: chosen on NIFTY 2020-23, then checked on NIFTY 2024-26, BANKNIFTY and
+SENSEX, all in simple P&L before costs. The higher-high / lower-low mode is the owner's rule of 2 Dec 2026. Spark runs
+on paper.
 """
 
 from __future__ import annotations
@@ -37,9 +55,15 @@ BAR_MINUTES = 5
 RANGE_BARS = ("09:20", "09:25")
 FIRST_BAR = "09:15"
 FIRST_ENTRY = "09:30"
+# hh_ll: the first candle compared with the one before it.
+FIRST_BREAK = "09:20"
 SESSION_LAST = "15:25"
+MODES = ("hh_ll", "range")
+BREAKS = ("candle", "swing")
+LATE_EXITS = ("break", "trail")
 STOPS = ("range", "trail")
 DAY_FILTERS = ("off", "0920", "0925", "either")
+OPTION = {"BUY": "call", "SELL": "put"}
 # ADR10: the mean high - low of the last ten complete sessions before today.
 ADR_DAYS = 10
 SESSION_CANDLES = 75
@@ -88,40 +112,58 @@ def _candle_of(hhmm: str) -> str:
     return f"{hhmm[:3]}{minute - minute % BAR_MINUTES:02d}"
 
 
+def _candle_before(hhmm: str) -> str:
+    """The start (HH:MM) of the 5-minute candle before the one starting at hhmm."""
+    t = int(hhmm[:2]) * 60 + int(hhmm[3:5]) - BAR_MINUTES
+    return f"{t // 60:02d}:{t % 60:02d}"
+
+
 class SparkStrategy(BaseStrategy):
-    """Buys the side NIFTY breaks out of the 09:20-09:30 range after a narrow day; the stop trails one range width."""
+    """Before 10:00 buys the side of every higher high / lower low on NIFTY, or (range mode) the 09:20 range break."""
 
     name = "Spark"
     requires_position_sync = True
     description = (
-        "The 09:20 range break on 5-minute NIFTY candles. The 09:20 and 09:25 candles together make the morning "
-        "range. It trades only after a narrow day: yesterday's range at most 0.8 x ADR10 (the mean range of the 10 "
-        "sessions before). From 09:30, the first time NIFTY trades 0.15 x ADR10 above the range it buys the ATM "
-        "call, as far below it the ATM put; one trade a day. The stop is on NIFTY: it starts at the range's other "
-        "side and trails NIFTY's best price one range width behind. There is no target, and what is open is sold "
-        "at 15:15. The first version (no filter, a plain wick, the stop at the other side) is max_prev_range=0, "
-        "entry_offset_adr=0, stop=range. Research in simple P&L before costs; it runs on paper."
+        "Higher highs and lower lows on 5-minute NIFTY candles, before 10:00. From 09:20 each candle is compared "
+        "with the one before it: the moment NIFTY trades above the previous candle's high it buys the ATM call, "
+        "below the previous candle's low the ATM put. One position at a time: a break against it closes it and buys "
+        "the other side; a break on its own side does nothing. No new entry from 10:00; a position still open exits "
+        "at the next break against it, with no reverse, or at 15:15. No day filter and no offset. "
+        "entry_mode=range max_prev_range=0.8 is the 09:20 range rule of 30 Nov (after a narrow day, 0.15 x ADR10 "
+        "beyond the 09:20-09:30 range, a one-width trail, one trade a day). Research in simple P&L before costs; "
+        "it runs on paper."
     )
     category = "Directional"
-    legs_summary = ("Buy CE ATM when NIFTY trades 0.15 x ADR10 above the 09:20-09:30 range, or Buy PE ATM as far "
-                    "below it (itm_steps); one trade a day, only after a narrow day")
+    legs_summary = ("Buy CE ATM when NIFTY trades above the previous 5-minute candle's high, Buy PE ATM below its "
+                    "low; stop and reverse before 10:00, one position at a time (itm_steps)")
     default_lots = 1
     default_params: Dict[str, Any] = {
+        # "hh_ll": every higher high / lower low against the previous candle before entry_until, stop and reverse.
+        # "range": the 09:20 range break of 30 Nov, one trade a day (with max_prev_range 0.8, that rule exactly).
+        "entry_mode": "hh_ll",
         # Strikes in the money for the option bought; 0 is ATM.
         "itm_steps": 0,
-        # The day filter: trade only when yesterday's range (high - low) is at most this many times ADR10, the mean
-        # range of the 10 sessions before today. 0 turns it off.
-        "max_prev_range": 0.8,
-        # How far beyond the range the break must reach, in ADR10: the call at range high + this x ADR10, the put at
-        # range low - this x ADR10. 0 is the plain wick through the range.
+        # The day filter, in both modes: trade only when yesterday's range (high - low) is at most this many times
+        # ADR10, the mean range of the 10 sessions before today. 0 turns it off.
+        "max_prev_range": 0,
+        # hh_ll: no new entry at or after this time.
+        "entry_until": "10:00",
+        # hh_ll: what the break is of. "candle": the previous candle's high / low. "swing": the highest high since the
+        # last lower-low candle / the lowest low since the last higher-high candle (since 09:15 before either).
+        "break_of": "candle",
+        # hh_ll: how a position still open at entry_until exits. "break": the next break against it, with no reverse.
+        # "trail": one 09:20-09:30 range width behind NIFTY's best price since the entry, from entry_until.
+        "late_exit": "break",
+        # range: how far beyond the range the break must reach, in ADR10: the call at range high + this x ADR10, the
+        # put at range low - this x ADR10. 0 is the plain wick through the range.
         "entry_offset_adr": 0.15,
-        # "trail": the stop starts at the range's other side and follows NIFTY's best price since the entry level,
-        # one range width behind, never back. "range": it stays at the range's other side.
+        # range: "trail": the stop starts at the range's other side and follows NIFTY's best price since the entry
+        # level, one range width behind, never back. "range": it stays at the range's other side.
         "stop": "trail",
-        # Trade only some days: "0920" when the 09:20 candle closed outside the 09:15 candle, "0925" when the 09:25
-        # candle closed outside the 09:20 candle, "either" for both. Off: neither held up on 2020-25.
+        # range: trade only some days: "0920" when the 09:20 candle closed outside the 09:15 candle, "0925" when the
+        # 09:25 candle closed outside the 09:20 candle, "either" for both. Off: neither held up on 2020-25.
         "day_filter": "off",
-        # No new entry after this time.
+        # range: no new entry after this time.
         "last_entry": "15:10",
         # What is still open is sold at this time.
         "square_off_ist": "15:15",
@@ -134,6 +176,15 @@ class SparkStrategy(BaseStrategy):
         params = dict(params or {})
         p = {**self.default_params, **{k: v for k, v in params.items() if k in self.default_params}}
         self.params = {**params, **p}
+        self.entry_mode = str(p["entry_mode"]).strip().lower()
+        if self.entry_mode not in MODES:
+            raise ValueError(f"entry_mode must be one of {', '.join(MODES)}")
+        self.break_of = str(p["break_of"]).strip().lower()
+        if self.break_of not in BREAKS:
+            raise ValueError(f"break_of must be one of {', '.join(BREAKS)}")
+        self.late_exit = str(p["late_exit"]).strip().lower()
+        if self.late_exit not in LATE_EXITS:
+            raise ValueError(f"late_exit must be one of {', '.join(LATE_EXITS)}")
         try:
             self.itm_steps = int(p["itm_steps"])
         except (TypeError, ValueError) as ex:
@@ -146,8 +197,8 @@ class SparkStrategy(BaseStrategy):
             raise ValueError("max_prev_range must be from 0 (off) to 5")
         if not 0 <= self.entry_offset <= 1:
             raise ValueError("entry_offset_adr must be from 0 (the plain wick) to 1")
-        # The first version reads today's candles only; the filter and the offset need the sessions before.
-        self.needs_history = self.max_prev_range > 0 or self.entry_offset > 0
+        # The first version and hh_ll read today's candles only; the filter and the offset need the sessions before.
+        self.needs_history = self.max_prev_range > 0 or (self.entry_mode == "range" and self.entry_offset > 0)
         self.stop_kind = str(p["stop"]).strip().lower()
         if self.stop_kind not in STOPS:
             raise ValueError(f"stop must be one of {', '.join(STOPS)}")
@@ -158,6 +209,9 @@ class SparkStrategy(BaseStrategy):
         self.square_off = _hhmm(p["square_off_ist"], "square_off_ist")
         if not FIRST_ENTRY <= self.last_entry < self.square_off:
             raise ValueError(f"last_entry must be from {FIRST_ENTRY} and before square_off_ist")
+        self.entry_until = _hhmm(p["entry_until"], "entry_until")
+        if not FIRST_BREAK < self.entry_until <= self.square_off:
+            raise ValueError(f"entry_until must be after {FIRST_BREAK} and at most square_off_ist")
         self.lots = self.lots_from(params, self.default_lots)
 
     def get_data_requirements(self=None) -> List[DataRequirement]:
@@ -182,9 +236,14 @@ class SparkStrategy(BaseStrategy):
             "history": {},          # past sessions from the candles: date -> [high, low, candles]
             "history_upto": None,   # the newest candle folded into history
             "range": None,          # {"high", "low", "width", "up", "down", ...} once 09:30 has come
-            "traded": False,        # one trade a day
-            "position": None,       # {"group_id", "direction", "symbol", "stop", "best", "seen", "stop_at"}
-            "seen": None,           # the last closed candle (HH:MM) read for an entry
+            "traded": False,        # range: one trade a day
+            # range: {"group_id", "direction", "symbol", "stop", "best", "seen", "stop_at"}
+            # hh_ll: {"group_id", "direction", "symbol", "level", "best", "stop"}
+            "position": None,
+            "seen": None,           # the last closed candle (HH:MM) read for an entry; live hh_ll: its first look
+            "trades": 0,            # hh_ll: entries today
+            "flips": 0,             # hh_ll: of them, reversals of an open position
+            "halted": False,        # hh_ll: the run closed Spark's position itself; no new entry today
             "opened": 0,
             "skipped": {},
         }
@@ -247,7 +306,10 @@ class SparkStrategy(BaseStrategy):
     def _day_rule(self, state: Dict[str, Any], today: str) -> Dict[str, Any]:
         """Whether today is a trading day for Spark, from the sessions before it, with a note for the log."""
         if not self.needs_history:
-            return {"trade": True, "adr10": None, "note": "no day filter and no entry offset: the plain range break"}
+            note = ("no day filter and no entry offset: the plain range break" if self.entry_mode == "range" else
+                    f"no day filter: every higher high and lower low against the {self._break_words()} before "
+                    f"{self.entry_until}")
+            return {"trade": True, "adr10": None, "note": note}
         history = state.get("history") or {}
         past = sorted(d for d in history if d < today)
         full = [d for d in past if history[d][2] >= FULL_SESSION_CANDLES][-ADR_DAYS:]
@@ -260,8 +322,11 @@ class SparkStrategy(BaseStrategy):
             return {"trade": False, "skip": "no_history", "adr10": None,
                     "note": f"ADR10 from the warm-up is {adr:g}; not trading today rather than trading blind"}
         out: Dict[str, Any] = {"adr10": adr, "offset": self.entry_offset * adr}
-        levels = (f"; the break must reach {self.entry_offset:g} x ADR10 = {self.entry_offset * adr:.2f} points "
-                  f"beyond the range" if self.entry_offset else "; a wick through the range is the break")
+        if self.entry_mode == "hh_ll":
+            levels = f"; every higher high and lower low against the {self._break_words()} before {self.entry_until}"
+        else:
+            levels = (f"; the break must reach {self.entry_offset:g} x ADR10 = {self.entry_offset * adr:.2f} points "
+                      f"beyond the range" if self.entry_offset else "; a wick through the range is the break")
         if not self.max_prev_range:
             return {**out, "trade": True, "note": f"ADR10 {adr:.2f}, no day filter{levels}"}
         yesterday = past[-1]
@@ -307,23 +372,34 @@ class SparkStrategy(BaseStrategy):
         today = now.date().isoformat()
         if state["today"] != today or state.get("day") is None:
             if state["today"] != today:
-                state.update(today=today, range=None, traded=False, seen=None)
+                state.update(today=today, range=None, traded=False, seen=None, trades=0, flips=0, halted=False)
             state["day"] = self._day_rule(state, today)
             if not state["day"]["trade"]:
                 self._skip(state, state["day"]["skip"])
             if inp.mode != "OfflineReplay":
-                print(f"[{self.name}] {inp.underlying or 'NIFTY'} {today}: {state['day']['note']}", flush=True)
-        self._sync(state, inp)
+                self._say(inp, today, state["day"]["note"])
+        hhmm = now.strftime("%H:%M")
+        self._sync(state, inp, hhmm)
         bars = self._today(inp, now)
         if state["range"] is None or "up" not in state["range"]:
             state["range"] = self._range(bars, state["day"])
-        hhmm = now.strftime("%H:%M")
         spot = float(inp.spot_price) if inp.spot_price and inp.mode != "OfflineReplay" else None
-        if state["position"] is not None:
-            return self._manage(state, inp, bars, hhmm, spot)
-        return self._enter(state, inp, bars, hhmm, spot)
+        if self.entry_mode == "hh_ll":
+            signals = self._hh_ll(state, inp, bars, hhmm, spot)
+        elif state["position"] is not None:
+            signals = self._manage(state, inp, bars, hhmm, spot)
+        else:
+            signals = self._enter(state, inp, bars, hhmm, spot)
+        if inp.mode != "OfflineReplay":
+            for sig in signals:
+                self._say(inp, f"{today} {hhmm}", f"{sig.signal_type} {sig.reason}")
+        return signals
 
-    def _sync(self, state: Dict[str, Any], inp: StrategyInput) -> None:
+    def _say(self, inp: StrategyInput, when: str, what: str) -> None:
+        """One line in the run's log."""
+        print(f"[{self.name}] {inp.underlying or 'NIFTY'} {when}: {what}", flush=True)
+
+    def _sync(self, state: Dict[str, Any], inp: StrategyInput, hhmm: str) -> None:
         """A position the run closed (its stop-loss, the platform's square-off) frees the strategy."""
         position = state["position"]
         if position is None:
@@ -331,6 +407,12 @@ class SparkStrategy(BaseStrategy):
         open_groups = (inp.metadata or {}).get("open_groups")
         if open_groups is not None and position["group_id"] not in open_groups:
             state["position"] = None
+            if self.entry_mode == "hh_ll" and not state.get("halted"):
+                # Its own breaks would buy straight back what the run's rules just sold.
+                state["halted"] = True
+                if inp.mode != "OfflineReplay":
+                    self._say(inp, f"{state['today']} {hhmm}", f"the run closed the {OPTION[position['direction']]} "
+                                                                 f"({position['group_id']}) itself; no new entry today")
 
     def _enter(self, state: Dict[str, Any], inp: StrategyInput, bars: List[Tuple[str, BarFrame]], hhmm: str,
                spot: Optional[float]) -> List[StrategySignal]:
@@ -459,3 +541,161 @@ class SparkStrategy(BaseStrategy):
             legs=[{"symbol": position["symbol"], "side": "SELL", "quantity": self.lots}],
             metadata={"group_id": position["group_id"]},
         )]
+
+    # ---------------------------------------------------------------- hh_ll --
+    def _break_words(self) -> str:
+        return "previous candle" if self.break_of == "candle" else "swing high and low"
+
+    def _levels(self, before: List[Tuple[str, BarFrame]]) -> Dict[str, Any]:
+        """The high and the low a candle breaks, from today's closed candles before it (oldest first)."""
+        if self.break_of == "candle":
+            t, prev = before[-1]
+            return {"up": float(prev.high), "down": float(prev.low),
+                    "up_words": f"the {t} candle's high {_pts(prev.high)}",
+                    "down_words": f"the {t} candle's low {_pts(prev.low)}"}
+        # swing: the highest high since the last lower-low candle, the lowest low since the last higher-high candle.
+        hh_from = ll_from = 0
+        for n in range(1, len(before)):
+            if before[n][1].high > before[n - 1][1].high:
+                ll_from = n
+            if before[n][1].low < before[n - 1][1].low:
+                hh_from = n
+        up = max(float(b.high) for _, b in before[hh_from:])
+        down = min(float(b.low) for _, b in before[ll_from:])
+        return {"up": up, "down": down,
+                "up_words": f"{_pts(up)}, the highest high since {before[hh_from][0]}",
+                "down_words": f"{_pts(down)}, the lowest low since {before[ll_from][0]}"}
+
+    def _levels_for(self, bars: List[Tuple[str, BarFrame]], candle: str) -> Optional[Dict[str, Any]]:
+        """The levels for the candle starting at `candle`; None while the candle just before it is not there."""
+        before = [(t, b) for t, b in bars if t < candle]
+        if not before or before[-1][0] != _candle_before(candle):
+            return None
+        return self._levels(before)
+
+    def _hh_ll(self, state: Dict[str, Any], inp: StrategyInput, bars: List[Tuple[str, BarFrame]], hhmm: str,
+               spot: Optional[float]) -> List[StrategySignal]:
+        """Every higher high and lower low before entry_until, stop and reverse; then the late exit and 15:15."""
+        if state["position"] is not None and hhmm >= self.square_off:
+            return self._close(state, inp, f"Spark: {self.square_off} square-off")
+        if hhmm < FIRST_BREAK:
+            return []
+        if inp.mode != "OfflineReplay":
+            if spot is None:
+                return []
+            if state["seen"] is None:
+                self._late_start(state, inp, bars, hhmm)
+            # Live reads ticks only. A closed candle cannot say whether its high came before its low, and here every
+            # break can flip the position.
+            moves = [(hhmm, _candle_of(hhmm), spot, spot, spot, f"NIFTY {_pts(spot)}")]
+        else:
+            moves = []
+            for t, b in bars:
+                if t < FIRST_BREAK or (state["seen"] is not None and t <= state["seen"]):
+                    continue
+                state["seen"] = t
+                moves.append((t, t, float(b.low), float(b.high), float(b.close), f"the {t} candle"))
+        out: List[StrategySignal] = []
+        for at, candle, low, high, close, how in moves:
+            levels = self._levels_for(bars, candle)
+            if levels is not None:
+                out += self._hh_ll_move(state, inp, at, low, high, close, how, levels)
+        return out
+
+    def _late_start(self, state: Dict[str, Any], inp: StrategyInput, bars: List[Tuple[str, BarFrame]],
+                    hhmm: str) -> None:
+        """The first look of a live run: a break in a candle that closed before it started has gone."""
+        state["seen"] = hhmm
+        if hhmm >= self.entry_until or not state["day"]["trade"]:
+            return
+        gone = []
+        for t, b in bars:
+            levels = self._levels_for(bars, t) if t >= FIRST_BREAK else None
+            if levels is not None and (b.high > levels["up"] or b.low < levels["down"]):
+                gone.append(t)
+        if gone:
+            self._skip(state, "started_after_the_break")
+            self._say(inp, f"{state['today']} {hhmm}", f"the run started after the break(s) in the {', '.join(gone)} "
+                                                        f"candle(s), which it cannot trade now; it takes the next one")
+
+    def _hh_ll_move(self, state: Dict[str, Any], inp: StrategyInput, at: str, low: float, high: float, close: float,
+                    how: str, levels: Dict[str, Any]) -> List[StrategySignal]:
+        """One price (live, a tick) or one closed candle (a replay) against the levels."""
+        position = state["position"]
+        held = position["direction"] if position else None
+        window = at < self.entry_until
+        if position is not None and self.late_exit == "trail":
+            out = self._hh_ll_trail(state, inp, position, low, high, how, window)
+            if out:
+                return out
+        up, down = high > levels["up"], low < levels["down"]
+        if not (up or down):
+            return []
+        if not window:
+            # From entry_until: a break against the position sells it, and nothing is bought.
+            if self.late_exit == "break" and ((held == "BUY" and down) or (held == "SELL" and up)):
+                buy = held == "BUY"
+                return self._close(state, inp, (
+                    f"Spark: {how} broke {'below ' + levels['down_words'] if buy else 'above ' + levels['up_words']}, "
+                    f"a {'lower low' if buy else 'higher high'} after {self.entry_until}: selling the {OPTION[held]}; "
+                    f"no new entry from {self.entry_until}"))
+            return []
+        # A replayed candle through both levels counts for the side its close is nearer to.
+        side = (("BUY" if close - levels["up"] > levels["down"] - close else "SELL") if up and down
+                else "BUY" if up else "SELL")
+        if side == held or state.get("halted") or not state["day"]["trade"]:
+            return []
+        buy = side == "BUY"
+        contract = (inp.contracts or {}).get("buy_ce" if buy else "buy_pe")
+        if (contract is None or not contract.symbol or contract.option_type.upper() != ("CE" if buy else "PE")
+                or str(contract.expiry_date)[:10] < state["today"]):
+            self._skip(state, "no_contract")
+            return []
+        level = levels["up"] if buy else levels["down"]
+        words = (f"{how} broke {'above ' + levels['up_words'] if buy else 'below ' + levels['down_words']}, "
+                 f"a {'higher high' if buy else 'lower low'}")
+        out: List[StrategySignal] = []
+        if position is not None:
+            out += self._close(state, inp, f"Spark: {words}: selling the {OPTION[held]} to buy the {OPTION[side]}")
+            state["flips"] = state.get("flips", 0) + 1
+        state["traded"] = True
+        state["trades"] = state.get("trades", 0) + 1
+        state["opened"] += 1
+        group_id = f"SPK_{str(inp.timestamp_utc).replace(':', '').replace('-', '')[:15]}_{state['opened']:03d}"
+        # late_exit trail: one range width behind the entry level until NIFTY does better (unknown before 09:30).
+        width = (state["range"] or {}).get("width", 0)
+        state["position"] = {"group_id": group_id, "direction": side, "symbol": contract.symbol, "level": level,
+                             "best": level, "stop": (level - width if buy else level + width) if width > 0 else None}
+        day = state["day"]
+        context = {"entry_mode": "hh_ll", "break_of": self.break_of, "break_level": round(level, 2),
+                   "level_high": round(levels["up"], 2), "level_low": round(levels["down"], 2),
+                   "trade_of_day": state["trades"], "reversed_from": OPTION.get(held), "entry_until": self.entry_until,
+                   "late_exit": self.late_exit, "max_prev_range": self.max_prev_range,
+                   "adr10": round(day["adr10"], 2) if day.get("adr10") else None,
+                   "prev_range": round(day["prev_range"], 2) if day.get("prev_range") is not None else None,
+                   "prev_range_adr": round(day["ratio"], 3) if day.get("ratio") is not None else None}
+        tail = f"trade {state['trades']} today" + (f", reversed from the {OPTION[held]}" if held else "")
+        out.append(StrategySignal(
+            strategy_name=self.name,
+            signal_type="OPEN_GROUP",
+            timestamp_utc=inp.timestamp_utc,
+            reason=f"Spark: {words}: buying the {OPTION[side]} ({tail})",
+            legs=[{"symbol": contract.symbol, "side": "BUY", "quantity": self.lots}],
+            metadata={"group_id": group_id, "direction": side, "spark": context},
+        ))
+        return out
+
+    def _hh_ll_trail(self, state: Dict[str, Any], inp: StrategyInput, position: Dict[str, Any], low: float,
+                     high: float, how: str, window: bool) -> List[StrategySignal]:
+        """late_exit trail: from entry_until, one 09:20-09:30 range width behind NIFTY's best price since the entry."""
+        buy = position["direction"] == "BUY"
+        stop = position.get("stop")
+        if not window and stop is not None and ((buy and low < stop) or (not buy and high > stop)):
+            return self._close(state, inp, f"Spark: {how} crossed the trailing stop {_pts(stop)}, one range width "
+                                           f"behind NIFTY's best price {_pts(position['best'])} since the entry")
+        position["best"] = max(position["best"], high) if buy else min(position["best"], low)
+        rng = state["range"]
+        if rng and rng.get("width", 0) > 0:
+            trail = position["best"] - rng["width"] if buy else position["best"] + rng["width"]
+            position["stop"] = trail if stop is None else max(stop, trail) if buy else min(stop, trail)
+        return []

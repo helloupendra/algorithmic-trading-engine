@@ -72,6 +72,17 @@
 # is unchanged. Its run reads ADR10 from the warm-up and writes the day's
 # decision in its log; without the history it does not trade that day. The
 # first version is max_prev_range=0 entry_offset_adr=0 stop=range.
+#
+# 2026-12-02, on the owner's word ("10 baje se phle higher high and lower low
+# jab bhi tutey toh us side trade lena hai"): Spark's default is now the
+# higher high / lower low mode. Before 10:00 it buys the call when NIFTY trades
+# above the previous 5-minute candle's high and the put below its low, one
+# position at a time, reversing on a break against it; from 10:00 it only sells
+# on the next break against the position, or at 15:15. The line below is
+# unchanged, so it runs the new mode. In the 2020-26 replay the new mode lost
+# (-Rs 1,00,230 in 2020-23, -Rs 1,90,236 in 2024-26) where the range rule made
+# +Rs 1,46,998 and +Rs 1,61,661; it is on paper to be watched. The range rule is
+# entry_mode=range max_prev_range=0.8.
 
 accounts: admin
 
