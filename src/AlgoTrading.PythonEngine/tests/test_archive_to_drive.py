@@ -285,6 +285,32 @@ class DumpLeavesArchivedDaysTests(unittest.TestCase):
             self.assertEqual(2, ad.main(["--first-unarchived", CHAIN]))
         self.assertEqual("", out.getvalue())
 
+    def test_old_and_grown_days_of_the_stock_option_bars_are_archived_and_a_shrunk_one_is_left(self):
+        # The stock backfill fills 2021 after Dec 2026 is archived, and stops a window
+        # part-way at times: the archive takes the old day, takes the grown day again,
+        # and keeps Drive's fuller copy of a day that lost rows.
+        bars = "option_contract_bars"
+        self.assertIn(bars, ad.RECOUNT_TABLES)
+        in_db = {"2021-12-09": 900_000, "2021-12-10": 1_100_000, "2021-12-13": 500, "2026-12-07": 3_700_000, "2026-12-08": 0}
+        entries = [entry("2021-12-10", rows=600_000, table=bars), entry("2021-12-13", rows=900, table=bars),
+                   entry("2026-12-07", rows=3_700_000, table=bars)]
+        self.assertEqual([date(2021, 12, 9), date(2021, 12, 10)], ad.days_to_archive(in_db, entries, bars))
+
+    def test_a_run_archives_the_recounted_days_of_the_stock_option_bars(self):
+        archived = []
+        now_rows = {"2021-12-09": 900_000, "2026-12-07": 3_700_000}
+        entries = [entry("2026-12-07", rows=3_700_000, table="option_contract_bars")]
+        with mock.patch.object(ad, "rclone", return_value=mock.Mock(returncode=0, stderr="", stdout="")), \
+                mock.patch.object(ad, "read_manifest", return_value=entries), \
+                mock.patch.object(ad, "rows_by_day", side_effect=lambda t, c, before: now_rows if t == "option_contract_bars" else {}), \
+                mock.patch.object(ad, "days_with_rows", return_value=[]), \
+                mock.patch.object(ad, "archive_one", side_effect=lambda t, c, d, dry: archived.append((t, d)) or None), \
+                mock.patch.object(ad, "retire_market_ticks"), \
+                mock.patch.object(ad, "MANIFEST", mock.Mock(exists=lambda: False)), \
+                mock.patch.object(ad, "say"):
+            self.assertEqual(0, ad.main([]))
+        self.assertEqual([("option_contract_bars", date(2021, 12, 9))], archived)
+
     def test_a_table_the_archive_does_not_hold_is_refused(self):
         with mock.patch("sys.stderr", new_callable=io.StringIO), self.assertRaises(SystemExit):
             ad.main(["--first-unarchived", "option_history_bars"])

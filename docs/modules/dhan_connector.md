@@ -2418,6 +2418,10 @@ from December 2021 to August 2026.
 
 ### When it runs, and how much of the quota it takes
 
+- **Not while the morning archive reads.** Every day from 05:45 to 07:30 IST
+  nothing is written, so the Drive archive (06:00) and the database backup
+  after it see each day as it stays. A window cut at 05:45 is finished after
+  07:30, and its day is archived again the next morning.
 - **Never in market hours.** On a trading day no request goes out from 08:30
   IST (or 45 minutes before the session opens, if earlier) until 16:00 IST (or
   15 minutes after the session closes, if later). Weekends and holidays run all
@@ -2452,10 +2456,16 @@ from December 2021 to August 2026.
   before compression is about 250 MB.
 - **The real numbers.** `estimate.requestsPerWindow` is measured from the
   windows done, and `estimate.finishesAroundIst` follows from it.
-- **Drive.** The 06:00 archive copies every day of `option_contract_bars` not
-  yet on Drive, so it also takes the backfilled days: about 28 a night at the
-  default share, roughly 20–30 MB of gzipped CSV each. The candles stay in the
-  database backup.
+- **Drive.** Each morning the 06:00 archive counts every day of
+  `option_contract_bars` (`ARCHIVE_RECOUNT_TABLES`). It copies each day not on
+  Drive yet, and each day that has gained rows since its copy: about 28
+  backfilled days a night at the default share, roughly 20–30 MB of gzipped CSV
+  each. Without that, the archive would look only at days after its newest
+  copy, and the database backup, which leaves to the archive only the days
+  whose rows still equal their copy, would carry every backfilled day each
+  morning.
+- **The database backup.** The candles stay in it: about 100 million rows more,
+  an estimated 2–3 GB more in each morning's dump (30 are kept on Drive).
 
 ### Endpoints (admin only)
 
@@ -2478,6 +2488,7 @@ On the desk: `cd /home/ubuntu/algorithmic-trading-engine && . scripts/lib/desk-c
 | `Dhan:StockBackfill:Candles` | true | The stocks' own minutes, before the options. |
 | `Dhan:StockBackfill:Years` | 5 | Dhan keeps five. |
 | `Dhan:StockBackfill:QuietFromIst`, `QuietUntilIst` | 08:30, 16:00 | No requests between them on a trading day. |
+| `Dhan:StockBackfill:ArchiveQuietFromIst`, `ArchiveQuietUntilIst` | 05:45, 07:30 | No requests between them on any day: the Drive archive and the database backup. |
 | `Dhan:StockBackfill:Lanes` | 2 | Units side by side; each request still waits its turn at the gate. |
 
 ### What the API log says

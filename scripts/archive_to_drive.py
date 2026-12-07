@@ -127,6 +127,16 @@ HYPERTABLES = {"live_ticks", "market_ticks", "option_chain_snapshots", "dhan_dep
 #: straddle and IV history, a run's equity curve); compressed they are small.
 DROP_TABLES = [t.strip() for t in os.environ.get("ARCHIVE_DROP_TABLES", "live_ticks,market_ticks").split(",") if t.strip()]
 
+#: Tables whose older days can still fill in after the newest is archived: the
+#: Dhan stock backfill (from 7 Dec 2026) writes five years of expired stock
+#: options into option_contract_bars, oldest first, while the evening pull keeps
+#: writing each new day. For these, every closed day with rows is counted each
+#: run: a day not archived yet is archived, and a day that has gained rows since
+#: its archive is archived again. The database backup leaves a day to this
+#: archive only while its rows equal the archived ones, so without this one late
+#: day would keep it, and every day after it, in each morning's backup.
+RECOUNT_TABLES = [t.strip() for t in os.environ.get("ARCHIVE_RECOUNT_TABLES", "option_contract_bars").split(",") if t.strip()]
+
 
 # ------------------------------------------------------------------- pure --
 
@@ -207,6 +217,21 @@ def archived_days(entries: Iterable[dict], table: str, on_drive: Dict[str, int],
         if rows == 0 or on_drive.get(day) == int(e.get("bytes") or 0):
             days.add(day)
     return days
+
+
+def days_to_archive(in_db: Dict[str, int], entries: Iterable[dict], table: str) -> List[date]:
+    """
+    For a table in RECOUNT_TABLES: the closed days with rows that are not archived,
+    or that hold more rows than their archive, oldest first. A day with fewer rows
+    than its archive is left alone: Drive keeps the fuller copy.
+    """
+    latest = verified_entries(entries, table)
+    out = []
+    for day, rows in sorted(in_db.items()):
+        entry = latest.get(day)
+        if rows > 0 and (entry is None or rows > int(entry.get("rows") or 0)):
+            out.append(date.fromisoformat(day))
+    return out
 
 
 def first_unarchived(days: Iterable[date], archived: set, today: date) -> date:
@@ -604,9 +629,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     else:
         days = None
 
-    done = verified_days(read_manifest())
+    entries = read_manifest()
+    done = verified_days(entries)
     work = []  # (day, table, column), oldest day first
     for table, column in TABLES.items():
+        if days is None and args.since is None and table in RECOUNT_TABLES:
+            work += [(day, table, column) for day in days_to_archive(rows_by_day(table, column, now.date()), entries, table)]
+            continue
         table_days = days if days is not None else days_with_rows(table, column, done.get(table, set()), args.since, now)
         work += [(day, table, column) for day in table_days if day.isoformat() not in done.get(table, set())]
     work.sort()
