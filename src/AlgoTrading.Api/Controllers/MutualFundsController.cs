@@ -16,20 +16,20 @@ namespace AlgoTrading.Api.Controllers;
 /// Mutual funds: AMFI's scheme master as we cleaned it, every scheme's daily
 /// NAV, and what is stored (coverage) before anything is picked (Phase 1);
 /// the fund report, the comparison and the report's written summary
-/// (Phase 2). See docs/modules/mutual_funds_module.md.
+/// (Phase 2); the fund explorer the console's Mutual funds section opens on.
+/// See docs/modules/mutual_funds_module.md.
 /// </summary>
 /// <remarks>
-/// The reads are for anyone holding the market-data grant, like the other
-/// market data; admins hold every grant. Running a sync, the history backfill,
-/// the report's jobs and the spot check against mfapi.in stay with admins:
-/// they spend the host's time and the sources' patience. Facts only: nothing
-/// here rates or recommends a fund; a category position is a rank by a stated
-/// return.
+/// The reads are for every signed-in person, with no grant: the Mutual funds
+/// section is in every account's console, a trader's and a view-only one's.
+/// Running a sync, the history backfill, the report's jobs and the spot check
+/// against mfapi.in stay with admins: they spend the host's time and the
+/// sources' patience. Facts only: nothing here rates or recommends a fund; a
+/// category position is a rank by a stated return.
 /// </remarks>
 [ApiController]
 [Route("api/[controller]")]
 [Authorize]
-[RequireModule(PlatformModules.MarketData)]
 public class MutualFundsController : ControllerBase
 {
     private readonly MutualFundQueries _queries;
@@ -40,12 +40,14 @@ public class MutualFundsController : ControllerBase
     private readonly MutualFundReports _reports;
     private readonly MutualFundBenchmarkSync _benchmarks;
     private readonly MutualFundSummaryWriter _summaries;
+    private readonly MutualFundExplorer _explorer;
     private readonly TimeProvider _time;
 
     public MutualFundsController(MutualFundQueries queries, MutualFundNavSync sync, MutualFundStatus status, IProcessSettingsStore settings,
         IMarketSessionService sessions, MutualFundReports reports, MutualFundBenchmarkSync benchmarks, MutualFundSummaryWriter summaries,
-        TimeProvider? time = null)
+        MutualFundExplorer explorer, TimeProvider? time = null)
     {
+        _explorer = explorer;
         _queries = queries;
         _sync = sync;
         _status = status;
@@ -84,6 +86,42 @@ public class MutualFundsController : ControllerBase
         if (take < 1 || take > MutualFundQueries.MaxTake)
             return BadRequest(new { message = $"take must be between 1 and {MutualFundQueries.MaxTake}." });
         return Ok(await _queries.SchemesAsync(search, plan, option, active, take, cancellationToken));
+    }
+
+    /// <summary>
+    /// The fund explorer: active growth and IDCW schemes whose name or AMC contains <paramref name="search"/> (or whose
+    /// code or ISIN it is), in one <paramref name="category"/> (a key from the answer's categories), one
+    /// <paramref name="plan"/> (direct, regular) and one <paramref name="option"/> (growth, idcw), sorted by
+    /// <paramref name="sort"/> (name, return1y, return3y, return5y, return10y, ter, volatility) in <paramref name="dir"/>
+    /// (asc, desc; a return runs highest first and the rest lowest first unless told otherwise). Schemes without the
+    /// figure come last. Past figures, from the nightly ranking; facts only.
+    /// </summary>
+    [HttpGet("explore")]
+    public async Task<ActionResult<MutualFundExploreResponse>> Explore([FromQuery] string? search, [FromQuery] string? category,
+        [FromQuery] string? plan, [FromQuery] string? option, [FromQuery] string? sort, [FromQuery] string? dir,
+        [FromQuery] int skip = 0, [FromQuery] int take = MutualFundExplorer.DefaultTake, CancellationToken cancellationToken = default)
+    {
+        string by = string.IsNullOrWhiteSpace(sort) ? "name" : sort.Trim().ToLowerInvariant();
+        if (!MutualFundExplorer.Sorts.Contains(by))
+            return BadRequest(new { message = $"sort is one of {string.Join(", ", MutualFundExplorer.Sorts)}." });
+        string? way = Key(dir);
+        if (way is not null and not "asc" and not "desc")
+            return BadRequest(new { message = "dir is asc or desc." });
+        string? planKey = Key(plan);
+        if (planKey is not null and not "direct" and not "regular")
+            return BadRequest(new { message = "plan is direct or regular." });
+        string? optionKey = Key(option);
+        if (optionKey is not null and not "growth" and not "idcw")
+            return BadRequest(new { message = "option is growth or idcw." });
+        if (skip < 0) return BadRequest(new { message = "skip cannot be negative." });
+        if (take < 1 || take > MutualFundExplorer.MaxTake)
+            return BadRequest(new { message = $"take must be between 1 and {MutualFundExplorer.MaxTake}." });
+
+        // A return reads highest first, a cost or a swing lowest first, unless the reader turns it round.
+        bool descending = way is null ? by.StartsWith("return", StringComparison.Ordinal) : way == "desc";
+        var query = new MutualFundExplorer.Query(search, string.IsNullOrWhiteSpace(category) ? null : category.Trim(), planKey, optionKey,
+            by, descending, skip, take);
+        return Ok(await _explorer.ExploreAsync(query, cancellationToken));
     }
 
     /// <summary>One scheme's NAVs, oldest first, between two IST dates (yyyy-MM-dd; either may be left out).</summary>
@@ -293,6 +331,8 @@ public class MutualFundsController : ControllerBase
             Backfill = await _queries.BackfillAsync(cancellationToken),
         });
     }
+
+    private static string? Key(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim().ToLowerInvariant();
 
     private static bool TryDate(string? text, out DateOnly? date)
     {

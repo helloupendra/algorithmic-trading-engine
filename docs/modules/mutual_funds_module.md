@@ -162,13 +162,16 @@ The jobs' state is in `system_settings`, one small key each
 
 ## Endpoints
 
-The reads need the `market-data` grant (admins hold every grant). The rest are
-admin-only.
+The reads are open to every signed-in person, with no grant: the console's
+Mutual funds section is in every account, a trader's and a view-only one's
+(since 7 Dec 2026; before that they needed the `market-data` grant). The rest
+are admin-only.
 
 | | |
 | --- | --- |
 | `GET api/MutualFunds/coverage` | Schemes and active schemes by plan, option, category and AMC; NAV rows (TimescaleDB's estimate above 2 million), first and last date, the newest full NAV day, the day due and how many business days behind; the last sync; the backfill. The desk checkup reads it. |
 | `GET api/MutualFunds/schemes?search=&plan=&option=&active=&take=` | Name or AMC containing the text (any case), or the exact code or ISIN; active first. `take` up to 200. |
+| `GET api/MutualFunds/explore?search=&category=&plan=&option=&sort=&dir=&skip=&take=` | The fund explorer: active growth and IDCW schemes, searched (name, AMC, code or ISIN), filtered by category key, plan (`direct`, `regular`) and option (`growth`, `idcw`), sorted by `name`, `return1y`, `return3y`, `return5y`, `return10y`, `ter` or `volatility` (`dir` `asc` or `desc`; a return runs highest first, the rest lowest first), schemes without the figure last; `take` up to 100. With every category and its count, and notes on what the figures are. See [The fund explorer](#the-fund-explorer). |
 | `GET api/MutualFunds/{code}/nav?from=&to=` | One scheme's NAVs, oldest first; dates `yyyy-MM-dd`, either may be left out. |
 | `POST api/MutualFunds/sync` | Runs the daily sync now and answers with its result. Admin-only. |
 | `POST api/MutualFunds/backfill?from=&maxWindows=&restart=` | Starts or resumes the history backfill. Admin-only. |
@@ -434,6 +437,34 @@ without it.
 A view-only account (`Viewer`) is given a summary only when one is already
 kept; it never makes the desk ask a model, and otherwise reads that no summary
 has been written for this report yet.
+
+### The fund explorer
+
+`MutualFundExplorer` serves the console's explorer from the nightly ranking
+(`mf_scheme_stats`), so a request computes nothing: the active growth and IDCW
+schemes and the ranking are read into memory (about nine thousand rows) and
+kept for five minutes, and each request filters, sorts and pages that.
+
+Since 7 Dec 2026 the ranking also stores, per scheme:
+
+* the **10-year** trailing return, rank and peers, by the same rules as 1, 3
+  and 5 years;
+* the **volatility**: the report's figure (annualised volatility of daily NAV
+  returns over 3 years, or 1 when the history is shorter), from the last three
+  years of daily NAVs, read 250 schemes at a time so no read holds more than a
+  few hundred thousand rows;
+* the plan's **TER**: the report's match of AMFI's disclosure by the scheme's
+  name within 45 days of the NAV day, none when two TER schemes share the name.
+
+The columns arrive with migration `20261207173829_MutualFundExplorerFigures`
+and are blank until the ranking next runs (after 23:45 IST, or at once with
+`POST api/MutualFunds/analytics/stats`).
+
+An IDCW option shows no figures: its NAV falls by each payout, so its NAV
+change is not what a holder earned; the growth option of the same scheme shows
+them. AUM is not collected, so it is neither shown nor sortable. A sort is the
+reader's choice of column; a place among peers is a rank by a stated past
+return, never a rating.
 
 ### Checks
 

@@ -7,14 +7,17 @@ using Microsoft.Extensions.Logging;
 namespace AlgoTrading.Infrastructure.Services.MutualFunds;
 
 /// <summary>
-/// The nightly category ranking (<c>mf_scheme_stats</c>): each active growth-option scheme's 1, 3 and 5-year
-/// trailing returns to the newest full NAV day, and its place among its peers by each.
+/// The nightly category ranking (<c>mf_scheme_stats</c>): each active growth-option scheme's 1, 3, 5 and 10-year
+/// trailing returns to the newest full NAV day and its place among its peers by each, with the volatility and the
+/// TER the fund explorer sorts by.
 /// </summary>
 /// <remarks>
 /// <para>
-/// Light on purpose (the server is a 2-vCPU box shared with the live desk): it reads the NAVs of one day and of three
-/// eight-day ranges (each anniversary and the week after it), for every eligible scheme at once, so four reads of
-/// one chunk each, and computes in memory. It never reads a whole history.
+/// Light on purpose (the server is a 2-vCPU box shared with the live desk): it reads the NAVs of one day and of four
+/// eight-day ranges (each anniversary and the week after it), for every eligible scheme at once, and computes in
+/// memory. The volatility needs the last three years of daily NAVs, read <see cref="VolatilityChunk"/> schemes at a
+/// time, so no read holds more than a few hundred thousand rows; it never reads a whole history. It runs after
+/// 23:45 IST, with the other nightly jobs.
 /// </para>
 /// <para>
 /// The rules are the report's (<see cref="FundAnalytics.Trailing"/>): a period counts only when the stored history
@@ -22,10 +25,20 @@ namespace AlgoTrading.Infrastructure.Services.MutualFunds;
 /// Peers: same SEBI category and scheme type (<see cref="MutualFundCategories"/>), same plan, growth option, active,
 /// with a NAV on the day. Rank 1 is the highest return; equal returns share a rank.
 /// </para>
+/// <para>
+/// The volatility is the report's (<see cref="FundAnalytics.Volatility"/>); the TER is the report's match, by the
+/// scheme's name, of AMFI's disclosure within 45 days of the NAV day, and none when two TER schemes share the name.
+/// </para>
 /// </remarks>
 public sealed class MutualFundStatsJob
 {
-    public static readonly IReadOnlyList<int> Years = [1, 3, 5];
+    public static readonly IReadOnlyList<int> Years = [1, 3, 5, 10];
+
+    /// <summary>Schemes whose three years of daily NAVs are read together for the volatility.</summary>
+    public const int VolatilityChunk = 250;
+
+    /// <summary>How far back a TER may be in effect and still be the scheme's, in days (the report's window).</summary>
+    public const int TerDays = 45;
 
     private readonly TradingDbContext _db;
     private readonly ILogger<MutualFundStatsJob> _logger;
@@ -84,10 +97,10 @@ public sealed class MutualFundStatsJob
     {
         var schemes = await _db.MutualFundSchemes.AsNoTracking()
             .Where(s => s.IsActive && s.Option == "growth" && (s.Plan == "direct" || s.Plan == "regular") && s.LastNavDate >= asOf)
-            .Select(s => new { s.SchemeCode, s.Plan, s.Category, s.FirstNavDate })
+            .Select(s => new { s.SchemeCode, s.SchemeName, s.Plan, s.Category, s.FirstNavDate })
             .ToListAsync(ct);
         var eligible = schemes
-            .Select(s => (s.SchemeCode, s.Plan, s.FirstNavDate, Peer: MutualFundCategories.Parse(s.Category).PeerKey))
+            .Select(s => (s.SchemeCode, s.SchemeName, s.Plan, s.FirstNavDate, Peer: MutualFundCategories.Parse(s.Category).PeerKey))
             .Where(s => s.Peer is not null)
             .ToList();
         var codes = eligible.Select(s => s.SchemeCode).ToList();
@@ -101,6 +114,9 @@ public sealed class MutualFundStatsJob
                 .GroupBy(n => n.Code)
                 .ToDictionary(g => g.Key, g => g.OrderBy(n => n.Date).Select(n => (n.Date, (double)n.Nav)).First());
         }
+
+        var volatility = await VolatilityAsync(eligible.Where(s => end.ContainsKey(s.SchemeCode)).Select(s => s.SchemeCode).ToList(), asOf, ct);
+        var ters = await TersAsync(asOf, ct);
 
         var rows = new List<MutualFundSchemeStats>();
         foreach (var s in eligible)
@@ -116,6 +132,14 @@ public sealed class MutualFundStatsJob
                 Set(row, years, value, null, null);
             }
 
+            if (volatility.TryGetValue(s.SchemeCode, out var vol))
+                (row.Volatility, row.VolatilityYears) = (vol.Annualised, vol.Years);
+            if (ters.TryGetValue(MutualFundNames.Key(s.SchemeName), out var ter))
+            {
+                decimal? pct = s.Plan == "direct" ? ter.DirectTer : ter.RegularTer;
+                if (pct is not null) (row.TerPct, row.TerDate) = ((double)pct.Value, ter.Date);
+            }
+
             rows.Add(row);
         }
 
@@ -129,6 +153,44 @@ public sealed class MutualFundStatsJob
         }
 
         return rows;
+    }
+
+    /// <summary>
+    /// Each scheme's volatility as the report computes it, from its daily NAVs since a month before the 3-year
+    /// anniversary (so a scheme with three years has a NAV on or before it), <see cref="VolatilityChunk"/> schemes
+    /// a read.
+    /// </summary>
+    private async Task<Dictionary<int, VolatilityResult>> VolatilityAsync(List<int> codes, DateOnly asOf, CancellationToken ct)
+    {
+        var result = new Dictionary<int, VolatilityResult>();
+        var from = FundDates.YearsBefore(asOf, 3).AddDays(-31);
+        foreach (var chunk in codes.Chunk(VolatilityChunk))
+        {
+            var navs = await NavsAsync(chunk.ToList(), from, asOf, ct);
+            foreach (var scheme in navs.GroupBy(n => n.Code))
+            {
+                var series = new NavSeries(scheme.Select(n => new NavPoint(n.Date, (double)n.Nav)));
+                if (!series.IsEmpty && FundAnalytics.Volatility(series, null) is { } v) result[scheme.Key] = v;
+            }
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// The newest TER row in the <see cref="TerDays"/> days to <paramref name="asOf"/> for each name AMFI's
+    /// disclosure gives to one scheme only; a name two TER schemes share has none (the report's rule).
+    /// </summary>
+    private async Task<Dictionary<string, MutualFundTer>> TersAsync(DateOnly asOf, CancellationToken ct)
+    {
+        var since = asOf.AddDays(-TerDays);
+        var rows = await _db.MutualFundTers.AsNoTracking()
+            .Where(t => t.Date <= asOf && t.Date >= since)
+            .ToListAsync(ct);
+        return rows
+            .GroupBy(t => t.NameKey, StringComparer.Ordinal)
+            .Where(g => g.Select(t => t.NsdlSchemeCode).Distinct(StringComparer.Ordinal).Count() == 1)
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(t => t.Date).First(), StringComparer.Ordinal);
     }
 
     private async Task<List<(int Code, DateOnly Date, decimal Nav)>> NavsAsync(List<int> codes, DateOnly from, DateOnly to, CancellationToken ct) =>
@@ -161,6 +223,7 @@ public sealed class MutualFundStatsJob
         1 => row.Return1y,
         3 => row.Return3y,
         5 => row.Return5y,
+        10 => row.Return10y,
         _ => null,
     };
 
@@ -169,6 +232,7 @@ public sealed class MutualFundStatsJob
         1 => (row.Rank1y, row.Peers1y),
         3 => (row.Rank3y, row.Peers3y),
         5 => (row.Rank5y, row.Peers5y),
+        10 => (row.Rank10y, row.Peers10y),
         _ => (null, null),
     };
 
@@ -184,6 +248,9 @@ public sealed class MutualFundStatsJob
                 break;
             case 5:
                 (row.Return5y, row.Rank5y, row.Peers5y) = (value, rank, peers);
+                break;
+            case 10:
+                (row.Return10y, row.Rank10y, row.Peers10y) = (value, rank, peers);
                 break;
         }
     }

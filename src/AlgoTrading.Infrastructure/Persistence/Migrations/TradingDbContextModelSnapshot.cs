@@ -4649,6 +4649,9 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                         .HasMaxLength(260)
                         .HasColumnType("character varying(260)");
 
+                    b.Property<int?>("Peers10y")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("Peers1y")
                         .HasColumnType("integer");
 
@@ -4663,6 +4666,9 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                         .HasMaxLength(10)
                         .HasColumnType("character varying(10)");
 
+                    b.Property<int?>("Rank10y")
+                        .HasColumnType("integer");
+
                     b.Property<int?>("Rank1y")
                         .HasColumnType("integer");
 
@@ -4672,6 +4678,9 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.Property<int?>("Rank5y")
                         .HasColumnType("integer");
 
+                    b.Property<double?>("Return10y")
+                        .HasColumnType("double precision");
+
                     b.Property<double?>("Return1y")
                         .HasColumnType("double precision");
 
@@ -4680,6 +4689,18 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
 
                     b.Property<double?>("Return5y")
                         .HasColumnType("double precision");
+
+                    b.Property<DateOnly?>("TerDate")
+                        .HasColumnType("date");
+
+                    b.Property<double?>("TerPct")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Volatility")
+                        .HasColumnType("double precision");
+
+                    b.Property<int?>("VolatilityYears")
+                        .HasColumnType("integer");
 
                     b.HasKey("SchemeCode");
 

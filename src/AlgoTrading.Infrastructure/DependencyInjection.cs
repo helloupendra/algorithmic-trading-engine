@@ -192,6 +192,7 @@ public static class DependencyInjection
         services.AddScoped<AlgoTrading.Infrastructure.Services.MutualFunds.MutualFundTerSync>();
         services.AddScoped<AlgoTrading.Infrastructure.Services.MutualFunds.MutualFundStatsJob>();
         services.AddScoped<AlgoTrading.Infrastructure.Services.MutualFunds.MutualFundReports>();
+        services.AddScoped<AlgoTrading.Infrastructure.Services.MutualFunds.MutualFundExplorer>();
 
 
         services.AddScoped<ISimulationService, SimulationService>();
