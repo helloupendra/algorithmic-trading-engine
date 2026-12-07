@@ -101,3 +101,14 @@ public class MutualFundSchemeStatsConfiguration : IEntityTypeConfiguration<Mutua
         builder.HasIndex(x => new { x.PeerKey, x.Plan });
     }
 }
+
+/// <summary>EF configuration for <see cref="MutualFundTypeStats"/>.</summary>
+public class MutualFundTypeStatsConfiguration : IEntityTypeConfiguration<MutualFundTypeStats>
+{
+    public void Configure(EntityTypeBuilder<MutualFundTypeStats> builder)
+    {
+        builder.ToTable("mf_type_stats");
+        builder.HasKey(x => x.TypeId);
+        builder.Property(x => x.TypeId).HasMaxLength(40);
+    }
+}

@@ -9,13 +9,15 @@ namespace AlgoTrading.Infrastructure.Services.MutualFunds;
 /// <summary>
 /// The nightly category ranking (<c>mf_scheme_stats</c>): each active growth-option scheme's 1, 3, 5 and 10-year
 /// trailing returns to the newest full NAV day and its place among its peers by each, with the volatility and the
-/// TER the fund explorer sorts by.
+/// TER the fund explorer sorts by; and each fund type's past figures (<c>mf_type_stats</c>, <see cref="FundTypes"/>,
+/// <see cref="FundTypeFigures"/>) from its direct-plan funds' figures.
 /// </summary>
 /// <remarks>
 /// <para>
-/// It reads each eligible scheme's daily NAVs from a month before the 10-year anniversary to the day,
+/// It reads each eligible scheme's daily NAVs from a month before the 10-year anniversary, or from the start of
+/// 2016 when that is earlier (the worst fall's window, <see cref="FundTypeFigures.WorstFallFrom"/>), to the day,
 /// <see cref="SeriesChunk"/> schemes a read, so no read holds more than a few hundred thousand rows, and computes in
-/// memory: about eight million rows in a few dozen reads, after 23:45 IST with the other nightly jobs. The daily
+/// memory: about nine million rows in a few dozen reads, after 23:45 IST with the other nightly jobs. The daily
 /// series is needed to find NAV jumps that are not market moves (<see cref="NavJumps"/>: a unit's face-value change
 /// read as a return gave liquid funds 68% a year until 8 Dec 2026).
 /// </para>
@@ -61,17 +63,19 @@ public sealed class MutualFundStatsJob
             var asOf = await MutualFundNavSync.LatestFullDateAsync(_db, ct);
             if (asOf is null) return Run(trigger, started, false, "No NAVs are stored yet.", null, 0);
 
-            var rows = await ComputeAsync(asOf.Value, started, ct);
-            var old = await _db.MutualFundSchemeStats.ToListAsync(ct);
-            _db.MutualFundSchemeStats.RemoveRange(old);
+            var (rows, types) = await ComputeAllAsync(asOf.Value, started, ct);
+            _db.MutualFundSchemeStats.RemoveRange(await _db.MutualFundSchemeStats.ToListAsync(ct));
             _db.MutualFundSchemeStats.AddRange(rows);
+            _db.MutualFundTypeStats.RemoveRange(await _db.MutualFundTypeStats.ToListAsync(ct));
+            _db.MutualFundTypeStats.AddRange(types);
             await _db.SaveChangesAsync(ct);
             _db.ChangeTracker.Clear();
 
             string message = $"{rows.Count:N0} schemes ranked as of {FundAnalytics.Day(asOf.Value)}; "
                              + string.Join(", ", Years.Select(y => $"{rows.Count(r => Value(r, y) is not null):N0} with {y} year{(y == 1 ? "" : "s")}"))
                              + $"; {rows.Select(r => (r.PeerKey, r.Plan)).Distinct().Count():N0} peer groups"
-                             + $"; {rows.Count(r => r.NavNote is not null):N0} with a NAV jump that is not a market move.";
+                             + $"; {rows.Count(r => r.NavNote is not null):N0} with a NAV jump that is not a market move"
+                             + $"; {types.Count:N0} fund types.";
             _logger.LogInformation("Mutual fund ranking ({Trigger}): {Message}", trigger, message);
             return Run(trigger, started, true, message, asOf, rows.Count);
         }
@@ -95,7 +99,12 @@ public sealed class MutualFundStatsJob
     };
 
     /// <summary>The rows for <paramref name="asOf"/>: every eligible scheme, its returns and ranks.</summary>
-    public async Task<List<MutualFundSchemeStats>> ComputeAsync(DateOnly asOf, DateTime nowUtc, CancellationToken ct)
+    public async Task<List<MutualFundSchemeStats>> ComputeAsync(DateOnly asOf, DateTime nowUtc, CancellationToken ct) =>
+        (await ComputeAllAsync(asOf, nowUtc, ct)).Schemes;
+
+    /// <summary>The scheme rows for <paramref name="asOf"/>, and each fund type's figures from its direct-plan funds.</summary>
+    public async Task<(List<MutualFundSchemeStats> Schemes, List<MutualFundTypeStats> Types)> ComputeAllAsync(DateOnly asOf, DateTime nowUtc,
+        CancellationToken ct)
     {
         var schemes = await _db.MutualFundSchemes.AsNoTracking()
             .Where(s => s.IsActive && s.Option == "growth" && (s.Plan == "direct" || s.Plan == "regular") && s.LastNavDate >= asOf)
@@ -105,10 +114,12 @@ public sealed class MutualFundStatsJob
             .Select(s =>
             {
                 var category = MutualFundCategories.Parse(s.Category);
-                return (s.SchemeCode, s.SchemeName, s.Plan, s.FirstNavDate, Peer: category.PeerKey, category.Debt);
+                return (s.SchemeCode, s.SchemeName, s.Plan, s.FirstNavDate, Peer: category.PeerKey, category.Debt,
+                    Type: FundTypes.Of(s.Category, s.SchemeName));
             })
             .Where(s => s.Peer is not null)
             .ToList();
+        var byType = new Dictionary<string, List<FundTypeFigures.Fund>>(StringComparer.Ordinal);
 
         var checks = await SeriesAsync(eligible.Select(s => (s.SchemeCode, s.Debt)).ToList(), asOf, ct);
         var ters = await TersAsync(asOf, ct);
@@ -139,6 +150,14 @@ public sealed class MutualFundStatsJob
             }
 
             rows.Add(row);
+
+            // A fund type's figures are its direct plans': the plan with the fund's own costs only.
+            if (s.Plan == "direct" && s.Type is { } type)
+            {
+                if (!byType.TryGetValue(type.Id, out var funds)) byType[type.Id] = funds = [];
+                funds.Add(new FundTypeFigures.Fund(row.Return1y, row.Return3y, row.Return5y, row.Return10y, row.Volatility,
+                    FundTypeFigures.WorstFall(series)));
+            }
         }
 
         foreach (int years in Years)
@@ -150,7 +169,11 @@ public sealed class MutualFundStatsJob
             }
         }
 
-        return rows;
+        var types = byType
+            .OrderBy(t => t.Key, StringComparer.Ordinal)
+            .Select(t => FundTypeFigures.Compute(t.Key, t.Value, asOf, nowUtc))
+            .ToList();
+        return (rows, types);
     }
 
     /// <summary>
@@ -167,13 +190,14 @@ public sealed class MutualFundStatsJob
 
     /// <summary>
     /// Each scheme's daily NAVs from a month before the longest period's anniversary (so a scheme with that history
-    /// has a NAV on or before it) to <paramref name="asOf"/>, checked for jumps that are not market moves,
-    /// <see cref="SeriesChunk"/> schemes a read.
+    /// has a NAV on or before it), or from the worst fall's start when that is earlier, to <paramref name="asOf"/>,
+    /// checked for jumps that are not market moves, <see cref="SeriesChunk"/> schemes a read.
     /// </summary>
     private async Task<Dictionary<int, NavCheck>> SeriesAsync(List<(int Code, bool Debt)> schemes, DateOnly asOf, CancellationToken ct)
     {
         var result = new Dictionary<int, NavCheck>();
-        var from = FundDates.YearsBefore(asOf, Years.Max()).AddDays(-31);
+        var tenYears = FundDates.YearsBefore(asOf, Years.Max()).AddDays(-31);
+        var from = tenYears < FundTypeFigures.WorstFallFrom ? tenYears : FundTypeFigures.WorstFallFrom;
         var debt = schemes.ToDictionary(s => s.Code, s => s.Debt);
         foreach (var chunk in schemes.Select(s => s.Code).Chunk(SeriesChunk))
         {

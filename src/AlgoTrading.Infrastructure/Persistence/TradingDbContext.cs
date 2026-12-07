@@ -137,6 +137,7 @@ public class TradingDbContext : DbContext
     public DbSet<MutualFundBenchmarkValue> MutualFundBenchmarkValues => Set<MutualFundBenchmarkValue>();
     public DbSet<MutualFundTer> MutualFundTers => Set<MutualFundTer>();
     public DbSet<MutualFundSchemeStats> MutualFundSchemeStats => Set<MutualFundSchemeStats>();
+    public DbSet<MutualFundTypeStats> MutualFundTypeStats => Set<MutualFundTypeStats>();
 
     /// <summary>SEBI, NSE and BSE circulars that might bind the desk, for the Compliance Triage. See <see cref="RegulatoryCircular"/>.</summary>
     public DbSet<RegulatoryCircular> RegulatoryCirculars => Set<RegulatoryCircular>();

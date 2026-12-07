@@ -41,13 +41,15 @@ public class MutualFundsController : ControllerBase
     private readonly MutualFundBenchmarkSync _benchmarks;
     private readonly MutualFundSummaryWriter _summaries;
     private readonly MutualFundExplorer _explorer;
+    private readonly MutualFundTypesService _types;
     private readonly TimeProvider _time;
 
     public MutualFundsController(MutualFundQueries queries, MutualFundNavSync sync, MutualFundStatus status, IProcessSettingsStore settings,
         IMarketSessionService sessions, MutualFundReports reports, MutualFundBenchmarkSync benchmarks, MutualFundSummaryWriter summaries,
-        MutualFundExplorer explorer, TimeProvider? time = null)
+        MutualFundExplorer explorer, MutualFundTypesService types, TimeProvider? time = null)
     {
         _explorer = explorer;
+        _types = types;
         _queries = queries;
         _sync = sync;
         _status = status;
@@ -122,6 +124,28 @@ public class MutualFundsController : ControllerBase
         var query = new MutualFundExplorer.Query(search, string.IsNullOrWhiteSpace(category) ? null : category.Trim(), planKey, optionKey,
             by, descending, skip, take);
         return Ok(await _explorer.ExploreAsync(query, cancellationToken));
+    }
+
+    /// <summary>
+    /// Every fund type (one SEBI category however AMFI spells it; index funds by the index they track) with its median
+    /// direct-plan growth fund's past figures from the nightly ranking: what "Start here" and "Fund types" show.
+    /// </summary>
+    [HttpGet("types")]
+    public async Task<ActionResult<MutualFundTypesResponse>> Types(CancellationToken cancellationToken) =>
+        Ok(await _types.TypesAsync(cancellationToken));
+
+    /// <summary>
+    /// A type's funds by one fixed rule, the same for every reader ("Direct plan, Growth, at least 5 years old, lowest
+    /// yearly cost first"), at most <paramref name="take"/> (1 to 5). Facts that match the rule, not a choice of fund.
+    /// </summary>
+    [HttpGet("types/{id}/funds")]
+    public async Task<ActionResult<MutualFundTypeFundsResponse>> TypeFunds(string id, [FromQuery] int take = 3,
+        CancellationToken cancellationToken = default)
+    {
+        if (take < 1 || take > MutualFundTypesService.MaxTake)
+            return BadRequest(new { message = $"take must be between 1 and {MutualFundTypesService.MaxTake}." });
+        var result = await _types.FundsAsync(id.Trim().ToLowerInvariant(), take, cancellationToken);
+        return result is null ? NotFound(new { message = $"No fund type '{id}'." }) : Ok(result);
     }
 
     /// <summary>One scheme's NAVs, oldest first, between two IST dates (yyyy-MM-dd; either may be left out).</summary>

@@ -257,5 +257,5 @@ public class MutualFundExplorerTests
 
     /// <summary>The controller with only the explorer it needs: Explore touches none of the other services.</summary>
     private static MutualFundsController MutualFundControllerFor(MutualFundExplorer explorer) =>
-        new(null!, null!, null!, null!, null!, null!, null!, null!, explorer);
+        new(null!, null!, null!, null!, null!, null!, null!, null!, explorer, null!);
 }

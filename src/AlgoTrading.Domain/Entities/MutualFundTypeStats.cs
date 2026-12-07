@@ -1,0 +1,50 @@
+namespace AlgoTrading.Domain.Entities;
+
+/// <summary>
+/// One fund type's past figures as of one NAV day: the median direct-plan growth-option fund's returns, the spread of
+/// the 5-year returns, the median volatility and the median worst fall. Computed with the nightly ranking from the same
+/// checked NAVs. Table <c>mf_type_stats</c>, one row per type, replaced by the next run.
+/// </summary>
+/// <remarks>
+/// A type is one SEBI category however AMFI spells it, or a part of one (FundTypes in the infrastructure: the index
+/// funds by the index they track). The funds are the type's active direct-plan growth-option schemes with a NAV on
+/// <see cref="AsOfDate"/>. Returns and falls are fractions (0.065 is 6.5%). Past figures: what happened, not a forecast.
+/// </remarks>
+public class MutualFundTypeStats
+{
+    /// <summary>"liquid", "short-duration", "index-nifty-50".</summary>
+    public string TypeId { get; set; } = string.Empty;
+
+    public DateOnly AsOfDate { get; set; }
+
+    /// <summary>The type's direct-plan growth-option funds with a NAV on the day.</summary>
+    public int Funds { get; set; }
+
+    /// <summary>The median fund's trailing CAGR over each period, and how many funds had the period.</summary>
+    public double? Median1y { get; set; }
+    public int Funds1y { get; set; }
+    public double? Median3y { get; set; }
+    public int Funds3y { get; set; }
+    public double? Median5y { get; set; }
+    public int Funds5y { get; set; }
+    public double? Median10y { get; set; }
+    public int Funds10y { get; set; }
+
+    /// <summary>The 25th and 75th percentiles of the funds' 5-year CAGRs: the middle half of the funds lies between.</summary>
+    public double? Quartile1_5y { get; set; }
+    public double? Quartile3_5y { get; set; }
+
+    /// <summary>The median annualised volatility of daily NAV returns (each fund's over 3 years, or 1 when younger).</summary>
+    public double? MedianVolatility { get; set; }
+
+    /// <summary>
+    /// The median of each fund's largest fall from a running peak since <see cref="WorstFallFrom"/>, counting only the
+    /// funds with NAVs from before <see cref="WorstFallAliveBefore"/> (so every one went through March 2020); negative.
+    /// </summary>
+    public double? WorstFall { get; set; }
+    public int WorstFallFunds { get; set; }
+    public DateOnly WorstFallFrom { get; set; }
+    public DateOnly WorstFallAliveBefore { get; set; }
+
+    public DateTime ComputedUtc { get; set; }
+}

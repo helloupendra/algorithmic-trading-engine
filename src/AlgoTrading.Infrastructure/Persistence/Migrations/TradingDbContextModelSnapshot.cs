@@ -4755,6 +4755,71 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("mf_ter", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.MutualFundTypeStats", b =>
+                {
+                    b.Property<string>("TypeId")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<DateOnly>("AsOfDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("ComputedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Funds")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Funds10y")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Funds1y")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Funds3y")
+                        .HasColumnType("integer");
+
+                    b.Property<int>("Funds5y")
+                        .HasColumnType("integer");
+
+                    b.Property<double?>("Median10y")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Median1y")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Median3y")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Median5y")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("MedianVolatility")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Quartile1_5y")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Quartile3_5y")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("WorstFall")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateOnly>("WorstFallAliveBefore")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly>("WorstFallFrom")
+                        .HasColumnType("date");
+
+                    b.Property<int>("WorstFallFunds")
+                        .HasColumnType("integer");
+
+                    b.HasKey("TypeId");
+
+                    b.ToTable("mf_type_stats", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.NewsItem", b =>
                 {
                     b.Property<long>("Id")
