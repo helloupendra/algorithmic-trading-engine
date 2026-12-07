@@ -295,9 +295,9 @@ public sealed class MutualFundTypesTests
     {
         var funds = new[]
         {
-            new FundTypeFigures.Fund(0.07, 0.065, 0.06, 0.07, 0.01, -0.001),
-            new FundTypeFigures.Fund(0.08, 0.07, 0.065, null, 0.02, -0.003),
-            new FundTypeFigures.Fund(0.09, null, 0.07, null, null, null),
+            new FundTypeFigures.Fund(11, 0.07, 0.065, 0.06, 0.07, 0.01, Fall(-0.001, 10)),
+            new FundTypeFigures.Fund(12, 0.08, 0.07, 0.065, 0.09, 0.02, Fall(-0.003, 20)),
+            new FundTypeFigures.Fund(13, 0.09, null, 0.07, null, null, null),
         };
 
         var row = FundTypeFigures.Compute("liquid", funds, AsOf, DateTime.UtcNow);
@@ -305,11 +305,51 @@ public sealed class MutualFundTypesTests
         Assert.Equal((3, 0.08, 3), (row.Funds, row.Median1y!.Value, row.Funds1y));
         Assert.Equal(0.0675, row.Median3y!.Value, 10);
         Assert.Equal(0.065, row.Median5y!.Value, 10);
-        Assert.Equal((0.07, 1), (row.Median10y!.Value, row.Funds10y));
+        Assert.Equal((0.08, 2), (row.Median10y!.Value, row.Funds10y));
+        Assert.Equal(0.075, row.Quartile1_10y!.Value, 10);
+        Assert.Equal(0.085, row.Quartile3_10y!.Value, 10);
         Assert.Equal(0.0625, row.Quartile1_5y!.Value, 10);
         Assert.Equal(0.0675, row.Quartile3_5y!.Value, 10);
         Assert.Equal(0.015, row.MedianVolatility!.Value, 10);
         Assert.Equal((-0.002, 2), (row.WorstFall!.Value, row.WorstFallFunds));
+        // Both falls are 0.001 from the median: the lower scheme code is the typical fund.
+        Assert.Equal((11, -0.001), (row.TypicalFallScheme, row.TypicalFall));
+        Assert.Equal(new DateOnly(2020, 1, 10), row.TypicalFallPeak);
+        Assert.Equal(new DateOnly(2020, 3, 10), row.TypicalFallTrough);
+        Assert.Equal(new DateOnly(2020, 11, 10), row.TypicalFallRecovered);
+    }
+
+    /// <summary>A fall with its high in January 2020, the low in March and the recovery in November, on <paramref name="day"/>.</summary>
+    private static DrawdownResult Fall(double fall, int day) =>
+        new(null, new DateOnly(2016, 1, 1), AsOf, fall, new DateOnly(2020, 1, day), 100, new DateOnly(2020, 3, day), 100 * (1 + fall),
+            new DateOnly(2020, 11, day));
+
+    [Fact]
+    public void The_typical_fund_is_the_one_whose_fall_is_nearest_the_median()
+    {
+        var funds = new[]
+        {
+            new FundTypeFigures.Fund(1, null, null, null, null, null, Fall(-0.45, 2)),
+            new FundTypeFigures.Fund(2, null, null, null, null, null, Fall(-0.38, 3)),
+            new FundTypeFigures.Fund(3, null, null, null, null, null, Fall(-0.30, 4)),
+            new FundTypeFigures.Fund(4, null, null, null, null, null, null),
+        };
+
+        var row = FundTypeFigures.Compute("index-nifty-50", funds, AsOf, DateTime.UtcNow);
+
+        Assert.Equal(-0.38, row.WorstFall!.Value, 10);
+        Assert.Equal((2, -0.38), (row.TypicalFallScheme, row.TypicalFall));
+        Assert.Equal(new DateOnly(2020, 3, 3), row.TypicalFallTrough);
+    }
+
+    [Fact]
+    public void A_type_with_no_fall_has_no_typical_fund()
+    {
+        var row = FundTypeFigures.Compute("liquid", [new FundTypeFigures.Fund(1, 0.07, null, null, null, null, null)], AsOf, DateTime.UtcNow);
+
+        Assert.Null(row.WorstFall);
+        Assert.Null(row.TypicalFallScheme);
+        Assert.Null(row.TypicalFallPeak);
     }
 
     private static NavSeries Line(DateOnly from, DateOnly to, Func<DateOnly, double> nav)
@@ -326,6 +366,9 @@ public sealed class MutualFundTypesTests
         double Crash(DateOnly d) => d < new DateOnly(2020, 2, 1) ? 100 : d <= new DateOnly(2020, 3, 24) ? 100 - 37.9 * (d.DayNumber - new DateOnly(2020, 2, 1).DayNumber) / 52.0 : 120;
         var old = Line(new DateOnly(2016, 1, 1), AsOf, Crash);
         Assert.Equal(-0.379, FundTypeFigures.WorstFall(old)!.Value, 3);
+        var fall = FundTypeFigures.WorstFallOf(old)!;
+        Assert.Equal((new DateOnly(2016, 1, 1), new DateOnly(2020, 3, 24)), (fall.Peak, fall.Trough)); // the high is the first day at 100
+        Assert.Equal(new DateOnly(2020, 3, 25), fall.Recovery);
 
         var young = Line(new DateOnly(2020, 6, 1), AsOf, _ => 120);
         Assert.Null(FundTypeFigures.WorstFall(young));

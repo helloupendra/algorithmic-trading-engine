@@ -4797,11 +4797,32 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.Property<double?>("MedianVolatility")
                         .HasColumnType("double precision");
 
+                    b.Property<double?>("Quartile1_10y")
+                        .HasColumnType("double precision");
+
                     b.Property<double?>("Quartile1_5y")
+                        .HasColumnType("double precision");
+
+                    b.Property<double?>("Quartile3_10y")
                         .HasColumnType("double precision");
 
                     b.Property<double?>("Quartile3_5y")
                         .HasColumnType("double precision");
+
+                    b.Property<double?>("TypicalFall")
+                        .HasColumnType("double precision");
+
+                    b.Property<DateOnly?>("TypicalFallPeak")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("TypicalFallRecovered")
+                        .HasColumnType("date");
+
+                    b.Property<int?>("TypicalFallScheme")
+                        .HasColumnType("integer");
+
+                    b.Property<DateOnly?>("TypicalFallTrough")
+                        .HasColumnType("date");
 
                     b.Property<double?>("WorstFall")
                         .HasColumnType("double precision");

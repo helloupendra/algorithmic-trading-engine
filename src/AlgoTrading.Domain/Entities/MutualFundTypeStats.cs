@@ -46,5 +46,20 @@ public class MutualFundTypeStats
     public DateOnly WorstFallFrom { get; set; }
     public DateOnly WorstFallAliveBefore { get; set; }
 
+    /// <summary>The 25th and 75th percentiles of the funds' 10-year CAGRs.</summary>
+    public double? Quartile1_10y { get; set; }
+    public double? Quartile3_10y { get; set; }
+
+    /// <summary>
+    /// The typical fund's own largest fall, so it can be told with its dates: of the funds behind
+    /// <see cref="WorstFall"/>, the one whose fall is nearest the median (the lower scheme code on a tie). Its fall, the
+    /// running high it fell from, the low, and the first day it was back at that high (null when it has not been).
+    /// </summary>
+    public int? TypicalFallScheme { get; set; }
+    public double? TypicalFall { get; set; }
+    public DateOnly? TypicalFallPeak { get; set; }
+    public DateOnly? TypicalFallTrough { get; set; }
+    public DateOnly? TypicalFallRecovered { get; set; }
+
     public DateTime ComputedUtc { get; set; }
 }

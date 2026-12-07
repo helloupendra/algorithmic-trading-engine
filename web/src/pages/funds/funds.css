@@ -100,15 +100,130 @@
 .sh-plan h4 { margin: 0; font-size: 15px; font-weight: 650; color: var(--text); }
 .sh-lines {
   display: grid;
-  gap: 8px;
-  margin: 0;
-  padding: 14px 16px 14px 34px;
+  gap: 10px;
+  padding: 14px 16px;
   font-size: 17px;
   line-height: 1.5;
   font-weight: 600;
   color: var(--text);
   background: var(--surface2);
   border-radius: var(--radius);
+}
+.sh-lines ul { display: grid; gap: 8px; margin: 0; padding-left: 20px; }
+.sh-lines__lead { margin: 0; font-weight: 700; }
+.sh-lines__note { margin: 0; font-size: 15px; color: var(--text-2); }
+.sh-stop { display: grid; gap: 12px; }
+
+/* The question beside "Your plan so far"; on a phone the panel is a bar above the bottom tabs. */
+.sh-ask {
+  display: grid;
+  grid-template-columns: minmax(0, 760px) minmax(220px, 300px);
+  gap: 16px;
+  align-items: start;
+  margin-bottom: 16px;
+}
+.sh-ask .sh-card { margin-bottom: 0; }
+.sh-sofar {
+  position: sticky;
+  top: calc(var(--topbar-h) + 12px);
+  display: grid;
+  gap: 8px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+.sh-sofar__title { margin: 0; font-size: 12px; font-weight: 650; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.sh-sofar__empty { margin: 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+.sh-sofar__list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; font-size: 14.5px; line-height: 1.45; color: var(--text); }
+.sh-sofar__item { padding-left: 10px; border-left: 3px solid var(--line-strong); }
+.sh-sofar__item--loan,
+.sh-sofar__item--stop { border-left-color: var(--warn); }
+.sh-sofar__item--emergency,
+.sh-sofar__item--emergency-ready { border-left-color: var(--pos); }
+.sh-sofar__item--goal,
+.sh-sofar__item--both { border-left-color: var(--brand); }
+
+/* The plan's answers as chips; one opens its control in place. */
+.sh-chips-block { display: grid; gap: 8px; }
+.sh-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.sh-chip {
+  min-height: 36px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--text);
+  background: var(--surface2);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  cursor: pointer;
+}
+.sh-chip:hover { border-color: var(--line-hover); }
+.sh-chip:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.sh-chip[aria-expanded='true'] { border-color: var(--brand); background: var(--brand-soft); }
+.sh-chip span { color: var(--text-3); }
+.sh-editor { display: grid; gap: 10px; margin-top: 4px; padding: 14px; background: var(--surface2); border-radius: var(--radius); }
+.sh-editor__q { margin: 0; font-size: 15px; font-weight: 600; color: var(--text); }
+.sh-editor__row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.sh-editor__row .sh-amount-field { flex: 1 1 220px; }
+.sh-choices--compact { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.sh-choices--compact .sh-choice { min-height: 44px; padding: 8px 12px; font-size: 15px; background: var(--surface); }
+
+/* What it could grow to: a years slider and one line over its band. */
+.sh-slider { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; font-size: 14px; color: var(--text-2); }
+.sh-slider b { color: var(--text); font-variant-numeric: tabular-nums; }
+.sh-slider input { flex: 1 1 200px; max-width: 360px; accent-color: var(--brand); }
+.sh-chart { --sh-line: #8f82f5; --sh-band: 0.16; display: grid; gap: 8px; }
+:root[data-theme='light'] .sh-chart { --sh-line: #6252e0; --sh-band: 0.12; }
+.sh-chart__box { position: relative; overflow: hidden; }
+.sh-chart__box svg { display: block; touch-action: pan-y; }
+.sh-chart__box svg:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.sh-chart__grid { stroke: var(--line); stroke-width: 1; }
+.sh-chart__tick { fill: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.sh-chart__band { fill: var(--sh-line); opacity: var(--sh-band); }
+.sh-chart__line { fill: none; stroke: var(--sh-line); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.sh-chart__cross { stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 3; }
+.sh-chart__dot { fill: var(--sh-line); stroke: var(--surface); stroke-width: 2; }
+.sh-chart__tip {
+  position: absolute;
+  top: 6px;
+  width: 180px;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.2);
+  pointer-events: none;
+}
+.sh-chart__tip-title { font-weight: 650; }
+.sh-chart__tip b { font-variant-numeric: tabular-nums; }
+.sh-chart__table summary { cursor: pointer; font-size: 13.5px; color: var(--text-2); }
+.sh-chart__table .tablewrap { margin-top: 8px; }
+
+/* The plan replayed on past NAVs: one box a start. */
+.sh-replays { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+.sh-replay { display: grid; gap: 6px; align-content: start; padding: 12px 14px; background: var(--surface2); border-radius: var(--radius); }
+.sh-replay h4 { font-size: 14.5px; }
+
+@media (max-width: 760px) {
+  .sh-ask { grid-template-columns: minmax(0, 1fr); }
+  .sh-sofar {
+    top: auto;
+    bottom: calc(var(--bottombar-h) + env(safe-area-inset-bottom) + 8px);
+    z-index: 5;
+    gap: 4px;
+    padding: 10px 14px;
+    max-height: 40vh;
+    overflow-y: auto;
+    border-color: var(--line-strong);
+    box-shadow: 0 -6px 18px rgb(0 0 0 / 0.22);
+  }
+  .sh-sofar__list { gap: 4px; font-size: 13.5px; }
+  .sh-sofar__empty { font-size: 13px; }
 }
 .sh-list { display: grid; gap: 6px; margin: 0; padding-left: 22px; font-size: 15px; line-height: 1.55; color: var(--text); }
 .sh-type { display: grid; gap: 14px; padding-top: 16px; border-top: 1px solid var(--line); }
@@ -132,7 +247,7 @@
 @media (max-width: 640px) {
   .sh-card { padding: 16px; }
   .sh-q { font-size: 19px; }
-  .sh-lines { font-size: 16px; padding-left: 28px; }
+  .sh-lines { font-size: 16px; }
   .sh-nav .sh-btn { flex: 1 1 auto; }
 
   /* The funds table becomes one small card a fund: the name, then its three

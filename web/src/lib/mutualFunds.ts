@@ -790,6 +790,8 @@ const NAME_ACRONYMS = new Set(
     'IDBI IDCW IDFC IPO ITI LIC MNC MSCI NASDAQ NBFC NSE NYSE PGIM PSE PSU REIT SBI SDL TRI USA UTI'
   ).split(' '),
 )
+/** Fund houses whose own spelling mixes cases, written so when AMFI writes them all in capitals. */
+const NAME_OWN_SPELLING: Record<string, string> = { TRUSTMF: 'TrustMF' }
 /** Joining words, written small inside a name ("Fund of Fund"). */
 const NAME_SMALL_WORDS = new Set(['and', 'at', 'by', 'for', 'in', 'of', 'on', 'the', 'to'])
 
@@ -798,9 +800,10 @@ const NAME_SMALL_WORDS = new Set(['and', 'at', 'by', 'for', 'in', 'of', 'on', 't
  * with a capital first letter ("BANDHAN LIQUID Fund" → "Bandhan Liquid
  * Fund"), and a joining word small ("FUND OF FUND" → "Fund of Fund"). Kept
  * as they are: the acronyms above (and their plurals, "REITS" → "REITs"),
- * Roman numerals ("Series II"), and other two-letter words ("IT", "MF").
- * Words already in mixed case are left alone. The name as AMFI writes it
- * stays the link's title.
+ * Roman numerals ("Series II"), and other two-letter words ("IT", "MF"); a
+ * fund house with its own spelling gets it ("TRUSTMF" → "TrustMF"). Words
+ * already in mixed case are left alone. The name as AMFI writes it stays the
+ * link's title.
  */
 export function tidyName(name: string): string {
   let first = true
@@ -808,6 +811,7 @@ export function tidyName(name: string): string {
     const isFirst = first
     first = false
     if (word !== word.toUpperCase()) return word
+    if (NAME_OWN_SPELLING[word]) return NAME_OWN_SPELLING[word]
     const lower = word.toLowerCase()
     if (!isFirst && NAME_SMALL_WORDS.has(lower)) return lower
     if (word.length <= 2 || NAME_ACRONYMS.has(word) || /^[IVXL]+$/.test(word)) return word
@@ -1020,6 +1024,21 @@ export interface MutualFundTypeStats {
   worstFallFunds: number
   worstFallFrom: string
   worstFallAliveBefore: string
+  quartile1_10yPct: number | null
+  quartile3_10yPct: number | null
+  /** The typical fund's own largest fall with its dates; null when no fund of the type has one. */
+  typicalFall: MutualFundTypicalFall | null
+}
+
+/** Of the funds behind a type's worst fall, the one nearest the median, with the high, the low and the recovery. */
+export interface MutualFundTypicalFall {
+  schemeCode: number
+  schemeName: string
+  /** Negative: -37.9 is a fall of 37.9%. */
+  fallPct: number
+  peak: string
+  trough: string
+  recovered: string | null
 }
 
 /** GET api/MutualFunds/types/{id}/funds: a type's funds by the one fixed rule the answer states. */

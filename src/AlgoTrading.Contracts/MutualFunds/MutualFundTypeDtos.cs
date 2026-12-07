@@ -67,6 +67,33 @@ public class MutualFundTypeStatsDto
     public int WorstFallFunds { get; set; }
     public DateOnly WorstFallFrom { get; set; }
     public DateOnly WorstFallAliveBefore { get; set; }
+
+    /// <summary>The middle half of the funds' 10-year CAGRs.</summary>
+    public double? Quartile1_10yPct { get; set; }
+    public double? Quartile3_10yPct { get; set; }
+
+    /// <summary>The typical fund's own largest fall, with its dates; null when no fund of the type has one.</summary>
+    public MutualFundTypicalFallDto? TypicalFall { get; set; }
+}
+
+/// <summary>
+/// Of the funds behind the type's worst fall, the one whose fall is nearest the median: so the fall can be told with
+/// dates ("from Jan 2020 to Mar 2020, back by Nov 2020").
+/// </summary>
+public class MutualFundTypicalFallDto
+{
+    public int SchemeCode { get; set; }
+    public string SchemeName { get; set; } = string.Empty;
+
+    /// <summary>Negative: -37.9 is a fall of 37.9% from the high.</summary>
+    public double FallPct { get; set; }
+
+    /// <summary>The high it fell from (the first day at that value), the low, and the first day back at the high.</summary>
+    public DateOnly Peak { get; set; }
+    public DateOnly Trough { get; set; }
+
+    /// <summary>Null when it has not been back at the high by the as-of day.</summary>
+    public DateOnly? Recovered { get; set; }
 }
 
 /// <summary>A type's funds by one fixed rule, written in <see cref="Rule"/>; not a choice of funds.</summary>

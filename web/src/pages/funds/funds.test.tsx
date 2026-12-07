@@ -4,11 +4,23 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'
 
-import { exploreQuery, readExploreState, type MutualFundExplore, type MutualFundNavResponse } from '../../lib/mutualFunds'
+import {
+  exploreQuery,
+  readExploreState,
+  type MutualFundExplore,
+  type MutualFundNavResponse,
+  type MutualFundTypeFund,
+  type MutualFundTypeFunds,
+  type MutualFundTypeStats,
+  type MutualFundTypes,
+} from '../../lib/mutualFunds'
+import { planFor, planInputOf, type Answers } from '../../lib/startHere'
+import { START_TEXT } from '../../lib/startHereText'
 import { FundsCalculatorsPage } from './FundsCalculatorsPage'
 import { FundsExplorerPage } from './FundsExplorerPage'
 import { FundsToolsPage } from './FundsToolsPage'
 import { StartHerePage } from './StartHerePage'
+import { PlanView } from './StartHerePlan'
 import { MF_NOT_ADVICE_LINE, MF_RISK_LINE } from './FundsDisclaimer'
 
 /** The page as the server renders it, with the API's answers already in the cache. */
@@ -164,7 +176,7 @@ describe('the Mutual funds pages', () => {
   it('opens Start here on its first question, in English, with both legal lines', () => {
     const html = render('/funds', '/funds', <StartHerePage />, () => {})
     expect(html).toContain('Start here')
-    expect(html).toContain('Question 1 of 5')
+    expect(html).toContain('Question 1 of 6')
     expect(html).toContain('How much money comes into your bank each month?')
     expect(html).toContain('aria-pressed="true">English</button>')
     expect(html).toContain('Hinglish')
@@ -175,7 +187,7 @@ describe('the Mutual funds pages', () => {
   })
 
   it('does not ask its questions at an old explorer address', () => {
-    expect(render('/funds?search=nifty', '/funds', <StartHerePage />, () => {})).not.toContain('Question 1 of 5')
+    expect(render('/funds?search=nifty', '/funds', <StartHerePage />, () => {})).not.toContain('Question 1 of 6')
   })
 
   it('lists the other tools, each one a link', () => {
@@ -192,5 +204,194 @@ describe('the Mutual funds pages', () => {
     const html = render('/funds/calculators', '/funds/calculators', <FundsCalculatorsPage />, () => {})
     expect(html).toContain('Type at least two characters')
     expect(html).toContain(MF_RISK_LINE)
+  })
+})
+
+// ---------- Start here's plan, as the server renders it with the API's answers in the cache ----------
+
+function typeStats(over: Partial<MutualFundTypeStats>): MutualFundTypeStats {
+  return {
+    funds: 26,
+    median1yPct: 9.1,
+    funds1y: 26,
+    median3yPct: 12.2,
+    funds3y: 24,
+    median5yPct: 9.55,
+    funds5y: 20,
+    median10yPct: 13.24,
+    funds10y: 12,
+    quartile1_5yPct: 9.2,
+    quartile3_5yPct: 9.9,
+    medianVolatilityPct: 15,
+    worstFallPct: -37.95,
+    worstFallFunds: 9,
+    worstFallFrom: '2016-01-01',
+    worstFallAliveBefore: '2019-07-01',
+    quartile1_10yPct: 12.8,
+    quartile3_10yPct: 13.5,
+    typicalFall: null,
+    ...over,
+  }
+}
+
+const fundTypes: MutualFundTypes = {
+  asOf: '2026-12-04',
+  computedUtc: '2026-12-04T18:20:00Z',
+  notes: [],
+  types: [
+    {
+      id: 'liquid',
+      name: 'Liquid fund',
+      family: 'debt',
+      forBeginners: true,
+      stats: typeStats({
+        median5yPct: 6.47,
+        median10yPct: 6.1,
+        quartile1_5yPct: 6.3,
+        quartile3_5yPct: 6.6,
+        quartile1_10yPct: 6,
+        quartile3_10yPct: 6.3,
+        worstFallPct: -0.16,
+        typicalFall: { schemeCode: 101, schemeName: 'Steady Liquid Fund', fallPct: -0.16, peak: '2019-06-03', trough: '2019-06-05', recovered: '2019-06-20' },
+      }),
+    },
+    {
+      id: 'index-nifty-50',
+      name: 'Nifty 50 index fund',
+      family: 'equity',
+      forBeginners: true,
+      stats: typeStats({
+        typicalFall: { schemeCode: 201, schemeName: 'Steady Nifty 50', fallPct: -37.948, peak: '2020-01-14', trough: '2020-03-23', recovered: '2020-11-05' },
+      }),
+    },
+  ],
+}
+
+function typeFund(code: number, name: string, terPct: number, firstNavDate: string): MutualFundTypeFund {
+  return { schemeCode: code, schemeName: name, amc: 'Steady Mutual Fund', terPct, terDate: '2026-12-01', return5yPct: 9.4, firstNavDate, ageYears: 7 }
+}
+
+const typeFunds: Record<string, MutualFundTypeFunds> = {
+  liquid: {
+    typeId: 'liquid',
+    asOf: '2026-12-04',
+    rule: 'direct, growth, 5 years old, lowest yearly cost first',
+    funds: 46,
+    matching: 30,
+    rows: [typeFund(101, 'STEADY LIQUID FUND - DIRECT PLAN - GROWTH', 0.1, '2013-01-01')],
+  },
+  'index-nifty-50': {
+    typeId: 'index-nifty-50',
+    asOf: '2026-12-04',
+    rule: 'direct, growth, 5 years old, lowest yearly cost first',
+    funds: 26,
+    matching: 14,
+    rows: [
+      typeFund(201, 'Steady Nifty 50 Index Fund - Direct Plan - Growth', 0.1, '2019-01-01'),
+      typeFund(202, 'Other Nifty 50 Index Fund - Direct Plan - Growth', 0.2, '2019-01-01'),
+    ],
+  },
+}
+
+/** A NAV of ₹10 every weekday from `from` to 4 Dec 2026: the replay's value is then what was put in. */
+function steadyNavs(code: number, from: string): MutualFundNavResponse {
+  const base = navs()
+  const rows: { date: string; nav: number }[] = []
+  for (let t = Date.parse(`${from}T00:00:00Z`); t <= Date.parse('2026-12-04T00:00:00Z'); t += 86_400_000) {
+    const d = new Date(t)
+    if (d.getUTCDay() !== 0 && d.getUTCDay() !== 6) rows.push({ date: d.toISOString().slice(0, 10), nav: 10 })
+  }
+  return { ...base, scheme: { ...base.scheme, schemeCode: code, firstNavDate: rows[0].date }, rows }
+}
+
+const WORKED: Answers = { income: 50_000, spending: 35_000, debt: 'no', emergency: 'none', kept: null, horizon: '5y-plus', reaction: 'wait' }
+
+function renderPlan(a: Answers, lang: 'en' | 'hi' = 'en'): string {
+  const input = planInputOf(a)
+  const result = input && planFor(input)
+  const t = START_TEXT[lang]
+  const view = <PlanView t={t} answers={a} set={() => {}} plan={result?.kind === 'plan' ? result : null} onBack={() => {}} onAgain={() => {}} />
+  return render('/funds', '/funds', view, (c) => {
+    c.setQueryData(['mutualFunds', 'types'], fundTypes)
+    for (const [id, d] of Object.entries(typeFunds)) c.setQueryData(['mutualFunds', 'typeFunds', id, 5], d)
+    c.setQueryData(['mutualFunds', 'nav', 101], steadyNavs(101, '2013-01-01'))
+    c.setQueryData(['mutualFunds', 'nav', 201], steadyNavs(201, '2019-01-01'))
+  })
+}
+
+describe("Start here's plan", () => {
+  it('shows the answers as chips and the monthly lines', () => {
+    const html = renderPlan(WORKED)
+    expect(html).toContain('Salary ₹50,000')
+    expect(html).toContain('Need it: 5+ years')
+    expect(html).toContain('After a fall: wait')
+    expect(html).toContain('₹6,000 every month → Liquid fund (your emergency money), until it reaches ₹2,10,000, about 35 months.')
+    expect(html).toContain('₹6,000 every month → Nifty 50 index fund.')
+    expect(html).toContain('After that, put the full ₹12,000 in the Nifty 50 index fund.')
+    expect(html).toContain('₹3,000 every month stays in your bank')
+    expect(html).not.toContain('Pay this off first')
+  })
+
+  it('takes every risk and return sentence from the type’s past figures', () => {
+    const html = renderPlan(WORKED)
+    expect(html).toContain('From Jan 2020 to Mar 2020, a typical fund of this type fell from ₹1,00,000 to ₹62,052. It was back by Nov 2020.')
+    expect(html).toContain('The middle half of the funds grew between 9.2% and 9.9% a year over the last 5 years.')
+    expect(html).toContain('The middle half of the funds grew between 12.8% and 13.5% a year over the last 10 years.')
+    expect(html).toContain('the funds listed here cost 0.10% to 0.20% a year')
+    expect(html).toContain('back at its old high 8 months after the low')
+    expect(html).toContain('over 10 years its middle fund grew 6.1% a year, against 13.2% for a Nifty 50 index fund.')
+    expect(html).toContain('Its biggest fall from a high since January 2016: −38.0%.')
+    // An all-capitals AMFI name is tidied.
+    expect(html).toContain('Steady Liquid Fund - Direct Plan - Growth')
+  })
+
+  it('replays the plan on past NAVs, and says when no listed fund is old enough', () => {
+    const html = renderPlan(WORKED)
+    expect(html).toContain('Started 5 years ago (4 Dec 2021)')
+    // 61 months of ₹12,000 at a steady NAV.
+    expect(html).toContain('Put in ₹7,32,000; worth ₹7,32,000 on 4 Dec 2026.')
+    expect(html).toContain('It was never worth less than what had been put in by then.')
+    expect(html).toContain('Started 10 years ago (4 Dec 2016)')
+    expect(html).toContain('No listed fund of this type has 10 years of prices.')
+    expect(html).toContain('The money that goes into the Nifty 50 index fund could be about')
+  })
+
+  it('puts a costly loan first and the plan after it', () => {
+    const html = renderPlan({ ...WORKED, debt: 'yes' })
+    expect(html).toContain('Pay this off first. It costs 18–40% a year, more than any fund has grown.')
+    expect(html).toContain('The fastest-growing type here, Nifty 50 index fund, grew 13.2% a year over 10 years (its middle fund).')
+    expect(html).toContain('₹9,600 every month → your credit card bill or personal loan, until it is cleared.')
+    expect(html).toContain('₹2,400 every month → Liquid fund, a small start on your emergency money.')
+    expect(html).toContain('After the loan is cleared:')
+    expect(html).toContain('Until the loan is cleared, pay it each month first')
+    expect(html).toContain('Costly loan: yes')
+  })
+
+  it('keeps a goal within a year in one liquid line, without the "after a fall" chip', () => {
+    const html = renderPlan({ ...WORKED, horizon: 'within-1y', reaction: null })
+    expect(html).toContain('₹12,000 every month → Liquid fund. It keeps your emergency money and the money you need within a year in one place.')
+    expect(html).not.toContain('After a fall:')
+    expect(html).toContain('Funds used: Steady Liquid Fund - Direct Plan - Growth.')
+  })
+
+  it('opens the answer a change made necessary', () => {
+    const html = renderPlan({ ...WORKED, emergency: 'some', kept: null })
+    expect(html).toContain('One more answer and your plan is ready:')
+    expect(html).toContain('About how much is kept aside?')
+    expect(html).not.toContain('every month →')
+  })
+
+  it('stops kindly when too little is left, with three ways to free up money', () => {
+    const html = renderPlan({ ...WORKED, spending: 49_600 })
+    expect(html).toContain('About ₹400 is left each month.')
+    expect(html).toContain('Write down every rupee you spend for one month.')
+    expect(html).not.toContain('Need it:')
+  })
+
+  it('shows the plan in Hinglish', () => {
+    const html = renderPlan(WORKED, 'hi')
+    expect(html).toContain('Aapka plan')
+    expect(html).toContain('Kab chahiye: 5+ saal')
+    expect(html).toContain('Jan 2020 se Mar 2020 ke beech is type ka ek aam fund ₹1,00,000 se girkar ₹62,052 par aa gaya. Nov 2020 tak woh wapas aa gaya.')
   })
 })

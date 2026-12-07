@@ -18,19 +18,28 @@ public static class FundTypeFigures
     /// </summary>
     public static readonly DateOnly WorstFallAliveBefore = new(2019, 7, 1);
 
-    /// <summary>One fund's figures, fractions: its trailing CAGRs, volatility and worst fall (null when not known).</summary>
-    public sealed record Fund(double? Return1y, double? Return3y, double? Return5y, double? Return10y, double? Volatility, double? WorstFall);
+    /// <summary>
+    /// One fund's figures, fractions: its trailing CAGRs, volatility and worst fall with its dates (null when not known).
+    /// </summary>
+    public sealed record Fund(int SchemeCode, double? Return1y, double? Return3y, double? Return5y, double? Return10y, double? Volatility,
+        DrawdownResult? Fall)
+    {
+        public double? WorstFall => Fall?.MaxDrawdown;
+    }
 
     /// <summary>
-    /// The fund's largest fall from a running peak since <see cref="WorstFallFrom"/>; null when its NAVs start on or after
-    /// <see cref="WorstFallAliveBefore"/>. Negative, or 0 for a fund whose NAV never fell.
+    /// The fund's largest fall from a running peak since <see cref="WorstFallFrom"/>, with the high, the low and the
+    /// recovery; null when its NAVs start on or after <see cref="WorstFallAliveBefore"/>. A fall of 0 for a fund whose
+    /// NAV never fell.
     /// </summary>
-    public static double? WorstFall(NavSeries series)
+    public static DrawdownResult? WorstFallOf(NavSeries series)
     {
         if (series.IsEmpty || series.First >= WorstFallAliveBefore) return null;
         int from = series.IndexOnOrAfter(WorstFallFrom);
-        return from < 0 ? null : FundAnalytics.Drawdown(series, from, null)?.MaxDrawdown;
+        return from < 0 ? null : FundAnalytics.Drawdown(series, from, null);
     }
+
+    public static double? WorstFall(NavSeries series) => WorstFallOf(series)?.MaxDrawdown;
 
     /// <summary>
     /// The <paramref name="p"/>-th percentile (0 to 1) of the values, interpolating between the two nearest when it falls
@@ -58,6 +67,10 @@ public static class FundTypeFigures
         var r5 = Known(funds.Select(f => f.Return5y));
         var r10 = Known(funds.Select(f => f.Return10y));
         var falls = Known(funds.Select(f => f.WorstFall));
+        double? medianFall = Median(falls);
+        var typical = medianFall is { } m
+            ? funds.Where(f => f.Fall is not null).OrderBy(f => Math.Abs(f.Fall!.MaxDrawdown - m)).ThenBy(f => f.SchemeCode).First()
+            : null;
         return new MutualFundTypeStats
         {
             TypeId = typeId,
@@ -73,11 +86,18 @@ public static class FundTypeFigures
             Funds10y = r10.Count,
             Quartile1_5y = Percentile(r5, 0.25),
             Quartile3_5y = Percentile(r5, 0.75),
+            Quartile1_10y = Percentile(r10, 0.25),
+            Quartile3_10y = Percentile(r10, 0.75),
             MedianVolatility = Median(Known(funds.Select(f => f.Volatility))),
-            WorstFall = Median(falls),
+            WorstFall = medianFall,
             WorstFallFunds = falls.Count,
             WorstFallFrom = WorstFallFrom,
             WorstFallAliveBefore = WorstFallAliveBefore,
+            TypicalFallScheme = typical?.SchemeCode,
+            TypicalFall = typical?.Fall?.MaxDrawdown,
+            TypicalFallPeak = typical?.Fall?.Peak,
+            TypicalFallTrough = typical?.Fall?.Trough,
+            TypicalFallRecovered = typical?.Fall?.Recovery,
             ComputedUtc = nowUtc,
         };
     }

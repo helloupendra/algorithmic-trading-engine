@@ -59,6 +59,10 @@ public sealed class MutualFundTypesService
     {
         var rows = await _db.MutualFundTypeStats.AsNoTracking().ToListAsync(ct);
         var byId = rows.ToDictionary(r => r.TypeId, StringComparer.Ordinal);
+        var typicalCodes = rows.Where(r => r.TypicalFallScheme is not null).Select(r => r.TypicalFallScheme!.Value).Distinct().ToList();
+        var names = await _db.MutualFundSchemes.AsNoTracking()
+            .Where(s => typicalCodes.Contains(s.SchemeCode))
+            .ToDictionaryAsync(s => s.SchemeCode, s => s.SchemeName, ct);
         var first = rows.FirstOrDefault();
         return new MutualFundTypesResponse
         {
@@ -70,7 +74,7 @@ public sealed class MutualFundTypesService
                 Name = t.Name,
                 Family = t.Family,
                 ForBeginners = t.ForBeginners,
-                Stats = byId.TryGetValue(t.Id, out var s) ? Stats(s) : null,
+                Stats = byId.TryGetValue(t.Id, out var s) ? Stats(s, names) : null,
             }).ToList(),
             Notes =
             [
@@ -84,8 +88,21 @@ public sealed class MutualFundTypesService
 
     private static double? Pct(double? fraction) => fraction is { } f ? f * 100 : null;
 
-    private static MutualFundTypeStatsDto Stats(MutualFundTypeStats s) => new()
+    private static MutualFundTypeStatsDto Stats(MutualFundTypeStats s, IReadOnlyDictionary<int, string> names) => new()
     {
+        Quartile1_10yPct = Pct(s.Quartile1_10y),
+        Quartile3_10yPct = Pct(s.Quartile3_10y),
+        TypicalFall = s is { TypicalFallScheme: { } code, TypicalFall: { } fall, TypicalFallPeak: { } peak, TypicalFallTrough: { } trough }
+            ? new MutualFundTypicalFallDto
+            {
+                SchemeCode = code,
+                SchemeName = names.GetValueOrDefault(code, string.Empty),
+                FallPct = fall * 100,
+                Peak = peak,
+                Trough = trough,
+                Recovered = s.TypicalFallRecovered,
+            }
+            : null,
         Funds = s.Funds,
         Median1yPct = Pct(s.Median1y),
         Funds1y = s.Funds1y,

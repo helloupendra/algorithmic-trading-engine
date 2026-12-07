@@ -1,57 +1,59 @@
 /**
- * Mutual funds → Start here (/funds), the section's first screen: five
+ * Mutual funds → Start here (/funds), the section's first screen: short
  * questions, one a screen, for someone who knows nothing about money, and a
- * printable plan. How much to put in each month comes from one fixed rule
- * (lib/startHere.ts planFor), which kind of fund from one fixed table
- * (fundTypeFor, built on AMFI's and SEBI's investor education), and the funds
- * listed under each kind from one rule the API applies to every kind.
+ * printable plan. Which questions come depends on the answers (lib/startHere.ts
+ * questionsFor): nothing left after spending ends on a kind screen, a costly
+ * loan comes first, "some" emergency money asks how much, and the "after a
+ * fall" question is only for money kept 3 years or more. "Your plan so far"
+ * fills in beside the questions (a bar at the bottom on a phone), and the
+ * plan's answers stay editable in place.
  *
- * Every word is in lib/startHereText.ts, in English and Hinglish. Education,
- * never advice: the strongest wording is "fits you", every figure is past and
- * says so, and mutualFunds.test.ts scans this page's words.
+ * How much to put in each month comes from one fixed rule (planFor), which
+ * kind of fund from one fixed table (fundTypeFor, built on AMFI's and SEBI's
+ * investor education), and the funds listed under each kind from one rule the
+ * API applies to every kind. Every word is in lib/startHereText.ts, in English
+ * and Hinglish. Education, never advice: the strongest wording is "fits you",
+ * every figure is past and says so, and mutualFunds.test.ts scans the words.
  */
 
-import { useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, Navigate, useLocation } from 'react-router-dom'
-import { useMutualFundTypeFunds, useMutualFundTypes } from '../../lib/queries'
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { Navigate, useLocation } from 'react-router-dom'
 import { formatInrWhole } from '../../lib/format'
-import { readAmount } from '../../lib/fundCalc'
-import { reportHref, tidyName, type MutualFundType } from '../../lib/mutualFunds'
 import {
-  HORIZON_YEARS,
-  asksReaction,
-  emergencyFor,
-  questionCount,
-  digitsBefore,
+  NO_ANSWERS,
+  emergencyContext,
   explorerAddress,
-  groupDigits,
-  growthRate,
-  lowestOfLakh,
+  leftOf,
   planFor,
-  planGrowth,
-  type Bucket,
-  type Emergency,
-  type Horizon,
-  type PlanResult,
-  type Reaction,
-  type StartTypeId,
+  planInputOf,
+  planSoFar,
+  questionsFor,
+  roundTo100,
+  screenAfter,
+  screenBefore,
+  type Answers,
+  type Plan,
+  type Question,
+  type Screen,
+  type SoFarItem,
 } from '../../lib/startHere'
-import { START_TEXT, monthYear, type Lang, type StartText } from '../../lib/startHereText'
-import { QueryBoundary } from '../../components/ui'
+import { START_TEXT, type Lang, type StartText } from '../../lib/startHereText'
 import { FundsDisclaimer } from './FundsDisclaimer'
+import {
+  AmountField,
+  Choices,
+  PlanView,
+  StopWords,
+  amountOk,
+  debtOptions,
+  emergencyOptions,
+  horizonOptions,
+  questionWords,
+  reactionOptions,
+  type SetAnswer,
+} from './StartHerePlan'
 import '../data/data.css'
 import './funds.css'
-
-type Step = 'income' | 'spending' | 'emergency' | 'horizon' | 'reaction' | 'plan' | 'stop'
-
-const QUESTIONS: Step[] = ['income', 'spending', 'emergency', 'horizon', 'reaction']
-const PREVIOUS: Partial<Record<Step, Step>> = {
-  spending: 'income',
-  emergency: 'spending',
-  horizon: 'emergency',
-  reaction: 'horizon',
-  stop: 'spending',
-}
 
 const LANG_KEY = 'openfno.funds.lang'
 
@@ -63,23 +65,49 @@ function readLang(): Lang {
   }
 }
 
-const pct = (v: number) => `${v.toFixed(1)}%`
+// ---------- "your plan so far" ----------
 
-/** The plan's buckets in the order they are shown, one section per kind of fund. */
-function typesOf(buckets: Bucket[]): StartTypeId[] {
-  return [...new Set(buckets.map((b) => b.typeId))]
+function soFarLine(t: StartText, item: SoFarItem): string {
+  switch (item.kind) {
+    case 'left':
+      return t.soLeft(formatInrWhole(item.amount))
+    case 'stop':
+      return t.soStop(formatInrWhole(item.amount))
+    case 'loan':
+      return t.soLoan(formatInrWhole(item.amount))
+    case 'emergency':
+      return t.soEmergency(formatInrWhole(item.monthly), t.months(item.months))
+    case 'emergency-ready':
+      return t.soEmergencyReady
+    case 'goal':
+      return t.soGoal(formatInrWhole(item.monthly), t.types[item.typeId].name)
+    case 'both':
+      return t.soBoth(formatInrWhole(item.monthly))
+  }
+}
+
+/** The plan as far as the answers go: beside the questions on a wide screen, a bar at the bottom on a phone. */
+function SoFar({ t, a }: { t: StartText; a: Answers }) {
+  const items = planSoFar(a)
+  return (
+    <aside className="sh-sofar" aria-label={t.soFarTitle} aria-live="polite">
+      <p className="sh-sofar__title">{t.soFarTitle}</p>
+      {items.length === 0 ? (
+        <p className="sh-sofar__empty">{t.soFarEmpty}</p>
+      ) : (
+        <ul className="sh-sofar__list">
+          {items.map((item) => (
+            <li key={item.kind} className={`sh-sofar__item sh-sofar__item--${item.kind}`}>
+              {soFarLine(t, item)}
+            </li>
+          ))}
+        </ul>
+      )}
+    </aside>
+  )
 }
 
 // ---------- the questions ----------
-
-function Choice({ label, example, picked, onPick }: { label: string; example?: string; picked: boolean; onPick: () => void }) {
-  return (
-    <button type="button" className="sh-choice" aria-pressed={picked} onClick={onPick}>
-      {label}
-      {example && <small>{example}</small>}
-    </button>
-  )
-}
 
 /** "Why we ask: …", the small line under every question. */
 function WhyWeAsk({ t, why }: { t: StartText; why: string }) {
@@ -90,386 +118,99 @@ function WhyWeAsk({ t, why }: { t: StartText; why: string }) {
   )
 }
 
-function Screen({
-  t,
-  step,
-  total,
-  question,
-  why,
-  context,
-  onBack,
-  children,
-}: {
-  t: StartText
-  step: Step
-  total: number
-  question: string
-  why?: string
-  context?: string
-  onBack?: () => void
-  children: ReactNode
-}) {
-  const n = QUESTIONS.indexOf(step) + 1
-  return (
-    <section className="sh-card" aria-labelledby="sh-question">
-      {context && <p className="sh-context">{context}</p>}
-      {n > 0 && <p className="sh-step">{t.questionOf(n, total)}</p>}
-      <h2 id="sh-question" className="sh-q">
-        {question}
-      </h2>
-      {why && <WhyWeAsk t={t} why={why} />}
-      {children}
-      {onBack && (
-        <div className="sh-nav">
-          <button type="button" className="btn btn--ghost sh-btn" onClick={onBack}>
-            {t.back}
-          </button>
-        </div>
-      )}
-    </section>
-  )
-}
-
-function AmountQuestion({
-  t,
-  step,
-  total,
-  question,
-  why,
-  help,
-  example,
-  text,
-  onText,
-  onBack,
-  onNext,
-  below,
-}: {
-  t: StartText
-  step: Step
-  total: number
-  question: string
-  why: string
-  help: string
-  example: string
-  text: string
-  onText: (v: string) => void
-  onBack?: () => void
-  onNext: () => void
-  below?: ReactNode
-}) {
-  const amount = readAmount(text)
-  const ok = amount != null && (step === 'spending' ? amount >= 0 : amount > 0)
-
-  // The box groups the digits as they are typed (35000 → 35,000); the caret
-  // stays after the same digit it was after, not at the end.
-  const input = useRef<HTMLInputElement>(null)
-  const caret = useRef<number | null>(null)
-  useLayoutEffect(() => {
-    const el = input.current
-    if (caret.current == null || !el) return
-    let pos = 0
-    for (let seen = 0; pos < el.value.length && seen < caret.current; pos++) if (/\d/.test(el.value[pos])) seen++
-    caret.current = null
-    el.setSelectionRange(pos, pos)
-  }, [text])
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    if (ok) onNext()
-  }
-  return (
-    <section className="sh-card" aria-labelledby="sh-question">
-      <p className="sh-step">{t.questionOf(QUESTIONS.indexOf(step) + 1, total)}</p>
-      <h2 id="sh-question" className="sh-q">
-        {question}
-      </h2>
-      <WhyWeAsk t={t} why={why} />
-      <p className="sh-help">{help}</p>
-      <form className="sh-form" onSubmit={submit}>
-        <label className="sh-amount-field">
-          <span className="sh-rupee" aria-hidden="true">
-            ₹
-          </span>
-          <input
-            className="field__input sh-amount"
-            inputMode="numeric"
-            autoFocus
-            ref={input}
-            value={text}
-            onChange={(e) => {
-              caret.current = digitsBefore(e.target.value, e.target.selectionStart)
-              onText(groupDigits(e.target.value))
-            }}
-            placeholder={example}
-            aria-label={`${question} (${t.rupeesPerMonth})`}
-            aria-invalid={text.trim() !== '' && !ok}
-          />
-        </label>
-        {text.trim() !== '' && !ok && <p className="sh-help sh-warn">{t.typeAmount}</p>}
-        {below}
-        <div className="sh-nav">
-          {onBack && (
-            <button type="button" className="btn btn--ghost sh-btn" onClick={onBack}>
-              {t.back}
-            </button>
-          )}
-          <button type="submit" className="btn btn--primary sh-btn" disabled={!ok} aria-describedby={ok ? undefined : 'sh-to-go-on'}>
-            {t.next}
-          </button>
-        </div>
-        {!ok && text.trim() === '' && (
-          <p id="sh-to-go-on" className="sh-muted">
-            {t.typeToGoOn}
-          </p>
-        )}
-      </form>
-    </section>
-  )
-}
-
-// ---------- the plan ----------
-
-function bucketLines(t: StartText, plan: Extract<PlanResult, { kind: 'plan' }>): string[] {
-  const name = (id: StartTypeId) => t.types[id].name
+/** What the "when" question opens with: the loan first, then the emergency money. */
+function horizonContext(t: StartText, a: Answers): string[] {
   const lines: string[] = []
-  for (const b of plan.buckets) {
-    const amount = formatInrWhole(b.monthly)
-    if (b.kind === 'emergency') {
-      lines.push(t.lineEmergency(amount, formatInrWhole(b.target), t.months(b.months)))
-      if (plan.emergencyHeld > 0) lines.push(t.lineEmergencyHeld(formatInrWhole(plan.emergencyHeld), formatInrWhole(plan.emergencyTarget)))
-    } else if (b.kind === 'both') lines.push(t.lineBoth(amount))
-    else if (b.typeId === 'liquid' && plan.buckets.length === 1 && plan.goalType === 'liquid') lines.push(t.lineWithinYear(amount))
-    else lines.push(t.lineGoal(amount, name(b.typeId)))
-  }
-  if (plan.afterTarget) lines.push(t.lineAfter(formatInrWhole(plan.afterTarget.monthly), name(plan.afterTarget.typeId)))
-  if (plan.bank > 0) lines.push(t.lineBank(formatInrWhole(plan.bank)))
+  if (a.debt === 'yes') lines.push(t.q4Loan)
+  const em = emergencyContext(a)
+  if (em === 'ready') lines.push(t.q4Ready)
+  else if (em === 'half') lines.push(t.q4NotReady)
+  else if (em === 'all') lines.push(t.q4AllFirst)
   return lines
 }
 
-function TypeFunds({ t, typeId }: { t: StartText; typeId: StartTypeId }) {
-  const funds = useMutualFundTypeFunds(typeId, 3)
-  return (
-    <div className="sh-block">
-      <h4>{t.fundsTitle}</h4>
-      <p className="sh-rule">{t.fundsRule}</p>
-      <QueryBoundary query={funds}>
-        {(d) =>
-          d.rows.length === 0 ? (
-            <p className="sh-help">{t.noFunds}</p>
-          ) : (
-            <>
-              <div className="tablewrap">
-                <table className="table sh-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">{t.colFund}</th>
-                      <th scope="col" className="r">
-                        {t.colCost}
-                      </th>
-                      <th scope="col" className="r">
-                        {t.colGrowth}
-                      </th>
-                      <th scope="col" className="r">
-                        {t.colAge}
-                      </th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {d.rows.map((r, i) => (
-                      <tr key={r.schemeCode}>
-                        <td className="mf-wrap sh-fund">
-                          <Link to={reportHref(r.schemeCode)} title={r.schemeName}>
-                            {tidyName(r.schemeName)}
-                          </Link>
-                          {i === 0 && r.terPct != null && <span className="sh-tag">{t.lowestCost}</span>}
-                        </td>
-                        <td className="r num" data-label={t.colCost}>
-                          {r.terPct == null ? t.notKnown : `${r.terPct.toFixed(2)}%`}
-                        </td>
-                        <td className="r num" data-label={t.colGrowth}>
-                          {r.return5yPct == null ? t.notKnown : pct(r.return5yPct)}
-                        </td>
-                        <td className="r num" data-label={t.colAge}>
-                          {t.years(r.ageYears)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <p className="sh-muted">
-                {t.fundsCount(d.rows.length, d.matching, d.funds)} {t.fundsNotPicks}
-              </p>
-            </>
-          )
-        }
-      </QueryBoundary>
-    </div>
-  )
-}
-
-function TypeSection({ t, typeId, type }: { t: StartText; typeId: StartTypeId; type: MutualFundType | undefined }) {
-  const text = t.types[typeId]
-  const s = type?.stats ?? null
-  const since = monthYear(s?.worstFallFrom ?? '2016-01-01')
-  return (
-    <section className="sh-type" aria-label={t.forType(text.name)}>
-      <h3>{t.forType(text.name)}</h3>
-
-      <TypeFunds t={t} typeId={typeId} />
-
-      <div className="sh-block">
-        <h4>{t.whyTitle}</h4>
-        <ul className="sh-list">
-          {text.why.map((w) => (
-            <li key={w}>{w}</li>
-          ))}
-        </ul>
-      </div>
-
-      <div className="sh-block">
-        <h4>{t.wrongTitle}</h4>
-        <p className="sh-text">{text.wrong}</p>
-        {s?.worstFallPct != null && (
-          <p className="sh-text">{t.lowestPoint(formatInrWhole(100_000), formatInrWhole(lowestOfLakh(s.worstFallPct)), since)}</p>
-        )}
-      </div>
-
-      <div className="sh-block">
-        <h4>{t.didTitle}</h4>
-        {s == null ? (
-          <p className="sh-help">{t.noFigures}</p>
-        ) : (
-          <>
-            <p className="sh-text">
-              {t.grewLine(s.median5yPct == null ? t.notKnown : pct(s.median5yPct), s.median10yPct == null ? t.notKnown : pct(s.median10yPct))}
-            </p>
-            {s.worstFallPct != null && (
-              <p className="sh-text">{t.fellLine(pct(s.worstFallPct), since, s.worstFallFunds, monthYear(s.worstFallAliveBefore))}</p>
-            )}
-            <p className="sh-muted">
-              {t.middleFund} {t.pastNote}
-            </p>
-          </>
-        )}
-      </div>
-    </section>
-  )
-}
-
-function PlanView({
+function QuestionScreen({
   t,
-  plan,
-  income,
-  spending,
-  horizon,
+  a,
+  q,
+  set,
+  go,
   onBack,
-  onAgain,
 }: {
   t: StartText
-  plan: Extract<PlanResult, { kind: 'plan' }>
-  income: number
-  spending: number
-  horizon: Horizon
-  onBack: () => void
-  onAgain: () => void
+  a: Answers
+  q: Question
+  set: SetAnswer
+  go: (next: Answers) => void
+  onBack: (() => void) | null
 }) {
-  const types = useMutualFundTypes()
-  const byId = new Map((types.data?.types ?? []).map((x) => [x.id, x]))
-  const lines = bucketLines(t, plan)
-
-  // What the goal's money could grow to at its type's past middle rate, over the years question 4 stands for.
-  const years = HORIZON_YEARS[horizon]
-  const goalStats = byId.get(plan.goalType)?.stats ?? null
-  const rate = goalStats ? growthRate(years, goalStats.median5yPct, goalStats.median10yPct) : null
-  const growth = rate ? planGrowth(plan, years, rate.pct) : null
-  const thousands = (v: number) => formatInrWhole(Math.round(v / 1000) * 1000)
-  const paid = growth
-    ? [growth.first, ...(growth.then ? [growth.then] : [])]
-        .filter((p) => p.months > 0 && p.monthly > 0)
-        .map((p) => t.growPaid(formatInrWhole(p.monthly), t.months(p.months)))
-        .join(`, ${t.growThen} `)
-    : ''
-
-  const sips = plan.buckets.map((b) => t.inType(formatInrWhole(b.monthly), t.types[b.typeId].name)).join(` ${t.and} `)
+  const words = questionWords(t, q)
+  const list = questionsFor(a)
+  const context = q === 'horizon' ? horizonContext(t, a) : []
+  const pick = <K extends Question>(key: K, v: Answers[K]) => {
+    const next = { ...a, [key]: v }
+    set(key, v)
+    go(next)
+  }
+  const isAmount = q === 'income' || q === 'spending' || q === 'kept'
+  const ok = isAmount && amountOk(q, a[q])
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (ok) go(a)
+  }
+  const left = leftOf(a)
+  const back = onBack && (
+    <button type="button" className="btn btn--ghost sh-btn" onClick={onBack}>
+      {t.back}
+    </button>
+  )
 
   return (
-    <div className="sh-print">
-      <section className="sh-card sh-plan" aria-labelledby="sh-plan-title">
-        <h2 id="sh-plan-title" className="sh-q">
-          {t.planTitle}
-        </h2>
-        <p className="sh-text">{t.planLead(formatInrWhole(income), formatInrWhole(spending), formatInrWhole(plan.saved))}</p>
-        <ul className="sh-lines">
-          {lines.map((l) => (
-            <li key={l}>{l}</li>
-          ))}
-        </ul>
-        <div className="sh-block">
-          <h4>{t.ruleTitle}</h4>
-          <ul className="sh-list">
-            {t.ruleLines.map((l) => (
-              <li key={l}>{l}</li>
-            ))}
-          </ul>
-        </div>
-
-        {typesOf(plan.buckets).map((id) => (
-          <TypeSection key={id} t={t} typeId={id} type={byId.get(id)} />
-        ))}
-
-        {growth?.invested !== 0 && (
-          <div className="sh-block">
-            <h3>{t.growTitle}</h3>
-            {types.isPending ? (
-              <p className="sh-help">{t.loading}</p>
-            ) : growth == null || rate == null ? (
-              <p className="sh-help">{t.growNoRate}</p>
-            ) : (
-              <>
-                <p className="sh-line">{t.growLine(t.types[plan.goalType].name, t.years(years), thousands(growth.value))}</p>
-                <p className="sh-text">
-                  {t.growHow(paid, formatInrWhole(growth.invested), pct(rate.pct), t.years(rate.overYears), thousands(growth.value))}
-                </p>
-                <p className="sh-muted">{t.pastNote}</p>
-              </>
-            )}
+    <section className="sh-card" aria-labelledby="sh-question">
+      {context.map((c) => (
+        <p key={c} className="sh-context">
+          {c}
+        </p>
+      ))}
+      <p className="sh-step">{t.questionOf(list.indexOf(q) + 1, list.length)}</p>
+      <h2 id="sh-question" className="sh-q">
+        {words.question}
+      </h2>
+      <WhyWeAsk t={t} why={words.why} />
+      {words.help && <p className="sh-help">{words.help}</p>}
+      {isAmount ? (
+        <form className="sh-form" onSubmit={submit}>
+          <AmountField
+            key={q}
+            value={a[q]}
+            onValue={(v) => set(q, v)}
+            label={`${words.question} (${q === 'kept' ? '₹' : t.rupeesPerMonth})`}
+            example={words.example ?? ''}
+            autoFocus
+          />
+          {q === 'spending' && left != null && left > 0 && <p className="sh-saves">{t.savesAbout(formatInrWhole(roundTo100(left)))}</p>}
+          <div className="sh-nav">
+            {back}
+            <button type="submit" className="btn btn--primary sh-btn" disabled={!ok} aria-describedby={ok ? undefined : 'sh-to-go-on'}>
+              {t.next}
+            </button>
           </div>
-        )}
-
-        <div className="sh-block">
-          <h3>{t.startTitle}</h3>
-          <ol className="sh-list">
-            <li>{t.start1}</li>
-            <li>{t.start2}</li>
-            <li>{t.start3(sips)}</li>
-          </ol>
-        </div>
-
-        <div className="sh-block">
-          <h3>{t.termsTitle}</h3>
-          <ul className="sh-list">
-            {t.terms.map((l) => (
-              <li key={l}>{l}</li>
-            ))}
-          </ul>
-        </div>
-
-        <p className="sh-foot">{t.education}</p>
-        <p className="sh-foot">{t.sources}</p>
-      </section>
-
-      <div className="sh-nav sh-noprint">
-        <button type="button" className="btn btn--ghost sh-btn" onClick={onBack}>
-          {t.back}
-        </button>
-        <button type="button" className="btn btn--primary sh-btn" onClick={() => window.print()}>
-          {t.print}
-        </button>
-        <button type="button" className="btn btn--ghost sh-btn" onClick={onAgain}>
-          {t.startAgain}
-        </button>
-      </div>
-    </div>
+          {!ok && (
+            <p id="sh-to-go-on" className="sh-muted">
+              {t.typeToGoOn}
+            </p>
+          )}
+        </form>
+      ) : (
+        <>
+          {q === 'debt' && <Choices options={debtOptions(t)} picked={a.debt} onPick={(v) => pick('debt', v)} />}
+          {q === 'emergency' && <Choices options={emergencyOptions(t)} picked={a.emergency} onPick={(v) => pick('emergency', v)} />}
+          {q === 'horizon' && <Choices options={horizonOptions(t)} picked={a.horizon} onPick={(v) => pick('horizon', v)} />}
+          {q === 'reaction' && <Choices options={reactionOptions(t)} picked={a.reaction} onPick={(v) => pick('reaction', v)} />}
+          {back && <div className="sh-nav">{back}</div>}
+        </>
+      )}
+    </section>
   )
 }
 
@@ -478,12 +219,13 @@ function PlanView({
 export function StartHerePage() {
   const location = useLocation()
   const [lang, setLangState] = useState<Lang>(readLang)
-  const [step, setStep] = useState<Step>('income')
-  const [incomeText, setIncomeText] = useState('')
-  const [spendingText, setSpendingText] = useState('')
-  const [emergency, setEmergency] = useState<Emergency | null>(null)
-  const [horizon, setHorizon] = useState<Horizon | null>(null)
-  const [reaction, setReaction] = useState<Reaction | null>(null)
+  const [answers, setAnswers] = useState<Answers>(NO_ANSWERS)
+  const [screen, setScreen] = useState<Screen>('income')
+  const plan = useMemo<Plan | null>(() => {
+    const input = planInputOf(answers)
+    const result = input && planFor(input)
+    return result?.kind === 'plan' ? result : null
+  }, [answers])
 
   const explorer = explorerAddress(location.search)
   if (explorer) return <Navigate to={explorer} replace />
@@ -497,182 +239,49 @@ export function StartHerePage() {
       // A browser that keeps nothing still switches for this visit.
     }
   }
-
-  const income = readAmount(incomeText) ?? 0
-  const spending = readAmount(spendingText) ?? 0
-  // Question 5 is skipped for money needed within 3 years: the plan's Back goes to question 4 then.
-  const total = questionCount(horizon)
-  const back = () => setStep((s) => (s === 'plan' ? (horizon && !asksReaction(horizon) ? 'horizon' : 'reaction') : (PREVIOUS[s] ?? 'income')))
-  const again = () => {
-    setIncomeText('')
-    setSpendingText('')
-    setEmergency(null)
-    setHorizon(null)
-    setReaction(null)
-    setStep('income')
+  const set: SetAnswer = (q, v) => setAnswers((a) => ({ ...a, [q]: v }))
+  const toTop = () => {
+    if (typeof window !== 'undefined' && typeof window.scrollTo === 'function') window.scrollTo({ top: 0 })
   }
-  const plan =
-    emergency && horizon && (reaction || !asksReaction(horizon))
-      ? planFor({ income, spending, emergency, horizon, reaction: reaction ?? 'wait' })
-      : planFor({
-          income,
-          spending,
-          emergency: 'none',
-          horizon: '5y-plus',
-          reaction: 'wait',
-        })
-  const surplus = income - spending
+  const show = (s: Screen) => {
+    setScreen(s)
+    toTop()
+  }
+  const back = (from: Screen) => {
+    const before = screenBefore(answers, from)
+    if (before) show(before)
+  }
+  const again = () => {
+    setAnswers(NO_ANSWERS)
+    show('income')
+  }
 
   let body: ReactNode
-  switch (step) {
-    case 'income':
-      body = (
-        <AmountQuestion
-          t={t}
-          step="income"
-          total={total}
-          question={t.q1}
-          why={t.q1Why}
-          help={t.q1Help}
-          example={t.q1Example}
-          text={incomeText}
-          onText={setIncomeText}
-          onNext={() => setStep('spending')}
-        />
-      )
-      break
-    case 'spending':
-      body = (
-        <AmountQuestion
-          t={t}
-          step="spending"
-          total={total}
-          question={t.q2}
-          why={t.q2Why}
-          help={t.q2Help}
-          example={t.q2Example}
-          text={spendingText}
-          onText={setSpendingText}
-          onBack={back}
-          onNext={() => setStep(plan.kind === 'stop' ? 'stop' : 'emergency')}
-          below={
-            readAmount(spendingText) != null && surplus > 0 ? (
-              <p className="sh-saves">{t.savesAbout(formatInrWhole(Math.round(surplus / 100) * 100))}</p>
-            ) : null
-          }
-        />
-      )
-      break
-    case 'stop':
-      body = (
-        <Screen
-          t={t}
-          step="stop"
-          total={total}
-          question={plan.kind === 'stop' && plan.reason === 'too-little' ? t.tinyTitle(formatInrWhole(Math.max(0, surplus))) : t.stopTitle}
-          onBack={back}
-        >
-          <p className="sh-text">{t.stopLead}</p>
-          <ul className="sh-list">
-            {t.stopSteps.map((s) => (
-              <li key={s}>{s}</li>
-            ))}
-          </ul>
-          <p className="sh-text">{t.stopAgain}</p>
-        </Screen>
-      )
-      break
-    case 'emergency':
-      body = (
-        <Screen t={t} step="emergency" total={total} question={t.q3} why={t.q3Why} onBack={back}>
-          <div className="sh-choices">
-            {(
-              [
-                ['none', t.q3None],
-                ['some', t.q3Some],
-                ['enough', t.q3Enough],
-              ] as const
-            ).map(([key, label]) => (
-              <Choice
-                key={key}
-                label={label}
-                picked={emergency === key}
-                onPick={() => {
-                  setEmergency(key)
-                  setStep('horizon')
-                }}
-              />
-            ))}
-          </div>
-        </Screen>
-      )
-      break
-    case 'horizon':
-      body = (
-        <Screen
-          t={t}
-          step="horizon"
-          total={total}
-          question={t.q4}
-          why={t.q4Why}
-          context={emergency && emergencyFor(spending, emergency).met ? t.q4Ready : t.q4NotReady}
-          onBack={back}
-        >
-          <div className="sh-choices">
-            {(
-              [
-                ['within-1y', t.q4Within1, t.q4Within1Example],
-                ['1-3y', t.q4OneToThree, t.q4OneToThreeExample],
-                ['3-5y', t.q4ThreeToFive, t.q4ThreeToFiveExample],
-                ['5y-plus', t.q4FivePlus, t.q4FivePlusExample],
-              ] as const
-            ).map(([key, label, example]) => (
-              <Choice
-                key={key}
-                label={label}
-                example={example}
-                picked={horizon === key}
-                onPick={() => {
-                  setHorizon(key)
-                  setStep(asksReaction(key) ? 'reaction' : 'plan')
-                }}
-              />
-            ))}
-          </div>
-        </Screen>
-      )
-      break
-    case 'reaction':
-      body = (
-        <Screen t={t} step="reaction" total={total} question={t.q5} why={t.q5Why} onBack={back}>
-          <div className="sh-choices">
-            {(
-              [
-                ['take-out', t.q5Out],
-                ['wait', t.q5Wait],
-                ['put-more', t.q5More],
-              ] as const
-            ).map(([key, label]) => (
-              <Choice
-                key={key}
-                label={label}
-                picked={reaction === key}
-                onPick={() => {
-                  setReaction(key)
-                  setStep('plan')
-                }}
-              />
-            ))}
-          </div>
-        </Screen>
-      )
-      break
-    case 'plan':
-      body =
-        plan.kind === 'plan' && horizon ? (
-          <PlanView t={t} plan={plan} income={income} spending={spending} horizon={horizon} onBack={back} onAgain={again} />
-        ) : null
-      break
+  if (screen === 'plan') {
+    body = <PlanView t={t} answers={answers} set={set} plan={plan} onBack={() => back('plan')} onAgain={again} />
+  } else if (screen === 'stop') {
+    body = (
+      <section className="sh-card" aria-labelledby="sh-question">
+        <h2 id="sh-question" className="sh-q">
+          {t.planTitle}
+        </h2>
+        <StopWords t={t} a={answers} />
+        <div className="sh-nav">
+          <button type="button" className="btn btn--ghost sh-btn" onClick={() => back('stop')}>
+            {t.back}
+          </button>
+        </div>
+      </section>
+    )
+  } else {
+    const q = screen
+    const onBack = screenBefore(answers, q) ? () => back(q) : null
+    body = (
+      <div className="sh-ask">
+        <QuestionScreen key={q} t={t} a={answers} q={q} set={set} go={(next) => show(screenAfter(next, q))} onBack={onBack} />
+        <SoFar t={t} a={answers} />
+      </div>
+    )
   }
 
   return (

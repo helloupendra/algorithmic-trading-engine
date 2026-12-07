@@ -168,7 +168,14 @@ median direct growth fund of the type: `TypeId`, `AsOfDate`, `Funds`,
 `MedianVolatility`, `WorstFall` (the median of each fund's largest fall from a
 high since `WorstFallFrom`, 1 Jan 2016, counting only the `WorstFallFunds`
 funds with a NAV before `WorstFallAliveBefore`, 1 Jul 2019, so that every one
-went through March 2020), `ComputedUtc`. Fractions. Written by the stats job in
+went through March 2020), `ComputedUtc`. Since 8 Dec 2026 also
+`Quartile1_10y` and `Quartile3_10y`, and the typical fund's fall: of the funds
+behind `WorstFall`, the one whose own largest fall is nearest the median (the
+lower scheme code on a tie), as `TypicalFallScheme`, `TypicalFall`,
+`TypicalFallPeak` (the first day at the high), `TypicalFallTrough` and
+`TypicalFallRecovered` (null when not back at the high yet), so Start here can
+say "from Jan 2020 to Mar 2020 a typical fund of this type fell from ₹1,00,000
+to ₹62,052, and was back by Nov 2020". Fractions. Written by the stats job in
 the same run and transaction as `mf_scheme_stats`, from the same checked NAVs
 (NAV jumps taken out); replaced each run. A percentile is Excel's
 PERCENTILE.INC (linear between the two nearest funds).
@@ -569,7 +576,7 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 
 | Page | URL | What it shows |
 | --- | --- | --- |
-| Start here | `/funds` | The first screen, for someone new to money: five questions, one a screen, with big buttons and a Back button (income, spending, emergency money, when the money is needed, what the reader would do if ₹1,00,000 showed ₹70,000), then a printable plan. English or Hinglish (the words in `web/src/lib/startHereText.ts`; the choice kept in the browser). The rule and the table are in `web/src/lib/startHere.ts` (below). |
+| Start here | `/funds` | The first screen, for someone new to money: short questions, one a screen, with big buttons and a Back button (income, spending, a costly loan, emergency money and how much of it, when the money is needed, what the reader would do if ₹1,00,000 showed ₹70,000), "Your plan so far" filling in beside them, then a printable plan whose answers stay editable. English or Hinglish (the words in `web/src/lib/startHereText.ts`; the choice kept in the browser). The rule and the table are in `web/src/lib/startHere.ts` (below). |
 | More tools | `/funds/tools` | One link each to the explorer, compare, the calculators, the goal and the budget. |
 | Explore | `/funds/explore` | The explorer: search, category, plan and option filters, a sort and its direction, 50 rows a page, all kept in the address so a view can be shared. Each row: past 1, 3, 5 and 10-year returns with the place among peers, volatility, TER and the latest NAV. Opens sorted by name. Ticks pick 2 to 4 schemes to compare. |
 | A scheme's report | `/funds/{code}` | The fund report (above); a growth option links to the calculators with the scheme picked. Lit as More tools in the tab strip, like Explore, Compare and the calculators. |
@@ -577,13 +584,23 @@ grant. Its pages are in `web/src/pages/funds/`; the arithmetic is in
 | Calculators | `/funds/calculators?code=` | A monthly SIP or a lump sum on the scheme's real past NAVs from a day the reader picks (five years before the last NAV until then), with what was put in, what it was worth, the gain, XIRR (a SIP) or CAGR (a lump sum; none under a year), the value line and a year-end table. A goal calculator: the monthly SIP a target needs in so many years at a yearly rate the reader assumes, with the same at 2 points either side. A budget helper: take-home pay less the month's expenses. |
 
 How Start here works it out, the same for every reader:
-- left = income − spending, to ₹100; nothing left, or under ₹100 to put in,
-  ends on a kind screen with four first steps;
-- 20% of it stays in the bank, 80% goes into funds;
+- left = income − spending; nothing left, or under ₹500 (the smallest SIP most
+  funds take), ends after the spending question on a kind screen with three
+  ways to free up money, the amount said exactly;
+- 20% of it stays in the bank, 80% goes into funds, to ₹100; when that is under
+  ₹500 the plan starts at ₹500 and says so;
+- a credit card bill or personal loan not paid in full each month comes first
+  ("It costs 18–40% a year, more than any fund has grown", with the fastest
+  10-year median of the five types beside it): 80% of the invested amount goes
+  to it and the rest, at least ₹500 (nothing when under ₹1,000 is invested),
+  starts the emergency money in a liquid fund; the plan below is the one for
+  once the loan is cleared;
 - emergency money is 6 months of spending: "none" counts as ₹0 kept aside,
-  "some" as 3 months, "6 months or more" as there already. Until it is there,
-  half goes to a liquid fund for it (with the months it takes) and half to the
-  goal's type, then the full amount to the goal's type; once there, all of it;
+  "some" as the amount the reader then gives, "6 months or more" as there
+  already. Until it is there, half goes to a liquid fund for it (with the
+  months it takes; under 3 months is called quick) and half to the goal's
+  type, then the full amount to the goal's type; once there, all of it. When
+  either half would be under ₹500, all of it goes to the emergency money first;
 - a goal within a year: everything in one liquid fund line;
 - the type: within a year, liquid; 1 to 3 years, short duration; 3 to 5 years,
   conservative hybrid for a reader who would take the money out after a fall,
@@ -592,24 +609,47 @@ How Start here works it out, the same for every reader:
   (mutualfundssahihai.com) and SEBI's categorisation circular of 6 Oct 2017;
 - under each type: three funds by the fixed rule of
   `GET api/MutualFunds/types/{id}/funds`, why the type fits, what can go wrong
-  with its median fund's largest fall in rupees (₹1,00,000 → ₹62,100 for a
-  fall of 37.9%), and how the type did (median 5 and 10 years, largest fall);
-- what the goal's money could grow to in 1, 2, 4 or 10 years (one per answer
-  to question 4), at the type's median 10-year return for 10 years and 5-year
-  return otherwise, compounded monthly as the goal calculator does, counting
-  the half amount until the emergency money is there and the full one after;
-  rounded to ₹1,000 and called past, not promised;
-- every amount rounded to ₹100. The strongest wording is "fits you";
-  `startHere.test.ts` runs all 36 answers and the 12 type combinations, and
-  `startHereText.test.ts` checks the two languages have the same keys.
+  and how the type did. Every sentence with a figure takes it from
+  `mf_type_stats` (and the funds listed): the typical fund's fall as a story in
+  rupees with its months, the median and the middle half (25th to 75th
+  percentile) over 5 and 10 years, the median largest fall, the funds' cost,
+  the comparison with a liquid or a Nifty 50 index fund. A sentence whose
+  figure is not known is left out, never written with a gap;
+- what the goal's money could grow to, with a years slider (1 to 20, starting
+  at 1, 2, 4 or 10 years, one per answer to the "when" question), at the type's
+  median 10-year return for 10 years or more and 5-year return otherwise,
+  compounded monthly as the goal calculator does, counting the half amount
+  until the emergency money is there and the full one after; with the same at
+  the 25th and 75th percentile returns as a band. A chart draws it year by
+  year: one line, the band shaded, one axis, a tooltip on hover, tap or arrow
+  keys, and a table of the same numbers. Rounded to ₹1,000, past, not promised;
+- the plan replayed on real past NAVs from 5 and 10 years before the latest:
+  each month's amounts bought at the NAV of that day (or the next within 7
+  days) of the first listed fund of each type with prices from then, the NAVs
+  checked for jumps first; "put in ₹X; worth ₹Y" and the day it was furthest
+  below what had been put in by then. A type with no listed fund that old says
+  so;
+- every plan amount rounded to ₹100. The strongest wording is "fits you".
 
-Each question says why it is asked. Question 4 opens with what the emergency
-money answer means for the rest (half goes to emergency money first, or all of
-it to the goal). Question 5 is asked only for money kept 3 years or more, the
-only answers where it changes the type; otherwise the plan follows question 4
-and the count reads "4 of 4". Amount boxes group the digits as they are typed
-(35,000; 1,50,000). Fund names AMFI writes in capitals are shown with capital
-first letters, acronyms (SBI, HDFC, ETF, ...) kept (`tidyName`).
+Which questions come depends on the answers (`questionsFor`): the stop after
+spending, "how much is kept aside" only after "some", and the "after a fall"
+question only for money kept 3 years or more, the only answers where it
+changes the type; the count ("Question 3 of 7") follows. Each question says why
+it is asked. The "when" question opens with what the loan and the emergency
+money mean for the rest (half goes to emergency money first, all of it, or all
+of it to the goal). "Your plan so far" sits beside the questions on a wide
+screen and is a bar above the bottom tabs on a phone (`planSoFar`). On the
+plan, every answer is a chip ("Salary ₹50,000 ✎"); tapping one opens its
+control in place and the plan is worked out again at once; an answer a change
+makes necessary opens by itself. Amount boxes group the digits as they are
+typed (35,000; 1,50,000). Fund names AMFI writes in capitals are shown with
+capital first letters, acronyms (SBI, HDFC, ETF, ...) kept, and TrustMF spelt
+its own way (`tidyName`). `startHere.test.ts` runs all 72 answers, every
+question branch, the plan so far, the growth path and the replay on made-up
+NAVs; `startHereText.test.ts` checks the two languages have the same keys and
+that the type sentences take their figures from the stats; `funds.test.tsx`
+renders the plan with a loan, without, within a year, at the stop and in
+Hinglish.
 
 An old explorer address (`/funds?search=…`, `category`, `plan`, `option`,
 `sort`, `dir`, `page`) opens `/funds/explore` with the same words.

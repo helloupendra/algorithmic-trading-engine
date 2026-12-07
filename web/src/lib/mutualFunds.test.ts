@@ -101,6 +101,7 @@ describe('tidyName', () => {
     ['Navi Nifty 50 Index Fund', 'Navi Nifty 50 Index Fund'],
     ['360 ONE ELSS Tax Saver Nifty 50 Index Fund', '360 One ELSS Tax Saver Nifty 50 Index Fund'],
     ['JM Liquid Fund', 'JM Liquid Fund'],
+    ['TRUSTMF LIQUID FUND', 'TrustMF Liquid Fund'],
   ])('%s → %s', (amfi, shown) => {
     expect(tidyName(amfi)).toBe(shown)
   })
@@ -682,7 +683,7 @@ describe("the mutual fund pages' own words", () => {
   it('reads the files it means to', () => {
     const files = Object.keys(sources)
     expect(files.filter((f) => f.includes('pages/data/MutualFund')).length).toBe(1)
-    expect(files.filter((f) => f.includes('pages/funds/')).length).toBe(7)
+    expect(files.filter((f) => f.includes('pages/funds/')).length).toBe(9)
     expect(files.filter((f) => f.includes('startHere')).length).toBe(2)
     const all = Object.values(sources).flatMap(uiText).join('\n')
     // A scanner that stopped finding text would pass vacuously.

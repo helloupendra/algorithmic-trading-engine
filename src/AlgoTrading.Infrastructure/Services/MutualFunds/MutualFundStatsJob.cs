@@ -155,8 +155,8 @@ public sealed class MutualFundStatsJob
             if (s.Plan == "direct" && s.Type is { } type)
             {
                 if (!byType.TryGetValue(type.Id, out var funds)) byType[type.Id] = funds = [];
-                funds.Add(new FundTypeFigures.Fund(row.Return1y, row.Return3y, row.Return5y, row.Return10y, row.Volatility,
-                    FundTypeFigures.WorstFall(series)));
+                funds.Add(new FundTypeFigures.Fund(s.SchemeCode, row.Return1y, row.Return3y, row.Return5y, row.Return10y, row.Volatility,
+                    FundTypeFigures.WorstFallOf(series)));
             }
         }
 

@@ -1,6 +1,27 @@
 import { describe, expect, it } from 'vitest'
 
-import { START_TEXT, monthYear } from './startHereText'
+import { START_TEXT, monthYear, monthsBetween, shortMonthYear, type TypeFacts } from './startHereText'
+
+const FACTS: TypeFacts = {
+  fall: '−21.8%',
+  g10: '11.2%',
+  liquidG10: '6.1%',
+  niftyG10: '13.2%',
+  niftyFall: '−37.9%',
+  costLow: '0.10%',
+  costHigh: '0.20%',
+  backMonths: 8,
+}
+const NO_FACTS: TypeFacts = {
+  fall: null,
+  g10: null,
+  liquidG10: null,
+  niftyG10: null,
+  niftyFall: null,
+  costLow: null,
+  costHigh: null,
+  backMonths: null,
+}
 
 /** Every path to a value: "q1", "stopSteps", "types.liquid.why". */
 function shape(value: unknown, path = ''): Record<string, string> {
@@ -44,11 +65,48 @@ describe('Start here in both languages', () => {
     ])
     for (const lang of ['en', 'hi'] as const) {
       for (const type of Object.values(START_TEXT[lang].types)) {
-        expect(type.why.length).toBeGreaterThanOrEqual(2)
-        expect(type.why.length).toBeLessThanOrEqual(3)
-        expect(type.wrong).not.toBe('')
+        // With every figure known: three reasons; with none, the reasons that need no figure, never a gap.
+        expect(type.why(FACTS).filter((w) => w != null)).toHaveLength(3)
+        const bare = type.why(NO_FACTS).filter((w) => w != null)
+        expect(bare.length).toBeGreaterThanOrEqual(2)
+        for (const text of [...type.why(FACTS), ...bare, type.wrong(FACTS), type.wrong(NO_FACTS)]) {
+          if (text == null) continue
+          expect(text.trim()).not.toBe('')
+          expect(text).not.toMatch(/null|undefined|NaN/)
+        }
       }
     }
+  })
+
+  it('takes every figure about a type from its past figures, none written in', () => {
+    for (const lang of ['en', 'hi'] as const) {
+      const types = START_TEXT[lang].types
+      expect(types.liquid.why(FACTS).join(' ')).toContain('−21.8%')
+      expect(types.liquid.wrong(FACTS)).toContain('11.2%')
+      expect(types.liquid.wrong(FACTS)).toContain('13.2%')
+      expect(types['short-duration'].why(FACTS).join(' ')).toContain('6.1%')
+      expect(types['conservative-hybrid'].why(FACTS).join(' ')).toContain('−37.9%')
+      expect(types['balanced-advantage'].why(FACTS).join(' ')).toContain('−21.8%')
+      expect(types['index-nifty-50'].why(FACTS).join(' ')).toContain('0.10%')
+      expect(types['index-nifty-50'].why(FACTS).join(' ')).toContain('0.20%')
+      expect(types['index-nifty-50'].why(FACTS).join(' ')).toContain('8')
+      // No percent appears in a sentence unless a figure put it there.
+      for (const type of Object.values(types)) {
+        for (const text of [...type.why(NO_FACTS), type.wrong(NO_FACTS)]) if (text) expect(text).not.toMatch(/\d+\.\d+%/)
+      }
+    }
+  })
+
+  it('tells the typical fall as a story in rupees', () => {
+    const en = START_TEXT.en
+    expect(`${en.fallStory('Jan 2020', 'Mar 2020', '₹62,052')} ${en.fallBack('Nov 2020')}`).toBe(
+      'From Jan 2020 to Mar 2020, a typical fund of this type fell from ₹1,00,000 to ₹62,052. It was back by Nov 2020.',
+    )
+    expect(en.fallStory('Jun 2019', 'Jun 2019', '₹99,840')).toBe('In Jun 2019, a typical fund of this type fell from ₹1,00,000 to ₹99,840.')
+    expect(en.middleHalf('9.1%', '12.4%', 5)).toBe('The middle half of the funds grew between 9.1% and 12.4% a year over the last 5 years.')
+    expect(en.loanFirst).toBe('Pay this off first. It costs 18–40% a year, more than any fund has grown.')
+    expect(en.lineMinimum).toBe('Start with ₹500, the smallest SIP most funds take.')
+    expect(en.replayLine('₹1,44,000', '₹1,08,000', '31 December 2015')).toBe('Put in ₹1,44,000; worth ₹1,08,000 on 31 December 2015.')
   })
 
   it('writes Hinglish in the Roman alphabet', () => {
@@ -84,5 +142,21 @@ describe('monthYear', () => {
 
   it('leaves anything else as it came', () => {
     expect(monthYear('soon')).toBe('soon')
+    expect(shortMonthYear('soon')).toBe('soon')
+  })
+
+  it('writes the short month for the fall story', () => {
+    expect(shortMonthYear('2020-03-23')).toBe('Mar 2020')
+    expect(shortMonthYear('2020-11-05')).toBe('Nov 2020')
+  })
+})
+
+describe('monthsBetween', () => {
+  it('counts a part month as one', () => {
+    expect(monthsBetween('2020-03-23', '2020-11-05')).toBe(8)
+    expect(monthsBetween('2020-03-23', '2020-11-23')).toBe(8)
+    expect(monthsBetween('2020-03-23', '2020-11-24')).toBe(9)
+    expect(monthsBetween('2020-03-23', '2020-03-23')).toBe(0)
+    expect(monthsBetween('2020-03-23', '2020-01-01')).toBe(0)
   })
 })
