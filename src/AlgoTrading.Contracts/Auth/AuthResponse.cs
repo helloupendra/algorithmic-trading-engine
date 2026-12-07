@@ -20,7 +20,7 @@ namespace AlgoTrading.Contracts.Auth
         public string Email { get; set; } = string.Empty;
 
         /// <summary>
-        /// "Admin" or "Trader". Drives which navigation and routes the web client renders.
+        /// "Admin", "Trader" or "Viewer" (view-only). Drives which navigation and routes the web client renders.
         /// This is a convenience mirror of the token's role claim — the API authorizes on
         /// the token, never on this value.
         /// </summary>

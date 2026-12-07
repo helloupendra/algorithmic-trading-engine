@@ -90,6 +90,7 @@ public class ManualOrdersController : ControllerBase
     /// segment imposes: tick size, lot size, and what a unit of quantity means.
     /// </summary>
     [HttpGet("instrument")]
+    [ViewerRefused("Adds a symbol with no quote yet to the live feed's recording list, so the broker socket subscribes it.")]
     public async Task<IActionResult> GetInstrument(
         [FromQuery] string symbol,
         CancellationToken cancellationToken)

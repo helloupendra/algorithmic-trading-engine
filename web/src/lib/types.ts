@@ -1689,6 +1689,8 @@ export interface UserInvite {
   id: number
   email: string
   suggestedUserName: string
+  /** The account it makes: "Trader", or "Viewer" for a view-only account. */
+  role: string
   moduleKeys: string[]
   strategyPackageId: number | null
   createdBy: string

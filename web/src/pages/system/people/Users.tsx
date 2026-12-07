@@ -37,6 +37,7 @@ import { Badge, EmptyState, InlineError, Panel, QueryBoundary } from '../../../c
 function RoleBadge({ role }: { role: string }) {
   if (role === 'Admin') return <Badge tone="accent">Admin</Badge>
   if (role === 'Service') return <Badge tone="neutral">Service</Badge>
+  if (role === 'Viewer') return <Badge tone="neutral">View only</Badge>
   return <Badge tone="pos">Trader</Badge>
 }
 
@@ -737,6 +738,7 @@ function InvitesPanel({ onError }: { onError: (e: unknown) => void }) {
   const [form, setForm] = useState({
     email: '',
     suggestedUserName: '',
+    role: 'Trader' as 'Trader' | 'Viewer',
     moduleKeys: [] as string[],
     strategyPackageId: null as number | null,
     validDays: 7,
@@ -786,12 +788,15 @@ function InvitesPanel({ onError }: { onError: (e: unknown) => void }) {
             className="edit-grid"
             onSubmit={(e) => {
               e.preventDefault()
-              create.mutate(form, {
+              // A view-only account reads every product page by its role: the API refuses grants or a package for it.
+              const viewer = form.role === 'Viewer'
+              create.mutate(viewer ? { ...form, moduleKeys: [], strategyPackageId: null } : form, {
                 onSuccess: (created) => {
                   setLink(created.link)
                   setForm({
                     email: '',
                     suggestedUserName: '',
+                    role: 'Trader',
                     moduleKeys: [],
                     strategyPackageId: null,
                     validDays: 7,
@@ -828,6 +833,20 @@ function InvitesPanel({ onError }: { onError: (e: unknown) => void }) {
               />
             </div>
             <div className="field">
+              <label className="field__label" htmlFor="inv-role">
+                Account
+              </label>
+              <select
+                id="inv-role"
+                className="field__input"
+                value={form.role}
+                onChange={(e) => setForm({ ...form, role: e.target.value === 'Viewer' ? 'Viewer' : 'Trader' })}
+              >
+                <option value="Trader">Trader — holds what you tick below</option>
+                <option value="Viewer">View only — sees every product page, changes nothing</option>
+              </select>
+            </div>
+            <div className="field">
               <label className="field__label" htmlFor="inv-days">
                 Valid for (days)
               </label>
@@ -848,7 +867,8 @@ function InvitesPanel({ onError }: { onError: (e: unknown) => void }) {
               <select
                 id="inv-package"
                 className="field__input"
-                value={form.strategyPackageId ?? ''}
+                disabled={form.role === 'Viewer'}
+                value={form.role === 'Viewer' ? '' : form.strategyPackageId ?? ''}
                 onChange={(e) =>
                   setForm({
                     ...form,
@@ -865,7 +885,14 @@ function InvitesPanel({ onError }: { onError: (e: unknown) => void }) {
               </select>
             </div>
             <div className="edit-grid__actions">
-              <div className="grant-grid" style={{ marginBottom: 10 }}>
+              {form.role === 'Viewer' && (
+                <p className="muted" style={{ maxWidth: '78ch' }}>
+                  A view-only account sees the markets, the strategy library, stored backtest and Strategy Lab results,
+                  the research pages and mutual funds. It cannot start, save, change or delete anything, and never sees
+                  admin pages or anyone else's accounts, positions, orders or P&amp;L.
+                </p>
+              )}
+              <div className="grant-grid" style={{ marginBottom: 10, display: form.role === 'Viewer' ? 'none' : undefined }}>
                 {(modules.data ?? []).map((m) => {
                   if (m.adminOnly) return <AdminOnlyGrant key={m.key} module={m} />
                   const held = form.moduleKeys.includes(m.key)
@@ -935,7 +962,13 @@ function InvitesPanel({ onError }: { onError: (e: unknown) => void }) {
                         )}
                       </td>
                       <td className="mono">
-                        {inv.moduleKeys.length > 0 ? inv.moduleKeys.join(', ') : '—'}
+                        {inv.role === 'Viewer' ? (
+                          <Badge tone="neutral">view only</Badge>
+                        ) : inv.moduleKeys.length > 0 ? (
+                          inv.moduleKeys.join(', ')
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td>{inv.createdBy}</td>
                       <td>{formatAge(inv.expiresUtc)}</td>

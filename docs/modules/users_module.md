@@ -18,6 +18,7 @@ that a brand-new account holds nothing.
 | --- | --- |
 | `Admin` | Everything, including user management and the kill switch. Holds every module by definition. |
 | `Trader` | A person who trades. Sees only their own runs. Holds exactly the modules granted. |
+| `Viewer` | A person who looks at the product and changes nothing. Reads every product page a fully granted trader reads; every write is refused on the server. See [View-only accounts](#view-only-accounts). |
 | `Service` | A machine account — the Python engine signs in as one. No capital, no grants, never in the traders list, and it cannot reach anything behind the admin policy. |
 
 `Service` exists because the engine's account used to sit in the `Trader` role, where it was
@@ -35,7 +36,64 @@ contains.
 | `market-data` | Charts, option chain, watchlist, movers, news | `InstrumentsController`, `MarketIntelController` |
 
 Enforcement is the `[RequireModule(key)]` filter: admins and service accounts pass by role, a trader
-passes only with a grant, and a **disabled account never passes**.
+passes only with a grant, and a **disabled account never passes**. A Viewer passes by role for
+`strategies`, `backtesting`, `market-data` and `analysis` (`PlatformModules.ViewerReads`), and only
+for a read: the filter answers 403 to a Viewer's POST, PUT, PATCH or DELETE before anything else.
+The notebook is never a Viewer's.
+
+## View-only accounts
+
+A `Viewer` sees the whole product as a fully granted trader does and can change nothing. The rule
+lives on the server, so it holds for `curl` as much as for the console.
+
+**Every write is refused.** `ViewOnlyGuard` (`Api/Security/ViewOnly.cs`, in the pipeline after
+authorization) answers `403 {"message": "This is a view-only account."}` to any request from a
+Viewer that is not a GET, HEAD or OPTIONS. The exceptions are actions marked `[ViewerMayCall]`,
+and there are five, all about the person's own session:
+
+| Endpoint | Why a Viewer may call it |
+| --- | --- |
+| `POST /api/UserAuth/login` | signing in |
+| `POST /api/UserAuth/refresh` | keeping the session it already has |
+| `POST /api/UserAuth/logout` | signing out |
+| `POST /api/Users/me/password` | its own password |
+| `POST /api/Invites/{token}/accept` | accepting its own invite, which creates the account |
+
+A new write endpoint needs no thought to be safe: unmarked, it is refused.
+
+**Reads with a side effect, or that show the operator's machinery, are refused too.** They carry
+`[ViewerRefused]`: the broker session (`GET /api/Auth/session`), the kill switch status, feed and
+ingestor status, the recording watchlist and its stale list, the option chain recorder's health and
+poller, the instrument masters job, the signal and level alerters' status, the simulator's paper
+positions, a backtest's process logs, the order ticket's instrument lookup (it adds the symbol to
+the feed's recording list), and the live views of strategy runs
+(`GET /api/Strategy/live`, `GET /api/Strategy/runs/{id}/live`, which mark to market as they answer).
+`GET /api/Angel/movers?force=true` only refreshes for an admin; anyone else gets the cached answer.
+A mutual fund report's written summary is served to a Viewer only when one is already stored: a
+Viewer never makes the desk ask a model.
+
+**Other people's data stays closed.** Runs, positions, orders, portfolio and broker accounts answer
+for the caller alone unless the caller is an admin, and a Viewer is not one, so a Viewer sees none.
+Its strategy access (`StrategyAccess.ViewOnly`) shows the whole catalogue and can deploy nothing.
+Every `AdminOnly` endpoint refuses it, and the machine schemes (the Ira phone and data tokens,
+the metrics scrape) do not accept a console session at all.
+
+**Live feed.** A Viewer connects to `/hubs/livefeed` and receives pushes. `ViewOnlyHubFilter`
+refuses any hub method not marked `[ViewerMayCall]`; the four marked ones (Subscribe, Unsubscribe,
+SubscribeAll, UnsubscribeAll) only shape what that connection is sent.
+
+**Console.** The header shows a *View only* badge. Buttons that would change something are off,
+with the tooltip "View-only account: this cannot be changed here." Admin navigation is hidden. The
+readable research pages (backtest overview, runs, compare, Strategy Lab, forecasts) are open to
+`Admin` and `Viewer`; the pages that only write (the order ticket, the filter lab, a new backtest,
+a new Lab strategy) send a Viewer to the forbidden page. Queries the API refuses a Viewer are not
+asked, so no page fills with errors.
+
+**Tests.** `ViewOnlyAccessTests` starts the API's real routing, authentication and authorization
+with every controller, the hub and the metrics endpoint mapped, and walks every endpoint as a
+Viewer: each write must be refused unless it is one of the five above, each `AdminOnly` or machine
+endpoint must be refused, and the rest must be reached. The sets of `[ViewerMayCall]` and
+`[ViewerRefused]` actions are pinned, so adding to either is a deliberate change to the test.
 
 ## What an admin can do
 
@@ -147,7 +205,15 @@ never passes through the admin or a chat message.
 * An invite works **once** and expires (7 days by default, 90 maximum).
 * `POST /api/Invites/{id}/revoke` cancels an unused one.
 
-The admin chooses what the account starts with — module grants and a strategy package, both optional.
+The admin chooses the account: a `Trader` (the default) or a `Viewer` (`role` in the request, and
+the *Account* choice on the Invites tab). An invite cannot make an `Admin` or a `Service` account,
+and a role the platform does not know is refused rather than read as a trader. The role is stored on
+the invite (`user_invites.Role`, migration `20261207162147_UserInviteRole`, default `Trader`), so
+the token issued on acceptance already carries it.
+
+For a trader, the admin chooses what the account starts with — module grants and a strategy package,
+both optional. A Viewer takes neither: it reads by its role, and the API answers 400 to a Viewer
+invite that names grants or a package.
 **What makes this safe is not the invite but what it creates:** leave both empty and the account can
 sign in and do nothing. Verified: a new account with the `strategies` module but no package sees
 zero strategies.
@@ -162,7 +228,7 @@ Admin-only under `api/Users`, except `me/password`, which is `OwnPasswordControl
 | --- | --- | --- |
 | GET | `/api/Users` | every account with role, status, capital, grants, sessions |
 | GET | `/api/Users/modules` | the grantable module catalog |
-| GET | `/api/Users/roles` | the roles that exist |
+| GET | `/api/Users/roles` | the roles that exist (`Admin`, `Trader`, `Viewer`, `Service`) |
 | PATCH | `/api/Users/{id}` | role, isActive, capital, run cap (partial) |
 | PUT | `/api/Users/{id}/grants` | replace the account's grants |
 | POST | `/api/Users/{id}/password` | admin reset (also signs out everywhere) |

@@ -354,6 +354,7 @@ namespace AlgoTrading.Api.Controllers;
     /// </para>
     /// </remarks>
     [HttpGet("session")]
+    [ViewerRefused("The desk's own broker session: a connection a view-only account has no business seeing.")]
     public async Task<IActionResult> GetSession(CancellationToken cancellationToken)
     {
         bool mayReadTokens = MayReadBrokerTokens(User);

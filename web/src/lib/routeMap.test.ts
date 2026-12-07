@@ -14,16 +14,26 @@ import { GRANT_KEYS, WORKSPACES, accessFor, locate, navFor } from './modules'
 
 const appRoutes = [...appSource.matchAll(/<Route\b[^>]*?\bpath="([^"]+)"/g)].map((m) => m[1])
 
+/** The paths of the routes inside every block App.tsx opens with this guard. */
+const routesGuardedBy = (guard: string) =>
+  new Set(
+    [...appSource.matchAll(new RegExp(`<Route element=\\{${guard}\\}>([\\s\\S]*?)<\\/Route>`, 'g'))].flatMap((block) =>
+      [...block[1].matchAll(/\bpath="([^"]+)"/g)].map((m) => m[1]),
+    ),
+  )
+
 /** The routes inside the router's Admin guards. */
-const adminRoutes = new Set(
-  [...appSource.matchAll(/<Route element=\{<RequireRole role="Admin" \/>\}>([\s\S]*?)<\/Route>/g)].flatMap((block) =>
-    [...block[1].matchAll(/\bpath="([^"]+)"/g)].map((m) => m[1]),
-  ),
-)
+const adminRoutes = routesGuardedBy('<RequireRole role="Admin" />')
+/** Stored research an admin made and a view-only account may read. */
+const viewerReadRoutes = routesGuardedBy("<RequireRole role=\\{\\['Admin', 'Viewer'\\]\\} />")
+/** Pages that only write, kept from a view-only account. */
+const writeOnlyRoutes = routesGuardedBy('<NotViewOnly />')
 
 const adminNav = navFor(accessFor({ role: 'Admin' }))
 /** A trader holding every grant: what the registry would ever show a trader. */
 const traderNav = navFor(accessFor({ role: 'Trader', moduleGrants: [...GRANT_KEYS] }))
+/** A view-only account, with the modules its /me names (PlatformModules.ViewerReads). */
+const viewerNav = navFor(accessFor({ role: 'Viewer', moduleGrants: ['strategies', 'backtesting', 'market-data', 'analysis'] }))
 
 const pageUrls = WORKSPACES.flatMap((ws) => ws.tabs.flatMap((t) => t.pages.map((p) => p.to)))
 
@@ -84,11 +94,33 @@ describe('the router and the registry', () => {
   })
 
   it('guards exactly the routes the registry hides from traders', () => {
-    const wrong = consoleRoutes.filter((r) => adminRoutes.has(r) === (locate(sample(r), traderNav) !== null))
+    const guarded = (r: string) => adminRoutes.has(r) || viewerReadRoutes.has(r)
+    const wrong = consoleRoutes.filter((r) => guarded(r) === (locate(sample(r), traderNav) !== null))
     expect(wrong).toEqual([])
     // The two homes outside the workspaces: a board is an admin page, the account a trader's.
     expect(adminRoutes.has('/notebook/:id')).toBe(true)
     expect(adminRoutes.has('/account')).toBe(false)
+  })
+
+  it("opens to a view-only account exactly the admin's research the registry shows it", () => {
+    expect(viewerReadRoutes.size).toBeGreaterThan(5)
+    // Each is shown to a Viewer and to no trader.
+    expect([...viewerReadRoutes].filter((r) => !locate(sample(r), viewerNav) || locate(sample(r), traderNav))).toEqual([])
+    // Anything else a Viewer is shown that a trader is not would be an admin page: only the editor for a new lab
+    // strategy sits under a page it is shown, and the router keeps it the admin's.
+    const extra = consoleRoutes.filter((r) => locate(sample(r), viewerNav) && !locate(sample(r), traderNav) && !viewerReadRoutes.has(r))
+    expect(extra).toEqual(['/research/strategy-lab/new'])
+    expect(adminRoutes.has('/research/strategy-lab/new')).toBe(true)
+  })
+
+  it('keeps a view-only account off the pages that only write', () => {
+    expect([...writeOnlyRoutes].sort()).toEqual(['/research/lab', '/trade/ticket'])
+    expect([...writeOnlyRoutes].filter((r) => locate(sample(r), viewerNav) || !locate(sample(r), traderNav))).toEqual([])
+    // And off every admin page and workspace.
+    expect(viewerNav.map((w) => w.key)).not.toContain('system')
+    expect(viewerNav.map((w) => w.key)).not.toContain('ai')
+    expect(viewerNav.map((w) => w.key)).not.toContain('data')
+    expect(viewerNav.map((w) => w.key)).not.toContain('today')
   })
 
   it('serves no old URL as a page of its own', () => {

@@ -39,9 +39,10 @@ export function UserMenu({ user, isAdmin, onSignOut }: { user: MeResponse | null
         <div className="pop pop--menu" id="user-menu">
           <div className="pop__who">
             <b>{name}</b>
-            <span data-role={user?.role}>{user?.role}</span>
+            <span data-role={user?.role}>{user?.role === 'Viewer' ? 'View only' : user?.role}</span>
           </div>
-          {!isAdmin && (
+          {/* A trader's own broker account; a view-only account has none. */}
+          {!isAdmin && user?.role !== 'Viewer' && (
             <Link to={ACCOUNT_PAGE.to} className="pop__item">
               <IconUsers aria-hidden="true" /> {ACCOUNT_PAGE.label}
             </Link>

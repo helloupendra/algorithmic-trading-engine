@@ -1051,6 +1051,7 @@ public class StrategyController : ControllerBase
     /// run (403 otherwise).
     /// </summary>
     [HttpGet("runs/{runId:long}/live")]
+    [ViewerRefused("Marks the run's open positions to the last price and stores the marks.")]
     public async Task<ActionResult<StrategyLiveViewResponse>> GetRunLive(long runId, CancellationToken cancellationToken)
     {
         var running = _registry.Get(runId);
@@ -1110,6 +1111,7 @@ public class StrategyController : ControllerBase
     /// (403 otherwise — the same rule as the run-scoped route).
     /// </summary>
     [HttpGet("{id:int}/live")]
+    [ViewerRefused("Marks the strategy's open run positions to the last price and stores the marks.")]
     public async Task<ActionResult<StrategyLiveViewResponse>> GetLive(int id, CancellationToken cancellationToken)
     {
         var strategy = await _catalog.FindAsync(id, cancellationToken);

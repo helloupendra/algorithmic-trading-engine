@@ -36,6 +36,24 @@ public sealed record StrategyAccess(
 
     public bool IsUnrestricted { get; init; }
 
+    /// <summary>
+    /// A view-only account: it reads the whole library and may run nothing.
+    /// </summary>
+    public static StrategyAccess ViewOnly { get; } = new(
+        Array.Empty<string>(),
+        0,
+        0,
+        Array.Empty<string>(),
+        false,
+        null)
+    {
+        IncludesAllStrategies = true,
+        IsViewOnly = true,
+    };
+
+    /// <summary>True for a view-only account: every strategy is visible and none may be started.</summary>
+    public bool IsViewOnly { get; init; }
+
     /// <summary>True when the package deliberately covers the whole catalog.</summary>
     public bool IncludesAllStrategies { get; init; }
 

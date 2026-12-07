@@ -20,7 +20,8 @@ namespace AlgoTrading.Api.Controllers;
 /// Admin only, as starting a backtest is: every endpoint here starts a Python process on the desk's box or
 /// changes what one does. The exceptions are the runner's own: it signs in with the engine's Service account,
 /// reads its run (GET runs/{id}) and reports progress, its result or its failure. An admin may make those calls
-/// too, as for every runner callback on the platform.
+/// too, as for every runner callback on the platform. A view-only account reads what is stored (the strategies,
+/// the runs and their reports, the coverage) and nothing that starts a process: a trade's chart stays the admin's.
 /// </remarks>
 [RequireModule(PlatformModules.Backtesting)]
 [ApiController]
@@ -29,6 +30,12 @@ public class LabController : ControllerBase
 {
     /// <summary>The runner's account, and an admin.</summary>
     public const string RunnerOrAdmin = UserRoles.Service + "," + UserRoles.Admin;
+
+    /// <summary>
+    /// The stored strategies and their reports, read: an admin, and a view-only account, which is shown the desk's
+    /// research and starts none of it.
+    /// </summary>
+    public const string Readers = UserRoles.Admin + "," + UserRoles.Viewer;
 
     /// <summary>A report holds every trade: a five-year run on one-minute candles runs to tens of megabytes.</summary>
     private const long MaxResultBytes = 64L * 1024 * 1024;
@@ -64,7 +71,7 @@ public class LabController : ControllerBase
     // ------------------------------------------------------------------
 
     /// <summary>Every saved strategy, the most recently changed first, with its newest run.</summary>
-    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [Authorize(Roles = Readers)]
     [HttpGet("strategies")]
     public async Task<ActionResult<List<LabStrategyListItem>>> ListStrategies(CancellationToken cancellationToken)
         => Ok(await _strategies.ListAsync(cancellationToken));
@@ -81,7 +88,7 @@ public class LabController : ControllerBase
         return Ok(new { id });
     }
 
-    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [Authorize(Roles = Readers)]
     [HttpGet("strategies/{id:long}")]
     public async Task<ActionResult<LabStrategyResponse>> GetStrategy(long id, CancellationToken cancellationToken)
     {
@@ -138,7 +145,7 @@ public class LabController : ControllerBase
     }
 
     /// <summary>The days the Lab can run an index on; kept for ten minutes.</summary>
-    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [Authorize(Roles = Readers)]
     [HttpGet("coverage")]
     public async Task<ActionResult<LabCoverageResponse>> GetCoverage([FromQuery] string? underlying, CancellationToken cancellationToken)
     {
@@ -223,13 +230,13 @@ public class LabController : ControllerBase
     }
 
     /// <summary>The newest 200 runs, without their reports.</summary>
-    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    [Authorize(Roles = Readers)]
     [HttpGet("runs")]
     public async Task<ActionResult<List<LabRunListItem>>> ListRuns(CancellationToken cancellationToken)
         => Ok(await _views.ListAsync(cancellationToken));
 
     /// <summary>One run with its spec and, once completed, its report. The runner reads its instructions here.</summary>
-    [Authorize(Roles = RunnerOrAdmin)]
+    [Authorize(Roles = RunnerOrAdmin + "," + UserRoles.Viewer)]
     [HttpGet("runs/{id:long}")]
     public async Task<ActionResult<LabRunResponse>> GetRun(long id, CancellationToken cancellationToken)
     {

@@ -445,6 +445,7 @@ public class BacktestController : ControllerBase
     /// its final snapshot for the most recently finished runs, else empty.
     /// </summary>
     [HttpGet("runs/{id:long}/logs")]
+    [ViewerRefused("The runner's own output, which carries the server's paths.")]
     public IActionResult GetLogs(long id, [FromQuery] int take = DefaultLogTake)
         => Ok(_registry.GetLogs(id, take));
 

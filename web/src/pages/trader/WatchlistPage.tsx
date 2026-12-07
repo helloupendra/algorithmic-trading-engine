@@ -22,6 +22,7 @@ import {
   useResetMyWatchlist,
 } from '../../lib/queries'
 import type { MyWatchlistItem } from '../../lib/types'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { formatAge, formatPrice, pnlClass } from '../../lib/format'
 import { Badge, EmptyState, InlineError, Panel, QueryBoundary } from '../../components/ui'
 import { SymbolCombobox } from '../../components/SymbolCombobox'
@@ -48,6 +49,7 @@ export function WatchlistPage() {
   const add = useAddToMyWatchlist()
   const remove = useRemoveFromMyWatchlist()
   const reset = useResetMyWatchlist()
+  const viewOnly = useViewOnly()
   const [symbol, setSymbol] = useState('')
 
   return (
@@ -74,6 +76,7 @@ export function WatchlistPage() {
             className="chip-row"
             onSubmit={(e) => {
               e.preventDefault()
+              if (viewOnly) return
               const s = symbol.trim().toUpperCase()
               if (!s) {
                 document.getElementById('wl-symbol')?.focus()
@@ -85,21 +88,20 @@ export function WatchlistPage() {
             {/* A search, not a blank for the exact symbol: type "hdfc",
                 "crude", "nifty 23500 pe" and pick from the master. */}
             <div className="wl__search">
-              <SymbolCombobox id="wl-symbol" value={symbol} onChange={setSymbol} disabled={add.isPending} />
+              <SymbolCombobox id="wl-symbol" value={symbol} onChange={setSymbol} disabled={viewOnly || add.isPending} />
             </div>
             {/* Always at full colour: an empty box sends the focus back to the
                 search instead of greying the button out. */}
-            <button className="btn btn--primary btn--sm" disabled={add.isPending}>
+            <button className="btn btn--primary btn--sm" {...writeProps(viewOnly, add.isPending)}>
               {add.isPending ? 'Adding…' : 'Add'}
             </button>
             <button
               type="button"
               className="btn btn--ghost btn--sm"
-              disabled={reset.isPending}
+              {...writeProps(viewOnly, reset.isPending, 'Remove every symbol from your list')}
               onClick={() => {
                 if (window.confirm('Remove every symbol from your watchlist?')) reset.mutate()
               }}
-              title="Remove every symbol from your list"
             >
               Clear
             </button>
@@ -170,7 +172,7 @@ export function WatchlistPage() {
                               <button
                                 type="button"
                                 className="btn btn--ghost btn--sm"
-                                disabled={remove.isPending}
+                                {...writeProps(viewOnly, remove.isPending)}
                                 onClick={() => remove.mutate(item.symbol)}
                               >
                                 Remove

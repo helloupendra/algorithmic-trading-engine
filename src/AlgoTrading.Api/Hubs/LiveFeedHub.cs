@@ -163,6 +163,7 @@ public class LiveFeedHub : Hub
     /// set past <see cref="LiveFeedSubscriptions.MaxSymbolsPerConnection"/>
     /// adds nothing and fails with a message the page can show.
     /// </remarks>
+    [ViewerMayCall("Only shapes which prices this connection is sent; nothing is stored or shared.")]
     public int Subscribe(string[]? symbols)
     {
         var result = _subscriptions.Subscribe(Context.ConnectionId, symbols);
@@ -177,6 +178,7 @@ public class LiveFeedHub : Hub
     }
 
     /// <summary>Removes symbols from this connection's set. Returns how many it still follows.</summary>
+    [ViewerMayCall("Only shapes which prices this connection is sent; nothing is stored or shared.")]
     public int Unsubscribe(string[]? symbols) => _subscriptions.Unsubscribe(Context.ConnectionId, symbols);
 
     /// <summary>
@@ -189,6 +191,7 @@ public class LiveFeedHub : Hub
     /// (<see cref="ModuleAccess"/>): the whole feed is what those endpoints
     /// serve, and a websocket must not be a way around them.
     /// </remarks>
+    [ViewerMayCall("Only shapes which prices this connection is sent; nothing is stored or shared.")]
     public async Task<bool> SubscribeAll()
     {
         var decision = await ModuleAccess.CheckAsync(Context.User, _users, PlatformModules.MarketData, Context.ConnectionAborted);
@@ -199,6 +202,7 @@ public class LiveFeedHub : Hub
     }
 
     /// <summary>Back to only the symbols this connection subscribed.</summary>
+    [ViewerMayCall("Only shapes which prices this connection is sent; nothing is stored or shared.")]
     public bool UnsubscribeAll()
     {
         _subscriptions.SetAll(Context.ConnectionId, false);

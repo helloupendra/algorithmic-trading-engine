@@ -118,6 +118,25 @@ public class MutualFundSummaryTests
     }
 
     [Fact]
+    public async Task A_view_only_reader_is_given_a_summary_already_written_and_never_asks_a_model()
+    {
+        var model = new ScriptedModel(Good);
+        var writer = new MutualFundSummaryWriter(model, new MemoryCache(new MemoryCacheOptions()));
+
+        // A Viewer's GET sets off no model call: before anyone else has asked, there is simply none yet.
+        var before = await writer.WriteAsync(9, Report(), default, mayAsk: false);
+        Assert.Null(before.Summary);
+        Assert.Equal(MutualFundSummaryWriter.NotWrittenNote, before.Note);
+        Assert.Empty(model.Asked);
+
+        await writer.WriteAsync(7, Report(), default);
+        var after = await writer.WriteAsync(9, Report(), default, mayAsk: false);
+
+        Assert.Equal(Good, after.Summary!.Text);
+        Assert.Single(model.Asked);
+    }
+
+    [Fact]
     public async Task Without_a_model_the_report_has_no_summary_and_says_why()
     {
         var result = await new MutualFundSummaryWriter(new ScriptedModel(), new MemoryCache(new MemoryCacheOptions())).WriteAsync(7, Report(), default);

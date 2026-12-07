@@ -67,6 +67,14 @@ public static class PlatformModules
             AdminOnly: true),
     };
 
+    /// <summary>
+    /// The modules a view-only account (<see cref="UserRoles.Viewer"/>) reads by its
+    /// role: every module a trader can be offered, plus the desk's forecasts. Never the
+    /// Notebook, whose boards are a person's own notes. Reads only: the API refuses a
+    /// Viewer's writes whatever the module.
+    /// </summary>
+    public static readonly IReadOnlyList<string> ViewerReads = new[] { Strategies, Backtesting, MarketData, Analysis };
+
     public static bool IsKnown(string? key)
         => key is not null && All.Any(m => string.Equals(m.Key, key, StringComparison.OrdinalIgnoreCase));
 }

@@ -43,7 +43,8 @@ export const API_BASE_URL: string =
   import.meta.env.VITE_API_BASE_URL ?? (import.meta.env.DEV ? 'http://localhost:5025' : '')
 
 
-export type UserRole = 'Admin' | 'Trader'
+/** Viewer: a view-only account. It reads the product and the API refuses every change it asks for. */
+export type UserRole = 'Admin' | 'Trader' | 'Viewer'
 
 export interface AuthUser {
   id: number

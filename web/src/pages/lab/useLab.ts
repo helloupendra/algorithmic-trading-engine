@@ -144,12 +144,15 @@ export function useDeleteLabRun() {
   })
 }
 
-/** One trade's day on a chart; a finished run's charts never change. */
-export function useLabTradeChart(runId: number | null, trade: number | null) {
+/**
+ * One trade's day on a chart; a finished run's charts never change. The desk draws it on request (a tool run), which
+ * is the admin's to ask for: a view-only account passes `enabled` false.
+ */
+export function useLabTradeChart(runId: number | null, trade: number | null, enabled = true) {
   return useQuery({
     queryKey: ['lab', 'chart', runId, trade],
     queryFn: () => labApi.tradeChart(runId!, trade!),
-    enabled: runId != null && trade != null,
+    enabled: enabled && runId != null && trade != null,
     staleTime: Number.POSITIVE_INFINITY,
     retry: 1,
   })

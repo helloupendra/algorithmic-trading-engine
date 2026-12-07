@@ -59,10 +59,17 @@ public class AuthService : IAuthService
         if (emailExists)
             throw new InvalidOperationException("Email is already registered.");
 
+        // A person: a trader by default, or a view-only account. An admin is made by
+        // changing the role of an account that exists, never at creation.
+        string? role = string.IsNullOrWhiteSpace(request.Role) ? UserRoles.Trader : UserRoles.Normalize(request.Role);
+        if (role is null || !UserRoles.Invitable.Contains(role, StringComparer.Ordinal))
+            throw new InvalidOperationException($"A new account is a {string.Join(" or ", UserRoles.Invitable)}, not '{request.Role}'.");
+
         var user = new AppUser
         {
             UserName = userName,
             Email = email,
+            Role = role,
             IsActive = true,
             CreatedUtc = DateTime.UtcNow,
             UpdatedUtc = DateTime.UtcNow
@@ -216,10 +223,15 @@ public class AuthService : IAuthService
         if (user is null)
             return null;
 
-        // Admins (and the Service user) hold every module by role; a trader
-        // holds what was granted, the same rows RequireModule checks.
+        // Admins (and the Service user) hold every module by role; a Viewer reads
+        // a fixed set by role; a trader holds what was granted, the same rows
+        // RequireModule checks.
         List<string>? grants = null;
-        if (!string.Equals(user.Role, UserRoles.Admin, StringComparison.Ordinal) &&
+        if (string.Equals(user.Role, UserRoles.Viewer, StringComparison.Ordinal))
+        {
+            grants = PlatformModules.ViewerReads.ToList();
+        }
+        else if (!string.Equals(user.Role, UserRoles.Admin, StringComparison.Ordinal) &&
             !string.Equals(user.Role, UserRoles.Service, StringComparison.Ordinal))
         {
             grants = await _dbContext.UserModuleGrants
@@ -271,10 +283,15 @@ public class AuthService : IAuthService
         if (user is null)
             return null;
 
-        // Admins (and the Service user) hold every module by role; a trader
-        // holds what was granted, the same rows RequireModule checks.
+        // Admins (and the Service user) hold every module by role; a Viewer reads
+        // a fixed set by role; a trader holds what was granted, the same rows
+        // RequireModule checks.
         List<string>? grants = null;
-        if (!string.Equals(user.Role, UserRoles.Admin, StringComparison.Ordinal) &&
+        if (string.Equals(user.Role, UserRoles.Viewer, StringComparison.Ordinal))
+        {
+            grants = PlatformModules.ViewerReads.ToList();
+        }
+        else if (!string.Equals(user.Role, UserRoles.Admin, StringComparison.Ordinal) &&
             !string.Equals(user.Role, UserRoles.Service, StringComparison.Ordinal))
         {
             grants = await _dbContext.UserModuleGrants

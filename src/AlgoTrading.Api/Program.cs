@@ -725,6 +725,10 @@ app.UseAuthorization();
 // never stored — see ActivityLogMiddleware.
 app.UseMiddleware<AlgoTrading.Api.Services.ActivityLogMiddleware>();
 
+// A view-only account changes nothing: every write it sends is refused here, but for its own session's, as is a
+// read that changes something anyway. After the activity log, so a refused attempt is still on the record.
+app.UseViewOnlyGuard();
+
 app.MapControllers();
 
 // Only the dedicated scraper credential opens metrics, even through the public

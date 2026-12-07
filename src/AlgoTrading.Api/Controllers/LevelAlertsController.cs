@@ -192,6 +192,7 @@ public class LevelAlertsController : ControllerBase
 
     /// <summary>The service's health, and what it is watching: for a trader, only the targets of their own rules.</summary>
     [HttpGet("status")]
+    [ViewerRefused("The alert scanner's desk-wide errors and Telegram delivery counts.")]
     public async Task<ActionResult<LevelAlertStatusDto>> GetStatus(
         [FromServices] TelegramSender telegram,
         CancellationToken cancellationToken)

@@ -12,6 +12,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { formatAge } from '../../lib/format'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import {
   PORTFOLIO_BROKERS,
   connectionView,
@@ -182,6 +183,7 @@ export function FirstRunPanel({
     return i === -1 ? PORTFOLIO_BROKERS.length : i
   }
   const shown = [...connections].sort((a, b) => order(a.broker) - order(b.broker))
+  const viewOnly = useViewOnly()
   return (
     <section className="panel pf-first" aria-labelledby="pf-first-title">
       <h2 className="pf-first__title" id="pf-first-title">
@@ -198,7 +200,7 @@ export function FirstRunPanel({
               <b>{c.name}</b>
               <span className="pf-first__how">{howItLinks(c)}</span>
             </div>
-            <button type="button" className="btn" onClick={() => onConnect(c)} disabled={pendingBroker === c.broker}>
+            <button type="button" className="btn" onClick={() => onConnect(c)} {...writeProps(viewOnly, pendingBroker === c.broker)}>
               {pendingBroker === c.broker ? 'Opening…' : `Connect ${c.name}`}
             </button>
           </li>
@@ -297,6 +299,7 @@ export function TokenDialog({
   onLinked: (name: string) => void
 }) {
   const invalidate = useInvalidatePortfolio()
+  const viewOnly = useViewOnly()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const name = connection.name
@@ -378,7 +381,7 @@ export function TokenDialog({
           <button type="button" className="btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="btn btn--primary" disabled={busy || fields.length === 0}>
+          <button type="submit" className="btn btn--primary" {...writeProps(viewOnly, busy || fields.length === 0)}>
             {busy ? 'Linking…' : `Link ${name}`}
           </button>
         </div>

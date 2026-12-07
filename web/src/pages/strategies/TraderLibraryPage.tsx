@@ -22,6 +22,7 @@ import {
   useStrategyLivesRepriced,
 } from '../../lib/queries'
 import { answerAsOf } from '../../lib/asOf'
+import { useViewOnly } from '../../lib/auth'
 import { formatDateTime, formatDuration, formatNumber } from '../../lib/format'
 import { runDurationSeconds, runNetPnl } from '../../lib/runHistory'
 import { Panel, QueryBoundary, StatTile } from '../../components/ui'
@@ -244,6 +245,7 @@ export function TraderLibraryPage() {
 
   const navigate = useNavigate()
   const [launching, setLaunching] = useState<StrategyListItem | null>(null)
+  const viewOnly = useViewOnly()
 
   // "Deploy this strategy…" on a How-it-works page lands here with the strategy
   // in the address; the dialog opens on it as soon as the catalogue arrives,
@@ -253,9 +255,9 @@ export function TraderLibraryPage() {
     const wanted = Number(search.get('strategy'))
     if (!Number.isInteger(wanted) || wanted <= 0 || !strategies.data) return
     const found = strategies.data.find((s) => s.id === wanted)
-    if (found) setLaunching(found)
+    if (found && !viewOnly) setLaunching(found)
     setSearch({}, { replace: true })
-  }, [search, setSearch, strategies.data])
+  }, [search, setSearch, strategies.data, viewOnly])
 
   return (
     <div className="page">

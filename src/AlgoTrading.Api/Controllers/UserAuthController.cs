@@ -60,6 +60,7 @@ namespace AlgoTrading.Api.Controllers
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitPolicies.SignIn)]
         [HttpPost("login")]
+        [ViewerMayCall("Signing in.")]
         public async Task<IActionResult> Login(
             [FromBody] LoginRequest request,
             CancellationToken cancellationToken)
@@ -115,6 +116,7 @@ namespace AlgoTrading.Api.Controllers
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitPolicies.SignIn)]
         [HttpPost("refresh")]
+        [ViewerMayCall("Keeping the session it already has.")]
         public async Task<IActionResult> Refresh(
             [FromBody] RefreshTokenRequest request,
             CancellationToken cancellationToken)
@@ -152,6 +154,7 @@ namespace AlgoTrading.Api.Controllers
         [AllowAnonymous]
         [EnableRateLimiting(RateLimitPolicies.SignIn)]
         [HttpPost("logout")]
+        [ViewerMayCall("Signing out.")]
         public async Task<IActionResult> Logout(
             [FromBody] LogoutRequest request,
             CancellationToken cancellationToken)

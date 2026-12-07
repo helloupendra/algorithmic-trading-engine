@@ -104,6 +104,7 @@ public class RiskController : ControllerBase
     }
 
     [HttpGet("killswitch/status")]
+    [ViewerRefused("Who pulled the desk's kill switch, and why.")]
     [Authorize]
     public async Task<IActionResult> GetKillSwitchStatusOld(CancellationToken cancellationToken)
     {
@@ -112,6 +113,7 @@ public class RiskController : ControllerBase
     }
 
     [HttpGet("status")]
+    [ViewerRefused("Who pulled the desk's kill switch, and why.")]
     [Authorize]
     public async Task<IActionResult> GetKillSwitchStatus(CancellationToken cancellationToken)
     {

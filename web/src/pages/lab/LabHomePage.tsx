@@ -8,6 +8,8 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { InlineError, Panel, QueryBoundary } from '../../components/ui'
+import { WriteLink } from '../../components/WriteLink'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { IconClock, IconFlask, IconPlus, IconStop, IconTrash } from '../../components/icons'
 import { formatDateTime, formatNumber } from '../../lib/format'
 import { isLabRunActive, type LabRunSummary, type LabStrategySummary } from '../../lib/lab'
@@ -21,6 +23,7 @@ const RECENT_RUNS = 25
 
 function StrategyRow({ strategy }: { strategy: LabStrategySummary }) {
   const remove = useDeleteLabStrategy()
+  const viewOnly = useViewOnly()
   const last = strategy.lastRun
   function confirmDelete() {
     if (window.confirm(`Delete "${strategy.name}"? Its runs stay in the list below. This cannot be undone.`)) remove.mutate(strategy.id)
@@ -55,7 +58,7 @@ function StrategyRow({ strategy }: { strategy: LabStrategySummary }) {
             <Link className="btn btn--sm" to={`/research/strategy-lab/${strategy.id}`}>
               Open
             </Link>
-            <button type="button" className="btn btn--ghost btn--sm" disabled={remove.isPending} onClick={confirmDelete} aria-label={`Delete ${strategy.name}`} title="Delete this strategy">
+            <button type="button" className="btn btn--ghost btn--sm" {...writeProps(viewOnly, remove.isPending, 'Delete this strategy')} onClick={confirmDelete} aria-label={`Delete ${strategy.name}`}>
               <IconTrash style={{ width: 13, height: 13 }} />
             </button>
           </span>
@@ -75,6 +78,7 @@ function StrategyRow({ strategy }: { strategy: LabStrategySummary }) {
 function RunRow({ run }: { run: LabRunSummary }) {
   const stop = useStopLabRun()
   const remove = useDeleteLabRun()
+  const viewOnly = useViewOnly()
   const active = isLabRunActive(run.status)
   function confirmStop() {
     if (window.confirm(`Stop the run "${run.name}"?`)) stop.mutate(run.id)
@@ -109,11 +113,11 @@ function RunRow({ run }: { run: LabRunSummary }) {
               Open
             </Link>
             {active && (
-              <button type="button" className="btn btn--danger btn--sm" disabled={stop.isPending} onClick={confirmStop} title="Stop this run">
+              <button type="button" className="btn btn--danger btn--sm" {...writeProps(viewOnly, stop.isPending, 'Stop this run')} onClick={confirmStop}>
                 <IconStop style={{ width: 12, height: 12 }} /> {stop.isPending ? 'Stopping…' : 'Stop'}
               </button>
             )}
-            <button type="button" className="btn btn--ghost btn--sm" disabled={remove.isPending} onClick={confirmDelete} aria-label={`Delete run ${run.name}`} title={active ? 'Stop this run and delete it' : 'Delete this run and its report'}>
+            <button type="button" className="btn btn--ghost btn--sm" {...writeProps(viewOnly, remove.isPending, active ? 'Stop this run and delete it' : 'Delete this run and its report')} onClick={confirmDelete} aria-label={`Delete run ${run.name}`}>
               <IconTrash style={{ width: 13, height: 13 }} />
             </button>
           </span>
@@ -145,9 +149,9 @@ export function LabHomePage() {
             years of NIFTY, BANKNIFTY and SENSEX minute data with a full report.
           </p>
         </div>
-        <Link className="btn btn--primary" to="/research/strategy-lab/new">
+        <WriteLink className="btn btn--primary" to="/research/strategy-lab/new">
           <IconPlus style={{ width: 14, height: 14 }} /> New strategy
-        </Link>
+        </WriteLink>
       </header>
 
       <Panel

@@ -13,7 +13,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useAuth } from '../../lib/auth'
+import { VIEW_ONLY_TIP, useAuth, useViewOnly, writeProps } from '../../lib/auth'
 import {
   useBrokerSession,
   useFnoUnderlyings,
@@ -256,6 +256,7 @@ export function StrategyCard({
   allowWhileActive?: boolean
 }) {
   const s = strategy
+  const viewOnly = useViewOnly()
   const lots = Math.max(1, s.defaultLots || 1)
   const on = activeUnderlyings(s)
   const requirements = contractRequirementsOf(s.contractRequirements)
@@ -307,11 +308,13 @@ export function StrategyCard({
           type="button"
           className="btn btn--sm btn--primary"
           onClick={() => onStart(s)}
-          title={
+          {...writeProps(
+            viewOnly,
+            false,
             on.length > 0 && !allowWhileActive
               ? `Already running on ${on.join(', ')} — pick a different underlying`
-              : undefined
-          }
+              : undefined,
+          )}
         >
           <IconPlay style={{ width: 13, height: 13 }} /> {label}
         </button>
@@ -934,6 +937,7 @@ export function LaunchDialog({
   const start = useStartStrategy()
   const readiness = useReadiness()
   const { isAdmin, user } = useAuth()
+  const viewOnly = useViewOnly()
   const cardRef = useDialogChrome(onClose)
 
   const supported = useMemo(
@@ -1079,7 +1083,7 @@ export function LaunchDialog({
       </span>,
     )
 
-  const canStart = !!chosen && !chosenTaken && !start.isPending && !strategy.backtestOnly
+  const canStart = !viewOnly && !!chosen && !chosenTaken && !start.isPending && !strategy.backtestOnly
 
   return (
     <div
@@ -1296,7 +1300,7 @@ export function LaunchDialog({
             <button type="button" className="btn btn--ghost" onClick={onClose}>
               Cancel
             </button>
-            <button type="button" className="btn btn--pos" disabled={!canStart} onClick={submit}>
+            <button type="button" className="btn btn--pos" disabled={!canStart} title={viewOnly ? VIEW_ONLY_TIP : undefined} onClick={submit}>
               <IconPlay style={{ width: 14, height: 14 }} />
               {start.isPending
                 ? 'Starting…'

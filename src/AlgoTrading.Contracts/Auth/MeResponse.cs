@@ -11,7 +11,7 @@ namespace AlgoTrading.Contracts.Auth
         public string Email { get; set; } = string.Empty;
 
         /// <summary>
-        /// "Admin" or "Trader".
+        /// "Admin", "Trader" or "Viewer" (view-only).
         /// </summary>
         public string Role { get; set; } = string.Empty;
 

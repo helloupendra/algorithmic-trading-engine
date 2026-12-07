@@ -30,6 +30,12 @@ public class UserInvite
     /// <summary>Suggested username; the invitee may change it when accepting.</summary>
     public string SuggestedUserName { get; set; } = string.Empty;
 
+    /// <summary>
+    /// The role the account is created with: Trader, or Viewer for a view-only account
+    /// (<see cref="Constants.UserRoles.Invitable"/>).
+    /// </summary>
+    public string Role { get; set; } = Constants.UserRoles.Trader;
+
     /// <summary>Modules the new account gets on acceptance. Empty is allowed.</summary>
     public string ModuleKeysCsv { get; set; } = string.Empty;
 

@@ -368,6 +368,13 @@ public class UserAdminService : IUserAdminService
             return true;
         }
 
+        // A view-only account reads a fixed set by its role, whatever grants a row may hold; that it may only read
+        // is the API's ViewOnlyGuard and the module gate's own check.
+        if (string.Equals(user.Role, UserRoles.Viewer, StringComparison.Ordinal))
+        {
+            return PlatformModules.ViewerReads.Contains(moduleKey, StringComparer.Ordinal);
+        }
+
         return await _dbContext.UserModuleGrants
             .AsNoTracking()
             .AnyAsync(x => x.UserId == userId && x.ModuleKey == moduleKey, cancellationToken);

@@ -37,6 +37,7 @@ namespace AlgoTrading.Api.Controllers
         }
 
         [HttpGet("status")]
+        [ViewerRefused("The alerter's processes and ids; reading it clears the stored id of one that died.")]
         [Authorize]
         public async Task<IActionResult> GetStatus(
             [FromServices] IConfiguration configuration,

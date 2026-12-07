@@ -10,6 +10,8 @@ import { useBacktestRuns, useDeleteBacktest, useStopBacktest } from '../../lib/q
 import { formatDateTime, formatNumber, formatPercent } from '../../lib/format'
 import { resolutionLabel } from '../../lib/symbols'
 import { InlineError, Panel, QueryBoundary } from '../../components/ui'
+import { WriteLink } from '../../components/WriteLink'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { IconClock, IconPlus, IconStop, IconTrash } from '../../components/icons'
 import type { BacktestRunSummary } from '../../lib/types'
 import { togglePick } from '../../lib/backtestCompare'
@@ -22,6 +24,7 @@ const STATUSES = ['Running', 'Pending', 'Completed', 'Failed', 'Stopped'] as con
 function RunRow({ run, picked, onPick }: { run: BacktestRunSummary; picked: readonly number[]; onPick: (runId: number) => void }) {
   const stop = useStopBacktest()
   const remove = useDeleteBacktest()
+  const viewOnly = useViewOnly()
   const active = isActiveStatus(run.status)
 
   function confirmStop() {
@@ -76,9 +79,8 @@ function RunRow({ run, picked, onPick }: { run: BacktestRunSummary; picked: read
             <button
               type="button"
               className="btn btn--danger btn--sm"
-              disabled={stop.isPending}
+              {...writeProps(viewOnly, stop.isPending, 'Stop this backtest')}
               onClick={confirmStop}
-              title="Stop this backtest"
             >
               <IconStop style={{ width: 12, height: 12 }} /> {stop.isPending ? 'Stopping…' : 'Stop'}
             </button>
@@ -86,9 +88,8 @@ function RunRow({ run, picked, onPick }: { run: BacktestRunSummary; picked: read
             <button
               type="button"
               className="btn btn--ghost btn--sm"
-              disabled={remove.isPending}
+              {...writeProps(viewOnly, remove.isPending, 'Delete this run and its results')}
               onClick={confirmDelete}
-              title="Delete this run and its results"
               aria-label={`Delete run ${run.runId}`}
             >
               <IconTrash style={{ width: 13, height: 13 }} />
@@ -134,9 +135,9 @@ export function BacktestRunsPage() {
             Every replay, newest first. Results survive restarts — delete what you no longer need.
           </p>
         </div>
-        <Link className="btn btn--primary" to="/research/backtests/new">
+        <WriteLink className="btn btn--primary" to="/research/backtests/new">
           <IconPlus style={{ width: 14, height: 14 }} /> New backtest
-        </Link>
+        </WriteLink>
       </header>
 
       <Panel

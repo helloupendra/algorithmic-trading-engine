@@ -41,6 +41,7 @@ import {
   type LabTradeRow,
 } from '../../lib/lab'
 import { PnlValue, useDialogChrome } from '../strategies/shared'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { BacktestStatusBadge, formatDayRange } from '../backtesting/shared'
 import { formatDayWithYear } from '../backtesting/readings'
 import { LabLinesChart, PnlBars, TradeChart } from './charts'
@@ -307,7 +308,8 @@ function readChart(raw: unknown): LabTradeChart {
 }
 
 function TradeModal({ runId, trade, onClose }: { runId: number; trade: LabTradeRow; onClose: () => void }) {
-  const chart = useLabTradeChart(runId, trade.n)
+  const viewOnly = useViewOnly()
+  const chart = useLabTradeChart(runId, trade.n, !viewOnly)
   const cardRef = useDialogChrome(onClose)
   const data = useMemo(() => (chart.data ? readChart(chart.data) : null), [chart.data])
 
@@ -366,7 +368,9 @@ function TradeModal({ runId, trade, onClose }: { runId: number; trade: LabTradeR
               </div>
             )}
           </dl>
-          {chart.isPending ? (
+          {viewOnly ? (
+            <p className="small-note">The day's chart is drawn on request, which a view-only account does not make. The trade's figures are above.</p>
+          ) : chart.isPending ? (
             <Loading label="Loading the day's minutes…" />
           ) : chart.isError ? (
             <InlineError error={chart.error} />
@@ -592,6 +596,7 @@ export function LabRunPage() {
   const run = useLabRun(id)
   const stop = useStopLabRun()
   const remove = useDeleteLabRun()
+  const viewOnly = useViewOnly()
   const view = run.data
   const active = isLabRunActive(view?.status)
   const result = view?.result ?? null
@@ -650,14 +655,14 @@ export function LabRunPage() {
         {view && (
           <div className="run-card__actions">
             {active ? (
-              <button type="button" className="btn btn--danger btn--sm" disabled={stop.isPending} onClick={confirmStop}>
+              <button type="button" className="btn btn--danger btn--sm" {...writeProps(viewOnly, stop.isPending)} onClick={confirmStop}>
                 <IconStop style={{ width: 13, height: 13 }} /> {stop.isPending ? 'Stopping…' : 'Stop'}
               </button>
             ) : null}
-            <button type="button" className="btn btn--ghost btn--sm" disabled={remove.isPending} onClick={confirmDelete}>
+            <button type="button" className="btn btn--ghost btn--sm" {...writeProps(viewOnly, remove.isPending)} onClick={confirmDelete}>
               <IconTrash style={{ width: 13, height: 13 }} /> {remove.isPending ? 'Deleting…' : 'Delete'}
             </button>
-            <button type="button" className="btn btn--primary btn--sm" disabled={!view.spec} onClick={editAgain} title="Open the editor with this run's rules and period">
+            <button type="button" className="btn btn--primary btn--sm" {...writeProps(viewOnly, !view.spec, "Open the editor with this run's rules and period")} onClick={editAgain}>
               <IconPen style={{ width: 13, height: 13 }} /> Edit and run again
             </button>
           </div>

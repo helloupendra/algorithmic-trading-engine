@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { AuthProvider } from './lib/auth'
 import { ROUTE_MOVES } from './lib/routeMap'
 import { AppLayout } from './components/AppLayout'
-import { ByRole, MovedTo, RedirectIfAuthenticated, RequireAuth, RequireRole, WorkspaceLanding } from './components/RouteGuards'
+import { ByRole, MovedTo, NotViewOnly, RedirectIfAuthenticated, RequireAuth, RequireRole, WorkspaceLanding } from './components/RouteGuards'
 import { LoginPage } from './pages/LoginPage'
 import { AcceptInvitePage } from './pages/AcceptInvitePage'
 import { LandingPage } from './pages/LandingPage'
@@ -178,13 +178,29 @@ export default function App() {
                   {/* Every open leg and the day's orders, across runs and manual books. */}
                   <Route path="/trade/positions" element={<PositionsPage />} />
                   <Route path="/trade/orders" element={<OrdersPage />} />
-                  <Route path="/trade/ticket" element={<ManualOrderPage />} />
+                  {/* A page that only writes: never a view-only account's. */}
+                  <Route element={<NotViewOnly />}>
+                    <Route path="/trade/ticket" element={<ManualOrderPage />} />
+                    <Route path="/research/lab" element={<FilterLabPage />} />
+                  </Route>
 
                   {/* Every user's own demat and broker accounts, read-only; the API answers for the caller alone. */}
                   <Route path="/portfolio" element={<PortfolioPage />} />
 
-                  {/* Research. */}
-                  <Route path="/research/lab" element={<FilterLabPage />} />
+                  {/* Research: stored results an admin made and a view-only account may read. Starting,
+                      saving and a trade's chart stay the admin's, on the pages and in the API. */}
+                  <Route element={<RequireRole role={['Admin', 'Viewer']} />}>
+                    <Route path="/research/backtests" element={<BacktestOverviewPage />} />
+                    <Route path="/research/backtests/runs" element={<BacktestRunsPage />} />
+                    <Route path="/research/backtests/runs/:id" element={<BacktestRunPage />} />
+                    <Route path="/research/backtests/compare" element={<BacktestComparePage />} />
+                    {/* A strategy written in words, checked and backtested (docs/modules/strategy_lab.md). */}
+                    <Route path="/research/strategy-lab" element={<LabHomePage />} />
+                    <Route path="/research/strategy-lab/:id" element={<LabEditorPage />} />
+                    <Route path="/research/strategy-lab/runs/:runId" element={<LabRunPage />} />
+                    {/* Forecasts with proof; its sections are tabs on the one page (?section=). */}
+                    <Route path="/research/forecasts" element={<AnalysisPage />} />
+                  </Route>
 
                   {/* Outside the workspaces: the trader's own account, from the avatar menu. */}
                   <Route path="/account" element={<AccountPage />} />
@@ -204,18 +220,8 @@ export default function App() {
                     <Route path="/trade/runs" element={<LiveRunnerPage />} />
                     <Route path="/trade/risk" element={<RiskV2Page />} />
 
-                    <Route path="/research/backtests" element={<BacktestOverviewPage />} />
                     <Route path="/research/backtests/new" element={<NewBacktestPage />} />
-                    <Route path="/research/backtests/runs" element={<BacktestRunsPage />} />
-                    <Route path="/research/backtests/runs/:id" element={<BacktestRunPage />} />
-                    <Route path="/research/backtests/compare" element={<BacktestComparePage />} />
-                    {/* A strategy written in words, checked and backtested (docs/modules/strategy_lab.md). */}
-                    <Route path="/research/strategy-lab" element={<LabHomePage />} />
                     <Route path="/research/strategy-lab/new" element={<LabEditorPage />} />
-                    <Route path="/research/strategy-lab/:id" element={<LabEditorPage />} />
-                    <Route path="/research/strategy-lab/runs/:runId" element={<LabRunPage />} />
-                    {/* Forecasts with proof; its sections are tabs on the one page (?section=). */}
-                    <Route path="/research/forecasts" element={<AnalysisPage />} />
                     {/* The board list; a board itself is the full-window route above. */}
                     <Route path="/research/notebook" element={<NotebookPage />} />
 

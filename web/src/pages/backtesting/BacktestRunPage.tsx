@@ -29,6 +29,7 @@ import { formatContract, resolutionLabel } from '../../lib/symbols'
 import { backtestPositionsCsv, backtestPositionsCsvName, positionRowClass, positionValues } from '../../lib/positions'
 import { describeRiskRules, effectiveRisk, isRiskEmpty } from '../../lib/risk'
 import { Badge, InlineError, Loading, Panel, StatTile } from '../../components/ui'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { ExportCsvButton } from '../../components/ExportCsvButton'
 import { IconActivity, IconFlask, IconLayers, IconPlay, IconStop, IconTrash } from '../../components/icons'
 import type { BacktestPosition, BacktestRunView } from '../../lib/types'
@@ -158,6 +159,7 @@ export function BacktestRunPage() {
   const strategies = useStrategies()
   const stop = useStopBacktest()
   const remove = useDeleteBacktest()
+  const viewOnly = useViewOnly()
 
   const [showActivity, setShowActivity] = useState(false)
   const [showNotes, setShowNotes] = useState(true)
@@ -234,19 +236,22 @@ export function BacktestRunPage() {
         {view && (
           <div className="run-card__actions">
             {active ? (
-              <button type="button" className="btn btn--danger btn--sm" disabled={stop.isPending} onClick={confirmStop}>
+              <button type="button" className="btn btn--danger btn--sm" {...writeProps(viewOnly, stop.isPending)} onClick={confirmStop}>
                 <IconStop style={{ width: 13, height: 13 }} /> {stop.isPending ? 'Stopping…' : 'Stop'}
               </button>
             ) : (
-              <button type="button" className="btn btn--ghost btn--sm" disabled={remove.isPending} onClick={confirmDelete}>
+              <button type="button" className="btn btn--ghost btn--sm" {...writeProps(viewOnly, remove.isPending)} onClick={confirmDelete}>
                 <IconTrash style={{ width: 13, height: 13 }} /> {remove.isPending ? 'Deleting…' : 'Delete'}
               </button>
             )}
             <button
               type="button"
               className="btn btn--primary btn--sm"
-              disabled={!strategy}
-              title={strategy ? 'Open the dialog pre-filled with this run' : 'The strategy is no longer in the catalogue'}
+              {...writeProps(
+                viewOnly,
+                !strategy,
+                strategy ? 'Open the dialog pre-filled with this run' : 'The strategy is no longer in the catalogue',
+              )}
               onClick={() => setRerun(true)}
             >
               <IconPlay style={{ width: 13, height: 13 }} /> Run again

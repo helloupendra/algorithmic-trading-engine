@@ -9,6 +9,7 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from './api'
+import { useViewOnly } from './auth'
 import type {
   LevelAlertFire,
   LevelAlertRule,
@@ -52,10 +53,13 @@ export function useLevelAlertFires(mine: boolean) {
 }
 
 export function useLevelAlertStatus() {
+  // The scanner's desk-wide errors and Telegram counts: the API refuses them to a view-only account.
+  const viewOnly = useViewOnly()
   return useQuery({
     queryKey: ['level-alerts', 'status'],
     queryFn: () => api.get<LevelAlertStatus>(`${BASE}/status`),
     refetchInterval: 10_000,
+    enabled: !viewOnly,
   })
 }
 

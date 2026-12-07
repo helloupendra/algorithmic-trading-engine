@@ -18,6 +18,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Badge, InlineError, Loading, Panel } from '../../components/ui'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { DateField } from '../../components/DateField'
 import { IconFlask, IconPlay, IconTrash } from '../../components/icons'
 import { formatNumber } from '../../lib/format'
@@ -88,6 +89,8 @@ export function LabEditorPage() {
   const save = useSaveLabStrategy()
   const start = useStartLabRun()
   const remove = useDeleteLabStrategy()
+  // A view-only account reads a saved strategy here; nothing it types is kept or run.
+  const viewOnly = useViewOnly()
 
   const [text, setText] = useState('')
   const [form, setForm] = useState<LabForm>(() => specToForm(carried.spec ? normalizeSpec(carried.spec) : defaultSpec()))
@@ -121,7 +124,7 @@ export function LabEditorPage() {
     setFilled(formKey(shown))
   }, [id, strategy.data, carried.spec, loadedId])
 
-  const dirty = snapshot(text, form) !== saved
+  const dirty = !viewOnly && snapshot(text, form) !== saved
   useEffect(() => {
     if (!dirty) return
     const warn = (e: BeforeUnloadEvent) => {
@@ -309,7 +312,7 @@ export function LabEditorPage() {
             Back to the Strategy Lab
           </Link>
           {id != null && (
-            <button type="button" className="btn btn--ghost btn--sm" disabled={remove.isPending} onClick={confirmDelete}>
+            <button type="button" className="btn btn--ghost btn--sm" {...writeProps(viewOnly, remove.isPending)} onClick={confirmDelete}>
               <IconTrash style={{ width: 13, height: 13 }} /> {remove.isPending ? 'Deleting…' : 'Delete'}
             </button>
           )}
@@ -329,7 +332,7 @@ export function LabEditorPage() {
           onChange={(e) => setText(e.target.value)}
         />
         <div className="sl-read-row">
-          <button type="button" className="btn btn--primary" disabled={!text.trim() || parse.isPending} onClick={readIt}>
+          <button type="button" className="btn btn--primary" {...writeProps(viewOnly, !text.trim() || parse.isPending)} onClick={readIt}>
             {parse.isPending ? 'Reading…' : 'Read it'}
           </button>
           <span className="field__help">
@@ -492,18 +495,21 @@ export function LabEditorPage() {
             </>
           )}
         </span>
-        <button type="button" className="btn btn--sm" disabled={check.isPending} onClick={runCheck}>
+        <button type="button" className="btn btn--sm" {...writeProps(viewOnly, check.isPending)} onClick={runCheck}>
           {check.isPending ? 'Checking…' : 'Check'}
         </button>
-        <button type="button" className="btn btn--sm" disabled={save.isPending || (attempted && saveBlocked)} onClick={runSave} title={saveBlocked ? 'Give it a name and fix the numbers marked in the form' : 'Keep this strategy in the list'}>
+        <button type="button" className="btn btn--sm" {...writeProps(viewOnly, save.isPending || (attempted && saveBlocked), saveBlocked ? 'Give it a name and fix the numbers marked in the form' : 'Keep this strategy in the list')} onClick={runSave}>
           {save.isPending ? 'Saving…' : 'Save'}
         </button>
         <button
           type="button"
           className="btn btn--primary btn--sm"
-          disabled={start.isPending || (attempted && runBlocked)}
+          {...writeProps(
+            viewOnly,
+            start.isPending || (attempted && runBlocked),
+            runBlocked ? runReasons[0] : `Run on ${formatDayWithYear(from)} to ${formatDayWithYear(to)}`,
+          )}
           onClick={runNow}
-          title={runBlocked ? runReasons[0] : `Run on ${formatDayWithYear(from)} to ${formatDayWithYear(to)}`}
         >
           <IconPlay style={{ width: 13, height: 13 }} /> {start.isPending ? 'Starting…' : 'Run'}
         </button>

@@ -84,7 +84,9 @@ public class LabControllerTests
     public void Every_action_names_its_policy()
     {
         // A new action with no attribute would fall back to "any signed-in user".
-        var runnerActions = new[] { nameof(LabController.GetRun), nameof(LabController.ReportProgress), nameof(LabController.CompleteRun), nameof(LabController.FailRun) };
+        // The runner's own calls; a stored run is also read by a view-only account, as are the lists.
+        var runnerActions = new[] { nameof(LabController.ReportProgress), nameof(LabController.CompleteRun), nameof(LabController.FailRun) };
+        var readerActions = new[] { nameof(LabController.ListStrategies), nameof(LabController.GetStrategy), nameof(LabController.GetCoverage), nameof(LabController.ListRuns) };
 
         foreach (var action in typeof(LabController).GetMethods(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.DeclaredOnly))
         {
@@ -92,9 +94,19 @@ public class LabControllerTests
                 .Cast<Microsoft.AspNetCore.Authorization.AuthorizeAttribute>().ToList();
             var single = Assert.Single(authorize);
 
-            if (runnerActions.Contains(action.Name))
+            if (action.Name == nameof(LabController.GetRun))
+            {
+                Assert.Equal(LabController.RunnerOrAdmin + "," + AlgoTrading.Domain.Constants.UserRoles.Viewer, single.Roles);
+                Assert.Null(single.Policy);
+            }
+            else if (runnerActions.Contains(action.Name))
             {
                 Assert.Equal(LabController.RunnerOrAdmin, single.Roles);
+                Assert.Null(single.Policy);
+            }
+            else if (readerActions.Contains(action.Name))
+            {
+                Assert.Equal(LabController.Readers, single.Roles);
                 Assert.Null(single.Policy);
             }
             else

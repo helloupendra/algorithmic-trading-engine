@@ -19,7 +19,8 @@ namespace AlgoTrading.Api.Controllers;
 /// <remarks>
 /// Signing up is not open. What makes invites safe is not the invite but what it
 /// creates — a Trader with no module grants and no strategy package, which can
-/// sign in and do nothing until an admin says otherwise.
+/// sign in and do nothing until an admin says otherwise, or a Viewer, which can
+/// look at the product and change nothing.
 /// <para>
 /// Only the token's hash is stored. The plaintext is returned once, at creation,
 /// so a database dump cannot hand anyone a working invite.
@@ -51,12 +52,14 @@ public class InvitesController : ControllerBase
     private static string Hash(string token)
         => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)));
 
+    /// <param name="Role">"Trader" (when left out) or "Viewer", a view-only account.</param>
     public record CreateInviteRequest(
         string Email,
         string? SuggestedUserName,
         IReadOnlyList<string>? ModuleKeys,
         long? StrategyPackageId,
-        int? ValidDays);
+        int? ValidDays,
+        string? Role = null);
 
     /// <summary>Creates an invite and returns its link. The token is shown only now.</summary>
     [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
@@ -78,6 +81,13 @@ public class InvitesController : ControllerBase
             return BadRequest(new { message = $"An account already exists for {email}." });
         }
 
+        // No role means a trader; a role the platform does not know is refused, never read as a trader.
+        string? role = string.IsNullOrWhiteSpace(request.Role) ? UserRoles.Trader : UserRoles.Normalize(request.Role);
+        if (role is null || !UserRoles.Invitable.Contains(role, StringComparer.Ordinal))
+        {
+            return BadRequest(new { message = $"An invite is for a {string.Join(" or ", UserRoles.Invitable)}, not '{request.Role}'." });
+        }
+
         var moduleKeys = (request.ModuleKeys ?? Array.Empty<string>())
             .Select(x => x?.Trim().ToLowerInvariant() ?? string.Empty)
             .Where(x => x.Length > 0)
@@ -90,6 +100,13 @@ public class InvitesController : ControllerBase
             {
                 return BadRequest(new { message = $"'{key}' is not a module." });
             }
+        }
+
+        // A view-only account reads its modules by role and runs nothing: a grant or a package on its invite would
+        // promise something it will never have.
+        if (role == UserRoles.Viewer && (moduleKeys.Count > 0 || request.StrategyPackageId is not null))
+        {
+            return BadRequest(new { message = "A view-only account takes no module grants and no strategy package: it reads the product by its role." });
         }
 
         if (request.StrategyPackageId is long packageId &&
@@ -109,6 +126,7 @@ public class InvitesController : ControllerBase
             TokenHash = Hash(token),
             Email = email,
             SuggestedUserName = (request.SuggestedUserName ?? email.Split('@')[0]).Trim(),
+            Role = role,
             ModuleKeysCsv = string.Join(",", moduleKeys),
             StrategyPackageId = request.StrategyPackageId,
             CreatedBy = User.GetUserName() ?? "admin",
@@ -121,12 +139,13 @@ public class InvitesController : ControllerBase
 
         string frontend = configuration["Frontend:BaseUrl"]?.TrimEnd('/') ?? "http://localhost:5173";
 
-        _logger.LogInformation("Invite for {Email} created by {Actor}.", email, invite.CreatedBy);
+        _logger.LogInformation("Invite for {Email} ({Role}) created by {Actor}.", email, role, invite.CreatedBy);
 
         return Ok(new
         {
             invite.Id,
             invite.Email,
+            invite.Role,
             invite.ExpiresUtc,
             Link = $"{frontend}/invite/{token}",
             Message = "Copy the link now — it is not shown again, and the token is not recoverable.",
@@ -151,6 +170,7 @@ public class InvitesController : ControllerBase
             x.Id,
             x.Email,
             x.SuggestedUserName,
+            x.Role,
             ModuleKeys = x.ModuleKeysCsv
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
             x.StrategyPackageId,
@@ -208,7 +228,7 @@ public class InvitesController : ControllerBase
             return NotFound(new { message = "This invitation is not valid. Ask for a new one." });
         }
 
-        return Ok(new { invite.Email, invite.SuggestedUserName, invite.ExpiresUtc });
+        return Ok(new { invite.Email, invite.SuggestedUserName, invite.Role, invite.ExpiresUtc });
     }
 
     public record AcceptInviteRequest(string UserName, string Password);
@@ -219,6 +239,7 @@ public class InvitesController : ControllerBase
     /// </summary>
     [AllowAnonymous]
     [HttpPost("{token}/accept")]
+    [ViewerMayCall("Accepting the person's own invite; it creates their account and nothing else.")]
     public async Task<IActionResult> Accept(
         string token,
         [FromBody] AcceptInviteRequest request,
@@ -254,6 +275,8 @@ public class InvitesController : ControllerBase
                     UserName = userName,
                     Email = invite.Email,
                     Password = request.Password,
+                    // Set at creation, so the token this answer carries already holds the invite's role.
+                    Role = invite.Role,
                 },
                 cancellationToken);
         }

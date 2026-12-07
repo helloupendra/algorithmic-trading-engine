@@ -19,7 +19,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useAuth } from '../../../lib/auth'
+import { useAuth, useViewOnly, writeProps } from '../../../lib/auth'
 import { formatDateTime } from '../../../lib/format'
 import { UNDERLYINGS } from '../../../lib/optionChain'
 import { scannerHealth } from '../../../lib/patterns'
@@ -120,6 +120,7 @@ function Editor({
   defaults: { price: number; pcr: number }
 }) {
   const save = useSaveLevelAlert()
+  const viewOnly = useViewOnly()
   const now = useLevelAlertNow(form.kind, form.target)
   const [tried, setTried] = useState(false)
   const set = (change: Partial<LevelForm>) => onChange({ ...form, ...change })
@@ -141,6 +142,7 @@ function Editor({
       className="la-editor"
       onSubmit={(e) => {
         e.preventDefault()
+        if (viewOnly) return
         setTried(true)
         if (problems.length === 0) save.mutate({ id: form.id, request: formToRequest(form) }, { onSuccess: onClose })
       }}
@@ -308,7 +310,7 @@ function Editor({
       )}
       {save.isError && <InlineError error={save.error} />}
       <div className="la-actions">
-        <button type="submit" className="btn btn--primary btn--sm" disabled={save.isPending}>
+        <button type="submit" className="btn btn--primary btn--sm" {...writeProps(viewOnly, save.isPending)}>
           {save.isPending ? 'Saving…' : form.id === null ? 'Create alert' : 'Save alert'}
         </button>
         <button type="button" className="btn btn--ghost btn--sm" onClick={onClose}>
@@ -485,6 +487,7 @@ function useFreshOnView(fires: LevelAlertFire[] | undefined, me: number | undefi
 
 export function LevelAlertsPage() {
   const { isAdmin, user } = useAuth()
+  const viewOnly = useViewOnly()
   const [params, setParams] = useSearchParams()
   const [form, setForm] = useState<LevelForm | null>(() => formFromLink(params))
   const [mine, setMine] = useState(false)
@@ -514,11 +517,13 @@ export function LevelAlertsPage() {
             seconds in the symbol’s own market hours, against the prices the feeds already stream.
           </p>
         </div>
-        <button type="button" className="btn btn--primary btn--sm" onClick={() => setForm({ ...EMPTY_FORM })}>
+        <button type="button" className="btn btn--primary btn--sm" {...writeProps(viewOnly)} onClick={() => setForm({ ...EMPTY_FORM })}>
           New alert
         </button>
       </header>
 
+      {/* The alerter's own state is not a view-only account's to read (the API refuses it). */}
+      {!viewOnly && (
       <QueryBoundary query={status}>
         {(s) => (
           <>
@@ -533,6 +538,7 @@ export function LevelAlertsPage() {
           </>
         )}
       </QueryBoundary>
+      )}
 
       {form && (
         <Panel title={form.id === null ? 'New alert' : 'Edit alert'}>

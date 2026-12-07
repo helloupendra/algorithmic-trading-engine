@@ -6315,6 +6315,13 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("RevokedUtc")
                         .HasColumnType("timestamp with time zone");
 
+                    b.Property<string>("Role")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasDefaultValue("Trader");
+
                     b.Property<long?>("StrategyPackageId")
                         .HasColumnType("bigint");
 

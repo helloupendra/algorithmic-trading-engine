@@ -100,7 +100,7 @@ function TabStrip({ workspace, current }: { workspace: NavWorkspace; current: Na
 }
 
 export function AppLayout() {
-  const { user, isAdmin, logout } = useAuth()
+  const { user, isAdmin, isViewer, logout } = useAuth()
   // The live connection lives as long as the signed-in console: it opens on
   // sign-in without a reload and closes on sign-out.
   useLiveFeed()
@@ -113,9 +113,10 @@ export function AppLayout() {
   const [stripSlot, setStripSlot] = useState<HTMLElement | null>(null)
   const onDesk = here?.workspace.key === 'desk'
 
+  // A trader's own broker account; an admin's people live under System, and a view-only account has none.
   const extras = useMemo(
-    () => (isAdmin ? [] : [{ label: ACCOUNT_PAGE.label, to: ACCOUNT_PAGE.to, keywords: ['broker', 'capital', 'profile'] }]),
-    [isAdmin],
+    () => (isAdmin || isViewer ? [] : [{ label: ACCOUNT_PAGE.label, to: ACCOUNT_PAGE.to, keywords: ['broker', 'capital', 'profile'] }]),
+    [isAdmin, isViewer],
   )
 
   // ⌘K / Ctrl-K from anywhere in the console, even from inside a field.
@@ -194,6 +195,14 @@ export function AppLayout() {
             <kbd>{IS_MAC ? '⌘K' : 'Ctrl K'}</kbd>
           </button>
           <StatusItems />
+          {isViewer && (
+            <span
+              className="st st--badge st--viewonly"
+              title="This account can look at every page and change nothing: buttons that would change something are off."
+            >
+              View only
+            </span>
+          )}
           <UserMenu user={user} isAdmin={isAdmin} onSignOut={handleSignOut} />
         </header>
 

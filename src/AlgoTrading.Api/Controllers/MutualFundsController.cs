@@ -117,7 +117,7 @@ public class MutualFundsController : ControllerBase
     /// <summary>
     /// The written summary of a fund report: one paragraph a model wrote and code checked (every number from the
     /// report, no advice or rating wording), or the reason there is none. Slow the first time (a model call); the
-    /// report does not wait for it.
+    /// report does not wait for it. A view-only account is given only a summary already written.
     /// </summary>
     [HttpGet("{code:int}/report/summary")]
     public async Task<ActionResult<MutualFundSummaryResponse>> Summary(int code, [FromQuery] string? asOf, CancellationToken cancellationToken)
@@ -125,7 +125,8 @@ public class MutualFundsController : ControllerBase
         if (!TryDate(asOf, out var day)) return BadRequest(new { message = "asOf is a date, yyyy-MM-dd." });
         var (report, notFound) = await _reports.ReportAsync(code, day, cancellationToken);
         if (report is null) return NotFound(new { message = notFound });
-        return Ok(await _summaries.WriteAsync(User.GetRequiredUserId(), report, cancellationToken));
+        // A view-only account reads a summary already written and never sets off a model call.
+        return Ok(await _summaries.WriteAsync(User.GetRequiredUserId(), report, cancellationToken, mayAsk: !User.IsViewer()));
     }
 
     /// <summary>2 to 4 schemes' reports, all ending on the newest NAV day every one of them has. <paramref name="codes"/>: comma-separated scheme codes.</summary>

@@ -175,7 +175,7 @@ admin-only.
 | `DELETE api/MutualFunds/backfill` | Pauses it before its next request. Admin-only. |
 | `GET api/MutualFunds/{code}/check` | Our NAVs against mfapi.in's, day by day. Admin-only. |
 | `GET api/MutualFunds/{code}/report?asOf=` | The fund report (below), to the scheme's last NAV on or before `asOf` (its last NAV when left out). 404 `{message}` for an unknown scheme or one with no NAV by then. |
-| `GET api/MutualFunds/{code}/report/summary?asOf=` | The report's written summary, or the reason there is none. Slow the first time (a model call); the page loads it after the report. |
+| `GET api/MutualFunds/{code}/report/summary?asOf=` | The report's written summary, or the reason there is none. Slow the first time (a model call); the page loads it after the report. A Viewer gets only a kept one. |
 | `GET api/MutualFunds/compare?codes=a,b,c,d` | 2 to 4 schemes' reports, all ending on the newest NAV day every one of them has. 400 for a bad list, 404 for an unknown code. |
 | `POST api/MutualFunds/analytics/{job}` | `benchmarks`, `ter` or `stats`: run that job at the service's next look outside market hours. Admin-only. |
 
@@ -430,6 +430,10 @@ what failed; a second failure leaves the page without a summary, and it says
 why. A summary that passed is kept in memory for 12 hours per scheme, day and
 facts. Without a Bedrock model there is no summary; the report is complete
 without it.
+
+A view-only account (`Viewer`) is given a summary only when one is already
+kept; it never makes the desk ask a model, and otherwise reads that no summary
+has been written for this report yet.
 
 ### Checks
 

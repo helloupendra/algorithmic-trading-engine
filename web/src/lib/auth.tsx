@@ -30,6 +30,8 @@ interface AuthContextValue {
   isLoading: boolean
   isAuthenticated: boolean
   isAdmin: boolean
+  /** A view-only account: write controls are disabled, and the API refuses the writes anyway. */
+  isViewer: boolean
   login: (userNameOrEmail: string, password: string) => Promise<MeResponse>
   logout: () => Promise<void>
 }
@@ -61,6 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       isLoading,
       isAuthenticated: user !== null,
       isAdmin: user?.role === 'Admin',
+      isViewer: user?.role === 'Viewer',
       login: actions.login,
       logout: actions.logout,
     }),
@@ -76,4 +79,23 @@ export function useAuth(): AuthContextValue {
     throw new Error('useAuth must be used inside an <AuthProvider>')
   }
   return context
+}
+
+/** What a disabled write control says to a view-only account. */
+export const VIEW_ONLY_TIP = 'View-only account: this cannot be changed here.'
+
+/**
+ * True for a view-only account. Write controls read it to disable themselves (with VIEW_ONLY_TIP), and the
+ * queries the API refuses a Viewer read it to stay off.
+ */
+export function useViewOnly(): boolean {
+  return useContext(AuthContext)?.isViewer ?? false
+}
+
+/**
+ * The disabled flag and tooltip of a control that changes something: off with the reason for a view-only
+ * account, and the control's own rule and title for everyone else. Spread it on the button.
+ */
+export function writeProps(viewOnly: boolean, disabled = false, title?: string): { disabled: boolean; title?: string } {
+  return viewOnly ? { disabled: true, title: VIEW_ONLY_TIP } : { disabled, title }
 }

@@ -30,7 +30,7 @@ namespace AlgoTrading.Api.Controllers;
 /// as per address by the sign-in limiter.
 /// </para>
 /// </remarks>
-[Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Trader}")]
+[Authorize(Roles = $"{UserRoles.Admin},{UserRoles.Trader},{UserRoles.Viewer}")]
 [ApiController]
 [Route("api/Users/me/password")]
 public class OwnPasswordController : ControllerBase
@@ -69,6 +69,7 @@ public class OwnPasswordController : ControllerBase
     /// </summary>
     [EnableRateLimiting(RateLimitPolicies.SignIn)]
     [HttpPost]
+    [ViewerMayCall("A person's own password, on their own account.")]
     public async Task<IActionResult> Change(
         [FromBody] ChangeOwnPasswordRequest request,
         CancellationToken cancellationToken)

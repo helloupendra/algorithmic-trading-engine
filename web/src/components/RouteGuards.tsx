@@ -38,7 +38,8 @@ export function WorkspaceLanding() {
 
 /**
  * One URL, a view per role. The API already scopes what it answers to the
- * caller; this only picks which page renders it.
+ * caller; this only picks which page renders it. A view-only account gets the
+ * trader's view.
  */
 export function ByRole({ admin, trader }: { admin: ReactNode; trader: ReactNode }) {
   const { isAdmin } = useAuth()
@@ -68,15 +69,30 @@ export function RequireAuth() {
   return <Outlet />
 }
 
-/** Requires a specific role on top of being signed in. */
-export function RequireRole({ role }: { role: UserRole }) {
+/** Requires a specific role (or one of several) on top of being signed in. */
+export function RequireRole({ role }: { role: UserRole | readonly UserRole[] }) {
   const { user, isLoading } = useAuth()
 
   if (isLoading) return <Splash label="Checking permissions…" />
 
-  if (user?.role !== role) {
+  const roles: readonly UserRole[] = typeof role === 'string' ? [role] : role
+  if (!user || !roles.includes(user.role)) {
     return <Navigate to="/forbidden" replace />
   }
+
+  return <Outlet />
+}
+
+/**
+ * Keeps a view-only account off a page whose only purpose is to change something (an order ticket, a new
+ * backtest): it is sent to /forbidden. The API refuses the writes in any case.
+ */
+export function NotViewOnly() {
+  const { isViewer, isLoading } = useAuth()
+
+  if (isLoading) return <Splash label="Checking permissions…" />
+
+  if (isViewer) return <Navigate to="/forbidden" replace />
 
   return <Outlet />
 }

@@ -52,6 +52,9 @@ public sealed partial class MutualFundSummaryWriter(IMutualFundSummaryModel mode
 
     public const string BusyNote = "The written summary is not available right now: other summaries are being written. Try again in a minute.";
 
+    public const string NotWrittenNote =
+        "No written summary has been made for this report yet. The figures are complete without it.";
+
     private static readonly SemaphoreSlim Writers = new(2, 2);
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -62,7 +65,12 @@ public sealed partial class MutualFundSummaryWriter(IMutualFundSummaryModel mode
 
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
-    public async Task<MutualFundSummaryResponse> WriteAsync(long userId, MutualFundReportResponse report, CancellationToken cancellationToken)
+    /// <param name="mayAsk">
+    /// False reads only a summary already written: a view-only account's request never asks a model (a paid call),
+    /// so for it this GET changes nothing.
+    /// </param>
+    public async Task<MutualFundSummaryResponse> WriteAsync(long userId, MutualFundReportResponse report, CancellationToken cancellationToken,
+        bool mayAsk = true)
     {
         var response = new MutualFundSummaryResponse { SchemeCode = report.Scheme.SchemeCode, AsOf = report.AsOf };
         string facts = Facts(report);
@@ -70,6 +78,12 @@ public sealed partial class MutualFundSummaryWriter(IMutualFundSummaryModel mode
         if (cache.TryGetValue(key, out MutualFundSummaryDto? cached) && cached is not null)
         {
             response.Summary = cached;
+            return response;
+        }
+
+        if (!mayAsk)
+        {
+            response.Note = NotWrittenNote;
             return response;
         }
 

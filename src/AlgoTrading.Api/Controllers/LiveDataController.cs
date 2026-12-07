@@ -1,5 +1,6 @@
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Application.UseCases.LiveData;
+using AlgoTrading.Api.Security;
 using AlgoTrading.Api.Services;
 using AlgoTrading.Contracts.LiveData;
 using AlgoTrading.Domain.Constants;
@@ -96,6 +97,7 @@ public class LiveDataController : ControllerBase
     }
 
     [HttpGet("watchlist")]
+    [ViewerRefused("Deletes expired contracts from the feed's shared recording list as it reads it.")]
     public async Task<IActionResult> GetWatchlist(CancellationToken cancellationToken)
     {
         var result = await _getWatchlistUseCase.ExecuteAsync(cancellationToken);
@@ -131,6 +133,7 @@ public class LiveDataController : ControllerBase
     /// and symbols silent all session while others tick — with the reason each.
     /// </summary>
     [HttpGet("watchlist/stale")]
+    [ViewerRefused("The desk's recording list: what the feed is told to subscribe, for the operator to prune.")]
     public Task<StaleWatchlistResponse> GetStaleWatchlist([FromServices] WatchlistPruneService pruner, CancellationToken cancellationToken)
         => pruner.FindAsync(cancellationToken);
 
@@ -215,6 +218,7 @@ public class LiveDataController : ControllerBase
     }
 
     [HttpGet("status")]
+    [ViewerRefused("The feed processes' state, subscriptions and last errors: the desk's machinery.")]
     public async Task<IActionResult> GetStatus(
         [FromQuery] string sourceName,
         CancellationToken cancellationToken)
@@ -231,6 +235,7 @@ public class LiveDataController : ControllerBase
     }
 
     [HttpGet("status/all")]
+    [ViewerRefused("The feed processes' state, subscriptions and last errors: the desk's machinery.")]
     public async Task<IActionResult> GetAllStatuses(CancellationToken cancellationToken)
     {
         var result = await _getAllIngestorStatusesUseCase.ExecuteAsync(cancellationToken);

@@ -235,6 +235,7 @@ public class SimulatorController : ControllerBase
     }
 
     [HttpGet("runs/{id:long}/positions")]
+    [ViewerRefused("Marks the run's open positions to the last price and stores the marks.")]
     public async Task<IActionResult> GetPaperPositions(long id, CancellationToken cancellationToken)
     {
         if (!await IsRunOwnedByCallerAsync(id, cancellationToken))

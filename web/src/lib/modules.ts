@@ -14,6 +14,12 @@
  * Hiding is a courtesy, never the control: every endpoint checks the grant
  * itself (RequireModule), so a trader who types a URL still gets a 403.
  *
+ * A view-only account (the Viewer role) sees what a trader holding every grant
+ * sees, plus the stored research a page marks `viewer: 'show'` (backtests, the
+ * Strategy Lab, forecasts), less the pages marked `viewer: 'hide'` whose only
+ * purpose is to change something (the order ticket, a new backtest). The API
+ * refuses every change it asks for, whatever the console shows.
+ *
  * One URL per page for every role. The API already scopes what it answers to
  * the caller, so a page that differs by role picks its view, not its address.
  * The URLs the console had before the workspaces redirect here (routeMap.ts).
@@ -63,6 +69,13 @@ export interface PageDef {
   owns?: string[]
   /** Extra words ⌘K matches on. */
   keywords?: string[]
+  /**
+   * For a view-only account: 'show' opens a page only the admin's console has
+   * (stored results to look at, nothing to start); 'hide' keeps it off a page
+   * whose only purpose is to change something. Unset, a Viewer sees what a
+   * trader holding every grant sees.
+   */
+  viewer?: 'show' | 'hide'
 }
 
 export interface TabDef {
@@ -307,7 +320,7 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         label: 'Ticket',
         home: '/trade/ticket',
         requires: 'strategies',
-        pages: [{ label: 'Manual order', to: '/trade/ticket', keywords: ['ticket', 'book'] }],
+        pages: [{ label: 'Manual order', to: '/trade/ticket', keywords: ['ticket', 'book'], viewer: 'hide' }],
       },
       {
         key: 'risk',
@@ -357,11 +370,18 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         home: '/research/backtests',
         requires: 'backtesting',
         // Admin pages so far: the API lets a trader read runs, but starting one is admin-only.
+        // A view-only account reads the stored runs and starts none.
         pages: [
-          { label: 'Backtests', to: '/research/backtests', exact: true, only: 'admin' },
+          { label: 'Backtests', to: '/research/backtests', exact: true, only: 'admin', viewer: 'show' },
           { label: 'New backtest', to: '/research/backtests/new', only: 'admin' },
-          { label: 'Runs', to: '/research/backtests/runs', only: 'admin', keywords: ['backtest results'] },
-          { label: 'Compare', to: '/research/backtests/compare', only: 'admin', keywords: ['compare backtests', 'side by side'] },
+          { label: 'Runs', to: '/research/backtests/runs', only: 'admin', keywords: ['backtest results'], viewer: 'show' },
+          {
+            label: 'Compare',
+            to: '/research/backtests/compare',
+            only: 'admin',
+            keywords: ['compare backtests', 'side by side'],
+            viewer: 'show',
+          },
         ],
       },
       {
@@ -377,6 +397,8 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
             to: '/research/strategy-lab',
             only: 'admin',
             keywords: ['strategy lab', 'write a strategy', 'rules in words', 'new strategy', 'option buying backtest'],
+            // The saved strategies and their reports, read; a new one, a run and a trade's chart stay the admin's.
+            viewer: 'show',
           },
         ],
       },
@@ -385,14 +407,15 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         label: 'Forecasts',
         home: '/research/forecasts',
         requires: 'analysis',
-        pages: [{ label: 'Forecasts', to: '/research/forecasts', only: 'admin', keywords: ['analysis', 'scoreboard'] }],
+        pages: [{ label: 'Forecasts', to: '/research/forecasts', only: 'admin', keywords: ['analysis', 'scoreboard'], viewer: 'show' }],
       },
       {
         key: 'lab',
         label: 'Filter lab',
         home: '/research/lab',
         requires: 'strategies',
-        pages: [{ label: 'Filter lab', to: '/research/lab' }],
+        // Every look is a run on the desk's box: nothing for a view-only account to read.
+        pages: [{ label: 'Filter lab', to: '/research/lab', viewer: 'hide' }],
       },
       {
         key: 'notebook',
@@ -616,6 +639,8 @@ export const NOT_FOUND_LABEL = 'Page not found'
 
 export interface Access {
   isAdmin: boolean
+  /** A view-only account: a trader's console with every grant, the research marked for it, nothing that only writes. */
+  isViewer: boolean
   /**
    * The grants the user holds, or null when the API did not say. /me does not
    * carry grants yet; until it does a grant-gated tab stays visible, as it was
@@ -625,11 +650,12 @@ export interface Access {
   grants: ReadonlySet<string> | null
 }
 
-/** The console-side view of a user's rights. Admins hold every module by role. */
+/** The console-side view of a user's rights. Admins hold every module by role; a Viewer's /me names its own. */
 export function accessFor(user: Pick<MeResponse, 'role' | 'moduleGrants'> | null): Access {
   const isAdmin = user?.role === 'Admin'
+  const isViewer = user?.role === 'Viewer'
   const grants = user?.moduleGrants
-  return { isAdmin, grants: isAdmin ? null : Array.isArray(grants) ? new Set(grants) : null }
+  return { isAdmin, isViewer, grants: isAdmin ? null : Array.isArray(grants) ? new Set(grants) : null }
 }
 
 export function allows(access: Access, requirement: Requirement | undefined): boolean {
@@ -660,9 +686,14 @@ export interface NavWorkspace {
   pages: NavPage[]
 }
 
-/** Whether a page is part of this user's console: its tab's requirement, and its console when only one has it. */
+/**
+ * Whether a page is part of this user's console: its tab's requirement, and its console when only one has it. A
+ * Viewer has the trader's console, with the pages marked for it and without the ones marked against it.
+ */
 function shows(access: Access, tab: TabDef, page: PageDef): boolean {
-  return allows(access, tab.requires) && (!page.only || page.only === (access.isAdmin ? 'admin' : 'trader'))
+  if (!allows(access, tab.requires)) return false
+  if (access.isViewer && page.viewer) return page.viewer === 'show'
+  return !page.only || page.only === (access.isAdmin ? 'admin' : 'trader')
 }
 
 /** The registry as a nav, keeping the pages `keep` says to. */

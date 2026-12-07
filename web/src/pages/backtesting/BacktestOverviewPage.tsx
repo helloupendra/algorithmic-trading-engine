@@ -19,6 +19,8 @@ import {
 import { formatNumber, formatPercent } from '../../lib/format'
 import { classifySymbol, instrumentName, resolutionLabel, resolutionRank } from '../../lib/symbols'
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
+import { WriteLink } from '../../components/WriteLink'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { IconArrowRight, IconChevronDown, IconChevronRight, IconDatabase, IconFlask, IconPlus } from '../../components/icons'
 import type { BacktestRunSummary, FnoUnderlying } from '../../lib/types'
 import { togglePick } from '../../lib/backtestCompare'
@@ -103,13 +105,17 @@ function IndexCoverageRows({
   // An index that is no F&O underlying (India VIX) by its name, not its symbol.
   const name = line.underlying ?? instrumentName({ symbol: line.spotSymbol })
   const fold = foldIndexCoverage(line.rows)
+  const viewOnly = useViewOnly()
   const backfill = (
     <td className="r">
       <button
         type="button"
         className="btn btn--sm"
-        disabled={!line.underlying}
-        title={line.underlying ? `Fetch ${name} index candles from FYERS` : 'Not an F&O underlying in the instrument master'}
+        {...writeProps(
+          viewOnly,
+          !line.underlying,
+          line.underlying ? `Fetch ${name} index candles from FYERS` : 'Not an F&O underlying in the instrument master',
+        )}
         onClick={onBackfill}
       >
         Backfill…
@@ -222,6 +228,7 @@ export function BacktestOverviewPage() {
   const fno = useFnoUnderlyings()
   const broker = useBrokerSession()
   const [backfillFor, setBackfillFor] = useState<{ underlying: string; spotSymbol: string } | null>(null)
+  const viewOnly = useViewOnly()
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set())
   const [picked, setPicked] = useState<number[]>([])
   const toggle = (spotSymbol: string) =>
@@ -256,9 +263,9 @@ export function BacktestOverviewPage() {
             live runner, position-based results.
           </p>
         </div>
-        <Link className="btn btn--primary" to="/research/backtests/new">
+        <WriteLink className="btn btn--primary" to="/research/backtests/new">
           <IconPlus style={{ width: 14, height: 14 }} /> New backtest
-        </Link>
+        </WriteLink>
       </header>
 
       <div className="stat-grid">
@@ -327,8 +334,13 @@ export function BacktestOverviewPage() {
           {() =>
             recent.length === 0 ? (
               <p className="empty">
-                No backtests yet. <Link to="/research/backtests/new">Start one</Link> from the strategy
-                catalogue.
+                No backtests yet.
+                {!viewOnly && (
+                  <>
+                    {' '}
+                    <Link to="/research/backtests/new">Start one</Link> from the strategy catalogue.
+                  </>
+                )}
               </p>
             ) : (
               <div className="tablewrap">
@@ -370,9 +382,12 @@ export function BacktestOverviewPage() {
           </>
         }
         actions={
-          <Link className="btn btn--ghost btn--sm" to="/data/historical">
-            All ranges <IconArrowRight style={{ width: 12, height: 12 }} />
-          </Link>
+          // The data pages are the operator's; a view-only account reads the ranges here.
+          viewOnly ? undefined : (
+            <Link className="btn btn--ghost btn--sm" to="/data/historical">
+              All ranges <IconArrowRight style={{ width: 12, height: 12 }} />
+            </Link>
+          )
         }
       >
         <QueryBoundary query={coverage}>

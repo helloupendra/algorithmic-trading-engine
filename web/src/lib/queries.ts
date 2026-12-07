@@ -16,6 +16,7 @@ import { keepPreviousData, replaceEqualDeep, useInfiniteQuery, useMutation, useQ
 import type { InfiniteData, UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
+import { useViewOnly } from './auth'
 import { answerAsOf, keepPageStamps, keepSentStamp, stampSent } from './asOf'
 import { livePoll, useLiveAllState, useLiveConnection, useLivePrices } from './live'
 import type { LiveConnection } from './live'
@@ -216,10 +217,13 @@ export function useRecentTicks(symbol: string | null, take = 50) {
 }
 
 export function useIngestorStatuses() {
+  // The feed processes are the desk's machinery: the API refuses them to a view-only account.
+  const viewOnly = useViewOnly()
   return useQuery({
     queryKey: ['ingestor', 'all'],
     queryFn: () => api.get<IngestorStatus[]>('/api/LiveData/status/all'),
     refetchInterval: POLL_SLOW,
+    enabled: !viewOnly,
   })
 }
 
@@ -1380,10 +1384,12 @@ export function useBacktestRunViews(ids: readonly number[]) {
  * re-polled every 3 s only while `live` (a finished run's snapshot never changes).
  */
 export function useBacktestLogs(id: number | null, enabled: boolean, live: boolean = enabled) {
+  // The runner's own output carries the server's paths: the API refuses it to a view-only account.
+  const viewOnly = useViewOnly()
   return useQuery({
     queryKey: ['backtest', 'logs', id],
     queryFn: () => api.get<string[]>(`/api/Backtest/runs/${id}/logs?take=200`),
-    enabled: enabled && id != null,
+    enabled: enabled && id != null && !viewOnly,
     refetchInterval: live ? POLL_RUNNER_LOGS : false,
   })
 }
@@ -1391,10 +1397,13 @@ export function useBacktestLogs(id: number | null, enabled: boolean, live: boole
 // ---------- Risk / session / system ----------
 
 export function useKillSwitch() {
+  // Who pulled the desk's kill switch and why: the API refuses it to a view-only account.
+  const viewOnly = useViewOnly()
   return useQuery({
     queryKey: ['risk', 'killswitch'],
     queryFn: () => api.get<KillSwitchState>('/api/Risk/killswitch/status'),
     refetchInterval: POLL_FAST,
+    enabled: !viewOnly,
   })
 }
 
@@ -1458,10 +1467,13 @@ export function useMarketSession(exchange = 'NSE', segment = 'CM') {
 }
 
 export function useBrokerSession() {
+  // The desk's own broker session: the API refuses it to a view-only account.
+  const viewOnly = useViewOnly()
   return useQuery({
     queryKey: ['broker', 'session'],
     queryFn: () => api.get<BrokerSessionInfo>('/api/Auth/session'),
     refetchInterval: 60_000,
+    enabled: !viewOnly,
   })
 }
 
@@ -2143,6 +2155,8 @@ export function useCreateInvite() {
     mutationFn: (input: {
       email: string
       suggestedUserName?: string
+      /** "Trader" (the default) or "Viewer": a view-only account takes no grants and no package. */
+      role?: 'Trader' | 'Viewer'
       moduleKeys: string[]
       strategyPackageId: number | null
       validDays: number

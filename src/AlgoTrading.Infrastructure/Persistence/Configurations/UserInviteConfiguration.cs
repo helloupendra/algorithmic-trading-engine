@@ -16,6 +16,8 @@ public class UserInviteConfiguration : IEntityTypeConfiguration<UserInvite>
         builder.Property(x => x.SuggestedUserName).HasMaxLength(100);
         builder.Property(x => x.ModuleKeysCsv).HasMaxLength(300);
         builder.Property(x => x.CreatedBy).HasMaxLength(100);
+        // Invites made before roles could be chosen were all for traders.
+        builder.Property(x => x.Role).IsRequired().HasMaxLength(50).HasDefaultValue(Domain.Constants.UserRoles.Trader);
 
         // The hash is how an invite is looked up, so it must be unique and indexed.
         builder.HasIndex(x => x.TokenHash).IsUnique();

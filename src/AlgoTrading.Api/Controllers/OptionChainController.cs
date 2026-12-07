@@ -350,6 +350,7 @@ public class OptionChainController : ControllerBase
     /// "managed", "adopted" (alive from a previous API instance) or "none".
     /// </summary>
     [HttpGet("poller/status")]
+    [ViewerRefused("The chain poller's process; reading it clears the stored id of one that died.")]
     public async Task<IActionResult> GetPollerStatus(CancellationToken cancellationToken)
     {
         var status = await _poller.GetStatusAsync(cancellationToken);
@@ -372,6 +373,7 @@ public class OptionChainController : ControllerBase
 
     /// <summary>Provider-specific capture health, including the selected writer and disabled backup.</summary>
     [HttpGet("health")]
+    [ViewerRefused("Which vendor writes the chain and how each writer is doing; reading it clears a dead poller's stored id.")]
     public async Task<ActionResult<OptionChainHealth>> GetHealth(
         [FromServices] OptionChainHealthService health, CancellationToken cancellationToken)
     {

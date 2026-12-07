@@ -41,6 +41,12 @@ public class StrategyAccessService : IStrategyAccessService
             return StrategyAccess.Unrestricted;
         }
 
+        // A view-only account reads the whole library and runs none of it.
+        if (string.Equals(user.Role, UserRoles.Viewer, StringComparison.Ordinal))
+        {
+            return StrategyAccess.ViewOnly;
+        }
+
         var package = user.StrategyPackage is { IsEnabled: true } ? user.StrategyPackage : null;
 
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -98,6 +104,8 @@ public class StrategyAccessService : IStrategyAccessService
         var access = await GetAccessAsync(userId, cancellationToken);
 
         if (access.IsUnrestricted) return StrategyAccessDecision.Ok;
+
+        if (access.IsViewOnly) return StrategyAccessDecision.Deny(UserRoles.ViewOnlyMessage);
 
         if (!access.AllowsStrategy(strategyName))
         {

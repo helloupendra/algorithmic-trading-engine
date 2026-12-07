@@ -81,7 +81,7 @@ public class AngelController : ControllerBase
     /// <remarks>
     /// One snapshot is shared by every caller for 45 seconds — six SmartAPI
     /// calls go into it and the vendor refuses a burst. <c>force=true</c> asks
-    /// for a fresh one anyway.
+    /// for a fresh one anyway, and only an admin's is heard.
     /// </remarks>
     [HttpGet("movers")]
     // A market view like the chain and the factors, so the same grant: until
@@ -94,7 +94,9 @@ public class AngelController : ControllerBase
             return Ok(new { configured = false, missing = _settings.Missing(),
                             message = "Angel One is not configured: set " + string.Join(", ", _settings.Missing()) + "." });
 
-        var snapshot = await _movers.GetAsync(expiry, force, cancellationToken);
+        // A fresh snapshot skips the shared one and spends six SmartAPI calls: the operator's to ask for, not every
+        // reader's (as the factors page's force is). Anyone else is served the shared snapshot.
+        var snapshot = await _movers.GetAsync(expiry, force && User.IsAdmin(), cancellationToken);
         return Ok(new
         {
             configured = true,

@@ -34,6 +34,7 @@ import {
   DISCLAIMER,
 } from '../../lib/portfolio'
 import type { PortfolioConnection, PortfolioReport, SyncResult, TokenField } from '../../lib/portfolio'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { InlineError, Loading, Panel } from '../../components/ui'
 import { IconX } from '../../components/icons'
 import { errorText, useNow } from '../ai/common'
@@ -91,13 +92,17 @@ function SyncButton({
   const now = useNow(1000)
   const wait = Math.max(syncWaitSeconds(now, lastMs), blockedUntil ? Math.max(0, Math.ceil((blockedUntil - now) / 1000)) : 0)
   const label = pending ? 'Syncing…' : wait > 0 ? `Sync again in ${wait} s` : 'Sync now'
+  const viewOnly = useViewOnly()
   return (
     <button
       type="button"
       className="btn btn--sm btn--primary pf-sync"
       onClick={onSync}
-      disabled={pending || wait > 0 || !linked}
-      title={!linked ? 'Link an account first' : wait > 0 ? 'A sync is allowed once a minute' : 'Read every linked account now'}
+      {...writeProps(
+        viewOnly,
+        pending || wait > 0 || !linked,
+        !linked ? 'Link an account first' : wait > 0 ? 'A sync is allowed once a minute' : 'Read every linked account now',
+      )}
     >
       {label}
     </button>

@@ -89,7 +89,13 @@ describe('accessFor and allows', () => {
   })
 
   it('treats a signed-out user as a trader with nothing known', () => {
-    expect(accessFor(null)).toEqual({ isAdmin: false, grants: null })
+    expect(accessFor(null)).toEqual({ isAdmin: false, isViewer: false, grants: null })
+  })
+
+  it('marks a view-only account, which is never an admin', () => {
+    const viewer = accessFor({ role: 'Viewer', moduleGrants: ['market-data'] })
+    expect(viewer).toEqual({ isAdmin: false, isViewer: true, grants: new Set(['market-data']) })
+    expect(allows(viewer, 'admin')).toBe(false)
   })
 
   it('ignores grants sent for an admin', () => {

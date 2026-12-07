@@ -176,6 +176,7 @@ public class InstrumentsController : ControllerBase
     /// exchange and segment, last refresh, and whether a refresh is running.
     /// </summary>
     [HttpGet("masters")]
+    [ViewerRefused("The symbol masters' files on the server and who refreshed them.")]
     public Task<InstrumentMastersResponse> GetMasters([FromServices] InstrumentMasterService masters, CancellationToken cancellationToken)
         => masters.GetStatusAsync(cancellationToken);
 

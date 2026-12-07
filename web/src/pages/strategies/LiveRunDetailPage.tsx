@@ -12,7 +12,7 @@
 
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { useAuth } from '../../lib/auth'
+import { useAuth, useViewOnly } from '../../lib/auth'
 import { useLiveRunOrders, useStrategies, useStrategyLive } from '../../lib/queries'
 import { formatDateTime, formatDuration, formatNumber, formatPrice, formatTime } from '../../lib/format'
 import { formatContract } from '../../lib/symbols'
@@ -118,7 +118,9 @@ export function LiveRunDetailPage() {
   const { runId: idParam } = useParams()
   const runId = idParam != null && /^\d+$/.test(idParam) ? Number(idParam) : null
   const { user, isAdmin } = useAuth()
-  const live = useStrategyLive(runId ?? 0, runId != null)
+  // A view-only account has no runs of its own and is never shown anyone else's.
+  const viewOnly = useViewOnly()
+  const live = useStrategyLive(runId ?? 0, runId != null && !viewOnly)
   const strategies = useStrategies()
 
   // The header's duration ticks while the run is live.
@@ -136,6 +138,17 @@ export function LiveRunDetailPage() {
         <InlineError error={new Error('That is not a run id.')} />
         <p>
           <Link to={HISTORY}>← Run history</Link>
+        </p>
+      </div>
+    )
+  }
+
+  if (viewOnly) {
+    return (
+      <div className="page">
+        <p className="muted">A view-only account has no runs of its own, so there is no run to show here.</p>
+        <p>
+          <Link to="/trade/library">← Strategy library</Link>
         </p>
       </div>
     )

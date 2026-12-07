@@ -284,6 +284,8 @@ a.st--neg:hover { color: var(--neg); filter: brightness(1.15); }
 .st--badge.st--neg { border-color: color-mix(in srgb, var(--neg) 45%, transparent); }
 /* A level alert the user asked for has fired: news, not a fault. */
 .st--badge.st--alert { color: var(--brand); border-color: var(--brand-line); }
+/* A view-only account: said once, quietly, beside the avatar. */
+.st--viewonly { color: var(--text-2); font-weight: 600; letter-spacing: 0.02em; cursor: default; }
 
 /* The kill switch pulled is the one state the whole desk must see. */
 .st--halted {

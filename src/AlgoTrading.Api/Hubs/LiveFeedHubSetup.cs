@@ -34,7 +34,12 @@ public static class LiveFeedHubSetup
     /// </remarks>
     public static IServiceCollection AddLiveFeedHub(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddSignalR(options => options.AddFilter<LiveFeedHubLogging>());
+        services.AddSignalR(options =>
+        {
+            options.AddFilter<LiveFeedHubLogging>();
+            // A view-only account receives pushes and invokes only what shapes its own connection.
+            options.AddFilter<AlgoTrading.Api.Security.ViewOnlyHubFilter>();
+        });
         services.Configure<LoggerFilterOptions>(options => options.AddFilter(DispatcherLogCategory, LogLevel.None));
 
         // Which symbols each browser asked for, and the dispatcher that pushes

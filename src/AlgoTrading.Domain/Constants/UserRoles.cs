@@ -31,9 +31,29 @@ public static class UserRoles
     public const string Service = "Service";
 
     /// <summary>
+    /// A person who may look at the whole product and change nothing: the markets,
+    /// the strategy library, stored backtests and research, mutual funds. The API
+    /// refuses every write it makes except its own session's (Security/ViewOnly.cs),
+    /// keeps it out of the admin pages, and gives it no runs, orders or broker
+    /// account of its own. It reads the modules in
+    /// <see cref="PlatformModules.ViewerReads"/> by role, without grants.
+    /// </summary>
+    public const string Viewer = "Viewer";
+
+    /// <summary>What a view-only account is told when it asks to change something.</summary>
+    public const string ViewOnlyMessage = "This is a view-only account.";
+
+    /// <summary>
     /// Every role, for validation and for seeding the admin panel's role picker.
     /// </summary>
-    public static readonly string[] All = { Admin, Trader, Service };
+    public static readonly string[] All = { Admin, Trader, Viewer, Service };
+
+    /// <summary>
+    /// The roles an invite or an admin-made account may start with: people, never an
+    /// admin (that is a change an admin makes to an account that already exists) and
+    /// never the machine account.
+    /// </summary>
+    public static readonly string[] Invitable = { Trader, Viewer };
 
     /// <summary>
     /// Returns the canonical casing for <paramref name="role"/>, or null when it is

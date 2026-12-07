@@ -2,6 +2,7 @@ import { Suspense, lazy, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useStrategies } from '../../lib/queries'
+import { useViewOnly, writeProps } from '../../lib/auth'
 import { headingSlug, useStrategySpec } from '../../lib/specs'
 import type { SpecFacts } from '../../lib/specs'
 import { contractRequirementsOf, describeRequirement } from '../../lib/contracts'
@@ -260,6 +261,7 @@ export function StrategySpecPage({ mode = 'admin' }: { mode?: 'admin' | 'trader'
   const strategies = useStrategies()
   const spec = useStrategySpec(Number.isInteger(strategyId) && strategyId > 0 ? strategyId : null)
   const [launching, setLaunching] = useState(false)
+  const viewOnly = useViewOnly()
 
   const strategy = strategies.data?.find((s) => s.id === strategyId) ?? null
   // Contents from the document's own H2 lines. The machine-readable facts
@@ -289,6 +291,7 @@ export function StrategySpecPage({ mode = 'admin' }: { mode?: 'admin' | 'trader'
               <button
                 type="button"
                 className="btn btn--primary"
+                {...writeProps(viewOnly)}
                 onClick={() => navigate(`/trade/library?strategy=${strategy.id}`)}
               >
                 <IconPlay style={{ width: 13, height: 13 }} /> Deploy this strategy…
