@@ -2368,7 +2368,7 @@ loaded from files.
 | Accuracy | TCS ATM CE on 7 Dec 2026 matched the Dec 2660 CE contract's own `/charts/intraday` bars in OI at all 167 shared minutes, and in close at 153 of them (the rest by 0.05 to 0.45). |
 | Splits and bonuses | A stock whose shares were split or given a bonus inside the five years is served badly before the event: RELIANCE (1:1 bonus, Oct 2024) answers strikes near the old price against a spot near the adjusted one, and most days not at all. Bars are stored as Dhan sends them. |
 | Not listed yet | A stock before its F&O listing answers every series empty (JIOFIN). |
-| Stock candles | `POST /charts/intraday`, `NSE_EQ`, interval 1, at most 89 days per request. Bars outside 09:15–15:29 IST are dropped. |
+| Stock candles | `POST /charts/intraday`, `NSE_EQ`, interval 1, at most 89 days per request. Bars outside 09:15–15:29 IST are dropped. From 3 Aug 2026 Dhan's answer ends at 15:14 (360 bars a day; ABB, checked by a direct call on 7 Dec 2026), so those days are stored to 15:14. |
 
 Dhan does not send the expiry date. The backfill names each bar's contract from
 the monthly expiry rule:
@@ -2442,20 +2442,26 @@ from December 2021 to August 2026.
   IST day, and none once the whole process has used 85% of Dhan's 100,000. The
   desk's own day is about 20,000 requests.
 - **Retries.** Throttling, 5xx and network failures are retried after 2, 5, 15,
-  30 and 60 s. A refused unit is listed under `errors` and asked for again on
-  the next pass over its window. A refused token or a lapsed plan stops
-  everything for 30 minutes.
+  30 and 60 s. A unit that still fails is asked once more a minute after the
+  window's other units, because Dhan's throttling (`DH-904`) can outlast those
+  retries (one unit in the first 860, at 02:28 on 8 Dec 2026). If it fails again,
+  it is listed under `errors` and the window is done without it. A refused token
+  or a lapsed plan stops everything for 30 minutes.
 
-### Size (estimates, 7 Dec 2026; the endpoint shows the measured numbers)
+### Size (estimated 7 Dec 2026, measured where it says so)
 
 | | Requests | Rows | Space |
 | --- | --- | --- | --- |
-| Candles | about 4,600 (220 stocks × 21 windows of 89 days) | about 100 million (220 × 1,241 days × 375) | about 24 GB: `candles` is a plain table at about 240 bytes a row |
-| Options, code 1 | at most about 2.3 million (220 stocks × about 750 windows × 14); 2 a unit where a stock had no options | at most about 1.4 billion (14 series × 375 bars a stock-day) | measured once the first windows compress; at the 40 bytes a row `option_history_bars` compresses to, at most about 56 GB |
+| Candles | 4,536 (216 stocks × 21 windows of 89 days); **measured**: done in under four hours on the night of 7 Dec 2026 (22:00 to between 01:06 and 01:54), about 3 s a request, across four API restarts | **measured**: 94.6 million | **measured**: about 21 GB (the disk's use went from 59 to 80 GB), about 225 bytes a row with the index |
+| Options, code 1 | at most about 2.2 million (216 stocks × 742 windows × 14); 2 a unit where a stock had no options | at most about 1.4 billion (14 series × 375 bars a stock-day) | **measured**: 12.6 bytes a row compressed (1.9 million rows in 23.9 MB, the first windows of December 2021), so at most about 18 GB |
 | Options, code 2 | about 2 a unit before late 2025 (empty), 14 after: about 0.6 million | far fewer: thin before late 2025 | a fraction of code 1 |
 
-- **Time.** Roughly 2.9 million requests in all: about 48 days of quota at
-  60,000 a day, which is about eight weeks at six days a week. Raising
+- **Time.** Estimated: roughly 2.9 million requests in all, about 48 days of
+  quota at 60,000 a day, which is about eight weeks at six days a week.
+  Measured on the first windows (December 2021): 2,174 requests a window, as
+  616 of 861 units had no options listed. That gives about 1.6 million
+  requests, 27 days of quota. Later years list more stocks, so the measured
+  cost will rise toward the estimate. Raising
   `DHAN_STOCK_BACKFILL_REQUESTS_PER_DAY` to 75,000 shortens that to about six
   and a half weeks. `estimate.daysLeft` counts days of quota, not calendar days.
 - **Disk.** The server had about 189 GB free on 7 Dec 2026. A window's chunk
@@ -2470,7 +2476,7 @@ from December 2021 to August 2026.
   copy, and the database backup, which leaves to the archive only the days
   whose rows still equal their copy, would carry every backfilled day each
   morning.
-- **The database backup.** The candles stay in it: about 100 million rows more,
+- **The database backup.** The candles stay in it: 94.6 million rows more,
   an estimated 2–3 GB more in each morning's dump (30 are kept on Drive).
 
 ### Endpoints (admin only)
