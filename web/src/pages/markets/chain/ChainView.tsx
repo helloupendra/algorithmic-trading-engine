@@ -63,6 +63,7 @@ import { replayGapNote, replayMoment } from '../../../lib/chainReplay'
 import { OptionChainAnalysis } from './OptionChainAnalysis'
 import { ReplayClockControl } from './ReplayClock'
 import { useReplayClock } from './useReplayClock'
+import { PlainWordsCard } from './PlainWordsCard'
 import { formatInrSigned } from '../../../lib/format'
 import { alertLink } from '../../../lib/levelAlerts'
 
@@ -785,6 +786,7 @@ export function ChainView({ underlying }: { underlying: string }) {
 
   return (
     <>
+      <PlainWordsCard underlying={underlying} chain={data} asOfUtc={asOfUtc} />
       <div className="oc-toolbar">
         <label className="oc-control">
           <span className="oc-control__label">Expiry</span>

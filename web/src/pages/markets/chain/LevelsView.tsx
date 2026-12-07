@@ -25,6 +25,7 @@ import { formatAge } from '../../../lib/format'
 import { capturedExpiry, expiryLabel, istDate } from '../../../lib/optionChain'
 import { EmptyState, InlineError, Loading, Panel } from '../../../components/ui'
 import { Metric, ResearchNote } from '../factorParts'
+import { PlainWordsCard } from './PlainWordsCard'
 import './chain-views.css'
 
 function WallsTable({ title, rows, tone }: { title: string; rows: WallRow[]; tone: 'pos' | 'neg' }) {
@@ -79,6 +80,7 @@ export function LevelsView({ underlying }: { underlying: string }) {
         {header.mode === 'live' ? 'Live' : 'Last capture'} · {formatAge(header.liveOverlayUtc ?? header.snapshotCapturedUtc)}
         {expiry ? ` · expiry ${expiryLabel(expiry, istDate(Date.now()))}` : ''}
       </p>
+      <PlainWordsCard underlying={underlying} chain={chain} />
       {/* Eight readings with one-line labels (chain-views.css sizes the row), so the values sit on one baseline. */}
       <div className="mf-metrics lv-metrics">
         <Metric

@@ -147,3 +147,20 @@
 .cm-field--wide input { width: 260px; }
 .cm-field--wide > span:first-child { color: var(--text-2); font-size: var(--fs-s); margin-right: 6px; }
 .cm-save { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+
+/* --- in plain words, at the top of Chain and Levels ----------------------------- */
+
+.cm-plain {
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font-size: var(--fs-s);
+  line-height: 1.5;
+}
+.cm-plain__title { margin: 0 0 6px; font-size: var(--fs-s); font-weight: 600; }
+.cm-plain__list { margin: 0; padding-left: 18px; display: grid; gap: 4px; max-width: 110ch; }
+.cm-plain__more { color: var(--brand); white-space: nowrap; }
+.cm-plain__note { margin: 6px 0 0; }
