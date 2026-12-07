@@ -79,6 +79,10 @@
   padding: 24px;
 }
 
+/* The day's straddle band, under the chart: its key is the chart's own dashed line. */
+.charts__band { margin: 0; color: var(--text-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.charts__band-key { display: inline-block; width: 18px; border-top: 1px dashed var(--text-2); }
+
 .charts__stats {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));

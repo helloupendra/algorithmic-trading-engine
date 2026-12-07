@@ -19,11 +19,17 @@
  * own symbol, timeframe and range pickers; it reads the same chart now. The
  * symbol and the layer live in the URL, so a chart can be linked to as it
  * was seen. The historical backfill stays under Data → Historical.
+ *
+ * On an index with a recorded option chain (NIFTY, BANKNIFTY, SENSEX) at an
+ * intraday resolution, the newest session's straddle band is drawn over the
+ * candles from 09:30, with a line under the chart saying how it was set
+ * (GET /api/OptionChain/band; docs/modules/option_chain.md).
  */
 
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useDataCoverage, useLiveBars, useMarketPulse, useMarketSession, useMyWatchlist, useSmcLadder, useStoredCandles } from '../../../lib/queries'
+import { useDataCoverage, useLiveBars, useMarketPulse, useMarketSession, useMyWatchlist, useSmcLadder, useStoredCandles, useStraddleBand } from '../../../lib/queries'
+import { bandCaption, bandDayFor, bandLines, bandUnderlyingOf } from '../../../lib/chainMetrics'
 import {
   RANGES,
   RANGES_FOR,
@@ -50,6 +56,7 @@ import { formatAge, formatDateTime, formatNumber, formatPrice, shortSymbol } fro
 import { SymbolCombobox } from '../../../components/SymbolCombobox'
 import { InlineError, Loading } from '../../../components/ui'
 import { PriceChart } from '../../../components/charts'
+import type { PriceBandOverlay } from '../../../components/charts'
 import { SmcChart } from '../../../components/SmcChart'
 import { IndicatorMenu } from './IndicatorMenu'
 import {
@@ -168,6 +175,16 @@ export function ChartPage() {
   // "live" only while prices are arriving. hasLive says bars were once
   // recorded for the symbol, which decides what to fetch, not what to claim.
   const isLive = !!tick && Date.now() - tick.receivedAtMs < LIVE_WITHIN_MS
+
+  // The straddle band of the newest session on screen, on an index with a chain.
+  const bandUnderlying = intraday && !structureOn ? bandUnderlyingOf(symbol) : null
+  const bandDay = useMemo(() => (bandUnderlying ? bandDayFor(candles) : null), [bandUnderlying, candles])
+  const bandQuery = useStraddleBand(bandUnderlying && bandDay ? bandUnderlying : null, bandDay)
+  const band = bandQuery.data && bandQuery.data.underlying === bandUnderlying && bandQuery.data.date === bandDay ? bandQuery.data : null
+  const bandOverlay = useMemo<PriceBandOverlay | null>(
+    () => (band && band.state === 'set' ? { lines: bandLines(candles, band), multiple: band.multiple, wideMultiple: band.wideMultiple } : null),
+    [band, candles],
+  )
 
   // What the chart draws of the choice here (no VWAP on a day or a week), and
   // whether there is any volume for a VWAP to weigh: an index reports none.
@@ -360,9 +377,11 @@ export function ChartPage() {
         ) : structureOn ? (
           <SmcChart data={smcData} higher={higher} layers={structure.layers} fitKey={`${symbol}|${resolution}|${range}`} />
         ) : (
-          <PriceChart candles={shown} fitKey={fitKey} indicators={drawn} />
+          <PriceChart candles={shown} fitKey={fitKey} indicators={drawn} band={bandOverlay} />
         )}
       </div>
+
+      {bandUnderlying && band && <BandLine band={band} />}
 
       {structureOn ? (
         <>
@@ -411,6 +430,21 @@ export function ChartPage() {
       )}
     </div>
   )
+}
+
+/** Under the chart: how the day's straddle band was set, or why there is none yet. */
+function BandLine({ band }: { band: import('../../../lib/chainMetrics').StraddleBand }) {
+  const caption = bandCaption(band)
+  if (caption) {
+    return (
+      <p className="charts__band small">
+        <span className="charts__band-key" aria-hidden="true" />
+        {caption}. It held the rest of the day on about 80% of tested sessions.
+      </p>
+    )
+  }
+  if (band.state === 'pending') return <p className="charts__band small muted">The straddle band is set from the 09:30 IST straddle.</p>
+  return band.reason ? <p className="charts__band small muted">No straddle band: {band.reason}</p> : null
 }
 
 function Stat({ k, v }: { k: string; v: string }) {

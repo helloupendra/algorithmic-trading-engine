@@ -9,6 +9,7 @@
 import { chartOptions } from '../lib/chartTheme'
 import { useTheme } from '../lib/theme'
 import { hasLowerPanes, istDate, type IndicatorSettings } from '../lib/chart'
+import type { BandLines, BandPoint } from '../lib/chainMetrics'
 import { bollinger, cursor, ema, macd, rsi, sessionVwap, sma, supertrend, type StudyCursor } from '../lib/indicators'
 import { useEffect, useMemo, useRef } from 'react'
 import {
@@ -281,14 +282,27 @@ function buildTracks(chart: IChartApi, settings: IndicatorSettings): Track[] {
  * or range), or on its first data when no key is given. The indicators move
  * with the forming candle the same way, one step and one point per price.
  */
+/**
+ * The day's straddle band over the candles (lib/chainMetrics.ts, bandLines):
+ * the band dashed, the expiry day's wide band dotted, each labelled on the
+ * price axis with its multiple of E.
+ */
+export interface PriceBandOverlay {
+  lines: BandLines
+  multiple: number
+  wideMultiple: number | null
+}
+
 export function PriceChart({
   candles,
   fitKey = '',
   indicators,
+  band,
 }: {
   candles: readonly PriceCandle[]
   fitKey?: string
   indicators?: IndicatorSettings
+  band?: PriceBandOverlay | null
 }) {
   const ref = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -396,6 +410,50 @@ export function PriceChart({
       chart.timeScale().fitContent()
     }
   }, [candles, fitKey, theme])
+
+  // The straddle band: four thin lines, made once per chart and given new
+  // points when the bars or the band change, so a poll moves them without
+  // taking them off the chart and putting them back.
+  const bandRef = useRef<{ chart: IChartApi; series: Record<keyof BandLines, ISeriesApi<'Line'>> } | null>(null)
+  useEffect(() => {
+    const chart = chartRef.current
+    if (!chart) return
+    // A theme change makes a new chart; the old one took its series with it.
+    if (bandRef.current && bandRef.current.chart !== chart) bandRef.current = null
+    const held = bandRef.current
+    if (!band) {
+      if (held) for (const series of Object.values(held.series)) chart.removeSeries(series)
+      bandRef.current = null
+      return
+    }
+    const label = (multiple: number | null, up: boolean) => `${up ? '+' : '−'}${(multiple ?? 0).toFixed(2)}E`
+    const make = (style: LineStyle) =>
+      chart.addSeries(LineSeries, {
+        color: cssVar('--text-2'),
+        lineWidth: 1,
+        lineStyle: style,
+        priceLineVisible: false,
+        lastValueVisible: true,
+        crosshairMarkerVisible: false,
+      })
+    const lines =
+      held?.series ??
+      ({ upper: make(LineStyle.Dashed), lower: make(LineStyle.Dashed), wideUpper: make(LineStyle.Dotted), wideLower: make(LineStyle.Dotted) } as const)
+    bandRef.current = { chart, series: lines }
+    const toData = (points: BandPoint[]) => {
+      const byTime = new Map<UTCTimestamp, number>()
+      for (const p of points) byTime.set(istTime(p.timeUtc), p.value)
+      return [...byTime.entries()].sort((a, b) => a[0] - b[0]).map(([time, value]) => ({ time, value }))
+    }
+    lines.upper.applyOptions({ title: label(band.multiple, true) })
+    lines.lower.applyOptions({ title: label(band.multiple, false) })
+    lines.wideUpper.applyOptions({ title: label(band.wideMultiple, true) })
+    lines.wideLower.applyOptions({ title: label(band.wideMultiple, false) })
+    lines.upper.setData(toData(band.lines.upper))
+    lines.lower.setData(toData(band.lines.lower))
+    lines.wideUpper.setData(toData(band.lines.wideUpper))
+    lines.wideLower.setData(toData(band.lines.wideLower))
+  }, [band, theme])
 
   useResize(chartRef, ref)
 
