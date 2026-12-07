@@ -731,6 +731,9 @@ app.MapControllers();
 // tunnel or from localhost. It grants no access to the rest of the API.
 app.MapScrapeEndpoint();
 
+// Whether Dhan and FYERS are signed in, read at scrape time for the Grafana board (docs/modules/monitoring.md).
+AlgoTrading.Api.Services.BrokerSessionMetrics.Register(app.Services);
+
 // SPA fallback: any non-API route serves the React app's index.html so
 // client-side routing works on hard refresh / deep links; /ira serves the
 // phone app's shell (ira.html). API and hub paths are excluded on purpose: an
