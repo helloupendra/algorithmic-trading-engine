@@ -172,7 +172,7 @@ public sealed class DhanStockBarState
     /// <summary>The last pull that ended, finished or not.</summary>
     public DhanBarPullReport? Last { get; private set; }
 
-    /// <summary>After a pull that stopped short, none starts again before this.</summary>
+    /// <summary>After a pull that stopped short or could not run, none starts again before this.</summary>
     public DateTime? RetryAfterUtc { get; private set; }
 
     public IReadOnlySet<DateOnly> Done
@@ -193,6 +193,19 @@ public sealed class DhanStockBarState
             Last = report;
             if (report.Finished) _done.Add(report.Day);
             RetryAfterUtc = report.Finished ? null : nowUtc + retryAfter;
+        }
+    }
+
+    /// <summary>
+    /// A pull that threw before it could report: it waits like one that stopped
+    /// short, so a failing query is not run again every minute.
+    /// </summary>
+    public void Failed(DateTime nowUtc, TimeSpan retryAfter)
+    {
+        lock (_lock)
+        {
+            Running = null;
+            RetryAfterUtc = nowUtc + retryAfter;
         }
     }
 }
@@ -298,13 +311,7 @@ public sealed class DhanStockOptionBarPuller
         var clock = Stopwatch.StartNew();
         var (contracts, withoutId) = await ContractsAsync(day, cancellationToken);
 
-        var from = IstTime.StartOfDayUtc(day);
-        var to = IstTime.StartOfDayUtc(day.AddDays(1));
-        var stored = (await _db.OptionContractBars.AsNoTracking()
-                .Where(b => b.BarStartUtc >= from && b.BarStartUtc < to && b.Resolution == DhanContractBars.Resolution)
-                .Select(b => b.Symbol)
-                .Distinct()
-                .ToListAsync(cancellationToken))
+        var stored = (await OptionContractBarWriter.StoredSymbolsAsync(_db, day, DhanContractBars.Resolution, cancellationToken))
             .ToHashSet(StringComparer.Ordinal);
         var todo = contracts.Where(c => !stored.Contains(c.Symbol)).ToList();
         int alreadyStored = contracts.Count - todo.Count;
@@ -408,6 +415,36 @@ public sealed class DhanStockOptionBarPuller
 /// <summary>Writes option_contract_bars, for the evening's bar pull and the five-year backfill.</summary>
 public static class OptionContractBarWriter
 {
+    /// <summary>
+    /// The contracts that already have <paramref name="resolution"/> bars on the IST
+    /// <paramref name="day"/>. On PostgreSQL the symbol is read as text: TimescaleDB
+    /// 2.28 cannot plan a DISTINCT on a varchar column the columnstore orders by
+    /// when the range covers part of a compressed chunk ("missing operator
+    /// 1(1043,1043) in opfamily 1994"). An IST day always covers part of two
+    /// UTC-day chunks, so every day older than the compression policy hit it.
+    /// </summary>
+    public static async Task<List<string>> StoredSymbolsAsync(TradingDbContext db, DateOnly day, string resolution, CancellationToken cancellationToken)
+    {
+        var from = IstTime.StartOfDayUtc(day);
+        var to = IstTime.StartOfDayUtc(day.AddDays(1));
+
+        if (!db.Database.IsNpgsql())
+        {
+            // The in-memory provider the unit tests use.
+            return await db.OptionContractBars.AsNoTracking()
+                .Where(b => b.BarStartUtc >= from && b.BarStartUtc < to && b.Resolution == resolution)
+                .Select(b => b.Symbol)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+        }
+
+        return await db.Database.SqlQuery<string>($"""
+            SELECT DISTINCT "Symbol"::text AS "Value"
+            FROM option_contract_bars
+            WHERE "BarStartUtc" >= {from} AND "BarStartUtc" < {to} AND "Resolution" = {resolution}
+            """).ToListAsync(cancellationToken);
+    }
+
     /// <summary>
     /// Inserts rows, skipping any already stored (same contract, resolution and bar),
     /// at most <paramref name="maxRowsPerStatement"/> to a statement. Returns the rows inserted.
@@ -523,8 +560,9 @@ public sealed class DhanStockOptionBarWorker : BackgroundService
             }
             catch (Exception ex)
             {
-                // A pull that could not run is retried at the next check; it never stops the loop.
-                _logger.LogWarning(ex, "Dhan stock option bars: the pull could not run.");
+                // A pull that could not run waits like one that stopped short; it never stops the loop.
+                _state.Failed(DateTime.UtcNow, RetryAfter);
+                _logger.LogWarning(ex, "Dhan stock option bars: the pull could not run; the next try is in {Minutes:0} min.", RetryAfter.TotalMinutes);
             }
 
             try { await Task.Delay(CheckEvery, stoppingToken); }

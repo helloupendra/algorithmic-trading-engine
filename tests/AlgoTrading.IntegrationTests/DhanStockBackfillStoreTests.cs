@@ -12,8 +12,8 @@ namespace AlgoTrading.IntegrationTests;
 /// stocks and their Dhan cash ids, the candles' raw insert against the unique
 /// index, the stored-day reads the resume rule uses, the option bars into
 /// option_contract_bars, the compression of a finished window with its
-/// measured rows and bytes, a repeat insert into the compressed chunk, and the
-/// cursor and pause kept in system_settings.
+/// measured rows and bytes, the stored-contracts read on the compressed chunk, a
+/// repeat insert into it, and the cursor and pause kept in system_settings.
 /// </summary>
 public sealed class DhanStockBackfillStoreTests
 {
@@ -85,6 +85,13 @@ public sealed class DhanStockBackfillStoreTests
                 SELECT count(*)::text AS "Value" FROM timescaledb_information.chunks
                 WHERE hypertable_name = 'option_contract_bars' AND is_compressed
                 """));
+
+            // The evening pull's read of the contracts a day already holds works on a
+            // compressed chunk the IST day covers only part of (TimescaleDB 2.28 could
+            // not plan the varchar DISTINCT there).
+            Assert.Equal(
+                new[] { "NSE:TCS21DEC3600CE", "NSE:TCS21DEC3600PE" },
+                (await OptionContractBarWriter.StoredSymbolsAsync(db, Day, DhanStockOptionHistory.OptionResolution, default)).Order(StringComparer.Ordinal));
 
             // A unit asked again later writes only what is new, into the compressed chunk.
             Assert.Equal(1, await store.InsertOptionBarsAsync([.. rows, Bar(Open.AddMinutes(2), 3600, "CE", 47m)], default));

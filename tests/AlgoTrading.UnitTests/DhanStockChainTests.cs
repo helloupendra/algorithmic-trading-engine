@@ -518,6 +518,20 @@ public class DhanStockChainTests
         Assert.Equal(0, quiet.Pulled);
     }
 
+    [Fact]
+    public void A_pull_that_could_not_run_waits_like_one_that_stopped_short()
+    {
+        var state = new DhanStockBarState();
+        var now = Ist(BarDay, 17, 8);
+        state.Progress(new DhanBarPullReport(BarDay, 10, 0, 0, 3, 0, 0, 0, 0, null, TimeSpan.FromMinutes(1)));
+
+        state.Failed(now, TimeSpan.FromMinutes(30));
+
+        Assert.Null(state.Running);
+        Assert.Equal(now.AddMinutes(30), state.RetryAfterUtc);
+        Assert.DoesNotContain(BarDay, state.Done);
+    }
+
     // ------------------------------------------------------------ wiring
 
     [Fact]
