@@ -385,6 +385,9 @@ public class DhanStockChainTests
 
     private static readonly DateOnly BarDay = new(2026, 12, 2);
 
+    /// <summary>When 2 Dec 2026's bars were due: the 15:30 close and the 20 minutes after it.</summary>
+    private static readonly DateTime BarsDue = Ist(BarDay, 15, 50);
+
     [Fact]
     public void A_contracts_day_is_asked_for_in_whole_dates_with_open_interest()
     {
@@ -446,6 +449,10 @@ public class DhanStockChainTests
         plan = DhanStockBarSchedule.Plan(At(25, 10, 0), Nse, after, 2, none);
         Assert.Equal(new[] { Dec(24), Dec(23) }, plan.Days);
         Assert.Equal(At(28, 8, 30), plan.UntilUtc);
+
+        // A day's bars are due at its close plus the wait, the moment the plan first takes it.
+        Assert.Equal(At(7, 16, 5), DhanStockBarSchedule.DueUtc(Nse(Dec(7)), after));
+        Assert.Equal(BarsDue, DhanStockBarSchedule.DueUtc(Nse(BarDay), after));
     }
 
     [Fact]
@@ -474,7 +481,7 @@ public class DhanStockChainTests
         };
         var puller = Puller(db, dhan, out _);
 
-        var report = await puller.PullAsync(BarDay, DateTime.MaxValue, default);
+        var report = await puller.PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
 
         Assert.True(report.Finished);
         Assert.Equal((2, 1, 0, 2, 3L), (report.Contracts, report.WithoutId, report.AlreadyStored, report.Pulled, report.Rows));
@@ -485,7 +492,7 @@ public class DhanStockChainTests
 
         // Run again: everything is stored, nothing is asked.
         dhan.Requests.Clear();
-        report = await puller.PullAsync(BarDay, DateTime.MaxValue, default);
+        report = await puller.PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
         Assert.Equal((2, 0, 0L), (report.AlreadyStored, report.Pulled, report.Rows));
         Assert.Empty(dhan.Requests);
     }
@@ -504,18 +511,73 @@ public class DhanStockChainTests
         var dhan = new FakeDhan { RefuseBarsTimes = 1, Bars = { [132712] = BarsBody((Ist(BarDay, 9, 15), 48.1m, 900, 1)) } };
 
         // Too many requests once, then answered: retried, not failed.
-        var report = await Puller(db, dhan, out _).PullAsync(BarDay, DateTime.MaxValue, default);
+        var report = await Puller(db, dhan, out _).PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
         Assert.Equal((2, 1, 0, 1), (report.Pulled, report.Retries, report.Failed, report.Empty));
 
         // The day's quota (as this process counts it) or the next session's quiet time stops it, and says why.
         db.OptionContractBars.RemoveRange(await db.OptionContractBars.ToListAsync());
         await db.SaveChangesAsync();
-        var quota = await Puller(db, dhan, out _, requestsPerDay: 1).PullAsync(BarDay, DateTime.MaxValue, default);
+        var quota = await Puller(db, dhan, out _, requestsPerDay: 1).PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
         Assert.False(quota.Finished);
         Assert.Contains("quota", quota.StoppedBecause);
-        var quiet = await Puller(db, dhan, out _).PullAsync(BarDay, DateTime.UtcNow.AddSeconds(-1), default);
+        var quiet = await Puller(db, dhan, out _).PullAsync(BarDay, BarsDue, DateTime.UtcNow.AddSeconds(-1), default);
         Assert.Contains("next session", quiet.StoppedBecause);
         Assert.Equal(0, quiet.Pulled);
+    }
+
+    [Fact]
+    public async Task A_contract_dhan_answered_with_no_bars_is_not_asked_again_after_a_restart()
+    {
+        await using var db = Db();
+        await RelianceCallAndPutAsync(db);
+        // The call traded; the put did not (about 1,800 contracts a day answer like this).
+        var dhan = new FakeDhan { Bars = { [132712] = BarsBody((Ist(BarDay, 9, 15), 48.1m, 900, 1)) } };
+
+        var first = await Puller(db, dhan, out _).PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
+        Assert.Equal((2, 1, 0), (first.Pulled, first.Empty, first.KnownEmpty));
+        var kept = await db.DhanEmptyAnswers.SingleAsync();
+        Assert.Equal((DhanEmptyAnswerLog.StockOptionBars, BarDay, "NSE:RELIANCE26DEC1350PE"), (kept.Job, kept.Day, kept.Key));
+        Assert.True(kept.AskedUtc >= BarsDue);
+
+        // A restart: a new puller and a new state, so the day is not done in memory; the database is the same.
+        dhan.Requests.Clear();
+        var again = await Puller(db, dhan, out _).PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
+        Assert.True(again.Finished);
+        Assert.Equal((2, 1, 1, 0), (again.Contracts, again.AlreadyStored, again.KnownEmpty, again.Pulled));
+        Assert.Empty(dhan.Requests);
+
+        // The answer was for that day only: the next day the put is asked again.
+        Snapshot(db, "RELIANCE", "NSE:RELIANCE26DEC1350PE", 1350m, "PE", Ist(BarDay.AddDays(1), 10, 0));
+        await db.SaveChangesAsync();
+        var nextDay = await Puller(db, dhan, out _).PullAsync(BarDay.AddDays(1), BarsDue.AddDays(1), DateTime.MaxValue, default);
+        Assert.Equal((1, 0, 1), (nextDay.Pulled, nextDay.KnownEmpty, nextDay.Empty));
+    }
+
+    [Fact]
+    public async Task An_empty_answer_from_before_the_days_bars_were_due_is_asked_again()
+    {
+        await using var db = Db();
+        await RelianceCallAndPutAsync(db);
+        // Both answered nothing at 15:40, ten minutes before the day's bars were due:
+        // kept when the wait after the close was shorter, or the close was moved.
+        foreach (var symbol in new[] { "NSE:RELIANCE26DEC1350CE", "NSE:RELIANCE26DEC1350PE" })
+            db.DhanEmptyAnswers.Add(new DhanEmptyAnswer { Job = DhanEmptyAnswerLog.StockOptionBars, Day = BarDay, Key = symbol, AskedUtc = Ist(BarDay, 15, 40) });
+        await db.SaveChangesAsync();
+        // Dhan has the call's minutes now; the put still answers nothing.
+        var dhan = new FakeDhan { Bars = { [132712] = BarsBody((Ist(BarDay, 9, 15), 48.1m, 900, 1)) } };
+
+        var report = await Puller(db, dhan, out _).PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
+
+        Assert.Equal((0, 2, 1, 1L), (report.KnownEmpty, report.Pulled, report.Empty, report.Rows));
+        Assert.Equal("NSE:RELIANCE26DEC1350CE", (await db.OptionContractBars.SingleAsync()).Symbol);
+
+        // The put's answer is final now: it took this pull's time, which is after the day was due.
+        var put = await db.DhanEmptyAnswers.AsNoTracking().SingleAsync(e => e.Key == "NSE:RELIANCE26DEC1350PE");
+        Assert.True(put.AskedUtc >= BarsDue);
+        dhan.Requests.Clear();
+        var again = await Puller(db, dhan, out _).PullAsync(BarDay, BarsDue, DateTime.MaxValue, default);
+        Assert.Equal((1, 1, 0), (again.AlreadyStored, again.KnownEmpty, again.Pulled));
+        Assert.Empty(dhan.Requests);
     }
 
     [Fact]
@@ -523,7 +585,7 @@ public class DhanStockChainTests
     {
         var state = new DhanStockBarState();
         var now = Ist(BarDay, 17, 8);
-        state.Progress(new DhanBarPullReport(BarDay, 10, 0, 0, 3, 0, 0, 0, 0, null, TimeSpan.FromMinutes(1)));
+        state.Progress(new DhanBarPullReport(BarDay, 10, 0, 0, 0, 3, 0, 0, 0, 0, null, TimeSpan.FromMinutes(1)));
 
         state.Failed(now, TimeSpan.FromMinutes(30));
 
@@ -643,6 +705,18 @@ public class DhanStockChainTests
             db.Instruments.Add(Option(name, expiry, strike, "PE"));
         }
         db.InstrumentVendorSymbols.Add(new InstrumentVendorSymbol { ProviderKey = "dhan", CanonicalSymbol = $"NSE:{name}-EQ", VendorSymbol = $"NSE_EQ:{dhanId}:EQUITY" });
+    }
+
+    /// <summary>RELIANCE's 29 Dec 1350 call (Dhan id 132712) and put (132713), recorded in the chain on <see cref="BarDay"/>.</summary>
+    private static async Task RelianceCallAndPutAsync(TradingDbContext db)
+    {
+        db.Instruments.Add(Future("RELIANCE", new DateOnly(2026, 12, 29)));
+        Snapshot(db, "RELIANCE", "NSE:RELIANCE26DEC1350CE", 1350m, "CE", Ist(BarDay, 10, 0));
+        Snapshot(db, "RELIANCE", "NSE:RELIANCE26DEC1350PE", 1350m, "PE", Ist(BarDay, 10, 0));
+        db.InstrumentVendorSymbols.AddRange(
+            new InstrumentVendorSymbol { ProviderKey = "dhan", CanonicalSymbol = "NSE:RELIANCE26DEC1350CE", VendorSymbol = "NSE_FNO:132712:OPTSTK" },
+            new InstrumentVendorSymbol { ProviderKey = "dhan", CanonicalSymbol = "NSE:RELIANCE26DEC1350PE", VendorSymbol = "NSE_FNO:132713:OPTSTK" });
+        await db.SaveChangesAsync();
     }
 
     private static void Snapshot(TradingDbContext db, string underlying, string symbol, decimal strike, string type, DateTime capturedUtc) =>

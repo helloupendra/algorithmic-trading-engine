@@ -51,6 +51,9 @@ public class TradingDbContext : DbContext
     /// <summary>Minute bars with OI of listed option contracts, by the platform's symbol. See <see cref="OptionContractBar"/>.</summary>
     public DbSet<OptionContractBar> OptionContractBars => Set<OptionContractBar>();
 
+    /// <summary>Dhan history requests answered with no bars, so a restart does not ask them again. See <see cref="DhanEmptyAnswer"/>.</summary>
+    public DbSet<DhanEmptyAnswer> DhanEmptyAnswers => Set<DhanEmptyAnswer>();
+
     /// <summary>NSE's closing auction as Dhan streams it, every packet with its bytes. See <see cref="DhanCasPacket"/>.</summary>
     public DbSet<DhanCasPacket> DhanCasPackets => Set<DhanCasPacket>();
 

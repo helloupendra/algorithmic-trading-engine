@@ -19,7 +19,9 @@ namespace AlgoTrading.Infrastructure.Providers.Dhan;
 // day, its 1-minute bars with open interest from Dhan's intraday history
 // (POST /charts/intraday, NSE_FNO, OPTSTK), into option_contract_bars. One data
 // call per contract per day, about ten thousand an evening, through the same
-// process-wide gate as everything else (five a second per account).
+// process-wide gate as everything else (five a second per account). A contract
+// Dhan answers with no bars (about 1,800 a day) is kept in dhan_empty_answers, so
+// neither a later evening nor a restart asks it again.
 
 /// <summary>A stock-option contract recorded in a day's chains, with its Dhan id.</summary>
 public sealed record DhanOptionContract(string Symbol, string Underlying, DateOnly Expiry, decimal Strike, string OptionType, DhanInstrument Dhan);
@@ -28,6 +30,7 @@ public sealed record DhanOptionContract(string Symbol, string Underlying, DateOn
 /// <param name="Contracts">Recorded that day and mapped to a Dhan id.</param>
 /// <param name="WithoutId">Recorded that day but with no Dhan id: not asked for.</param>
 /// <param name="AlreadyStored">Had bars that day before this pull: not asked for again.</param>
+/// <param name="KnownEmpty">Answered with no bars by an earlier pull, after the day's bars were due: not asked for again.</param>
 /// <param name="Empty">Dhan answered with no bars.</param>
 /// <param name="StoppedBecause">Why the pull ended before the last contract; null when it reached it.</param>
 public sealed record DhanBarPullReport(
@@ -35,6 +38,7 @@ public sealed record DhanBarPullReport(
     int Contracts,
     int WithoutId,
     int AlreadyStored,
+    int KnownEmpty,
     int Pulled,
     int Empty,
     int Failed,
@@ -116,6 +120,12 @@ public static class DhanStockBarSchedule
     public static readonly TimeSpan QuietBeforeOpen = TimeSpan.FromMinutes(45);
 
     /// <summary>
+    /// When a day's bars are due at Dhan: its close plus <paramref name="afterClose"/>.
+    /// No day is pulled before it, and an empty answer given before it is not final.
+    /// </summary>
+    public static DateTime DueUtc(DhanSessionDay session, TimeSpan afterClose) => session.CloseUtc + afterClose;
+
+    /// <summary>
     /// The trading days among the last <paramref name="catchUpDays"/> whose
     /// session ended at least <paramref name="afterClose"/> ago and that are not
     /// <paramref name="done"/>, newest first. None from 45 minutes before a
@@ -131,7 +141,7 @@ public static class DhanStockBarSchedule
     {
         var today = IstTime.DateOf(nowUtc);
         var todays = session(today);
-        if (todays.IsTradingDay && nowUtc >= todays.OpenUtc - QuietBeforeOpen && nowUtc < todays.CloseUtc + afterClose)
+        if (todays.IsTradingDay && nowUtc >= todays.OpenUtc - QuietBeforeOpen && nowUtc < DueUtc(todays, afterClose))
             return DhanBarPlan.None;
 
         // The next session's quiet time: today's when it is still ahead, else the next trading day's.
@@ -151,7 +161,7 @@ public static class DhanStockBarSchedule
         for (var d = today; trading < Math.Max(1, catchUpDays) && d > today.AddDays(-31); d = d.AddDays(-1))
         {
             var s = session(d);
-            if (!s.IsTradingDay || nowUtc < s.CloseUtc + afterClose) continue;
+            if (!s.IsTradingDay || nowUtc < DueUtc(s, afterClose)) continue;
             trading++;
             if (!done.Contains(d)) days.Add(d);
         }
@@ -212,12 +222,16 @@ public sealed class DhanStockBarState
 
 /// <summary>
 /// Pulls one day's bars: the contracts recorded that day, less those already
-/// stored, one intraday call each, inserted in batches. Scoped.
+/// stored and those already answered with no bars, one intraday call each,
+/// inserted in batches. Scoped.
 /// </summary>
 public sealed class DhanStockOptionBarPuller
 {
     /// <summary>Rows gathered before they are written: about fifty contracts' days.</summary>
     private const int InsertBatch = 20_000;
+
+    /// <summary>Empty answers gathered before they are written, so a restart mid-pull loses few.</summary>
+    private const int EmptyBatch = 200;
 
     /// <summary>
     /// Rows per INSERT statement: above what one flush gathers (a batch plus one
@@ -302,35 +316,53 @@ public sealed class DhanStockOptionBarPuller
     }
 
     /// <summary>
-    /// Pulls <paramref name="day"/>'s bars for the contracts that have none yet,
-    /// stopping at <paramref name="untilUtc"/>, at a refusal no retry can fix, or
-    /// when this process's Dhan requests reach 90% of the day's quota.
+    /// Pulls <paramref name="day"/>'s bars for the contracts that have none yet
+    /// and have not answered with none since <paramref name="dueUtc"/>, stopping
+    /// at <paramref name="untilUtc"/>, at a refusal no retry can fix, or when this
+    /// process's Dhan requests reach 90% of the day's quota.
     /// </summary>
-    public async Task<DhanBarPullReport> PullAsync(DateOnly day, DateTime untilUtc, CancellationToken cancellationToken)
+    /// <param name="dueUtc">When the day's bars were due (<see cref="DhanStockBarSchedule.DueUtc"/>): an empty answer from before it is asked again.</param>
+    public async Task<DhanBarPullReport> PullAsync(DateOnly day, DateTime dueUtc, DateTime untilUtc, CancellationToken cancellationToken)
     {
         var clock = Stopwatch.StartNew();
+        var startedUtc = _time.GetUtcNow().UtcDateTime;
         var (contracts, withoutId) = await ContractsAsync(day, cancellationToken);
 
         var stored = (await OptionContractBarWriter.StoredSymbolsAsync(_db, day, DhanContractBars.Resolution, cancellationToken))
             .ToHashSet(StringComparer.Ordinal);
-        var todo = contracts.Where(c => !stored.Contains(c.Symbol)).ToList();
-        int alreadyStored = contracts.Count - todo.Count;
+        var knownEmpty = (await DhanEmptyAnswerLog.FinalAsync(_db, DhanEmptyAnswerLog.StockOptionBars, [day], _ => dueUtc, cancellationToken))
+            .Select(e => e.Key)
+            .ToHashSet(StringComparer.Ordinal);
+        var todo = contracts.Where(c => !stored.Contains(c.Symbol) && !knownEmpty.Contains(c.Symbol)).ToList();
+        int alreadyStored = contracts.Count(c => stored.Contains(c.Symbol));
+        int wasEmpty = contracts.Count - alreadyStored - todo.Count;
 
         int pulled = 0, empty = 0, failed = 0, retries = 0;
         long rows = 0;
         string? stopped = null;
         string? lastFailure = null;
         var pending = new List<OptionContractBar>(InsertBatch + 1_000);
+        var answeredEmpty = new List<(string Key, DateOnly Day)>(EmptyBatch);
         long quota = (long)(Math.Max(1, _settings.CurrentValue.DataRequestsPerDay) * QuotaShare);
 
         if (todo.Count > 0)
         {
             _logger.LogInformation(
-                "Dhan stock option bars for {Day:dd MMM}: {Todo} contract(s) to pull of {Contracts} recorded that day ({Stored} already stored, {WithoutId} without a Dhan id).",
-                day, todo.Count, contracts.Count, alreadyStored, withoutId);
+                "Dhan stock option bars for {Day:dd MMM}: {Todo} contract(s) to pull of {Contracts} recorded that day ({Stored} already stored, {KnownEmpty} answered with no bars before, {WithoutId} without a Dhan id).",
+                day, todo.Count, contracts.Count, alreadyStored, wasEmpty, withoutId);
         }
 
-        DhanBarPullReport Report() => new(day, contracts.Count, withoutId, alreadyStored, pulled, empty, failed, rows, retries, stopped, clock.Elapsed);
+        DhanBarPullReport Report() => new(day, contracts.Count, withoutId, alreadyStored, wasEmpty, pulled, empty, failed, rows, retries, stopped, clock.Elapsed);
+
+        // The rows, then the empty answers. These carry the pull's start, no later
+        // than any of them was asked, so none reads as more final than it is.
+        async Task FlushAsync(CancellationToken token)
+        {
+            rows += await InsertAsync(pending, token);
+            pending.Clear();
+            await DhanEmptyAnswerLog.AddAsync(_db, DhanEmptyAnswerLog.StockOptionBars, answeredEmpty, startedUtc, token);
+            answeredEmpty.Clear();
+        }
 
         foreach (var contract in todo)
         {
@@ -350,7 +382,11 @@ public sealed class DhanStockOptionBarPuller
             {
                 var bars = await FetchAsync(contract, day, () => retries++, cancellationToken);
                 pulled++;
-                if (bars.Count == 0) empty++;
+                if (bars.Count == 0)
+                {
+                    empty++;
+                    answeredEmpty.Add((contract.Symbol, day));
+                }
                 pending.AddRange(bars);
             }
             catch (DhanApiException ex) when (ex.StopsEverything)
@@ -366,11 +402,8 @@ public sealed class DhanStockOptionBarPuller
                 lastFailure = ex.Message;
             }
 
-            if (pending.Count >= InsertBatch)
-            {
-                rows += await InsertAsync(pending, cancellationToken);
-                pending.Clear();
-            }
+            if (pending.Count >= InsertBatch || answeredEmpty.Count >= EmptyBatch)
+                await FlushAsync(cancellationToken);
 
             if ((pulled + failed) % ProgressEvery == 0)
             {
@@ -385,7 +418,7 @@ public sealed class DhanStockOptionBarPuller
             }
         }
 
-        rows += await InsertAsync(pending, CancellationToken.None);
+        await FlushAsync(CancellationToken.None);
         return Report();
     }
 
@@ -511,6 +544,65 @@ public static class OptionContractBarWriter
 }
 
 /// <summary>
+/// The requests the evening's bar pull and the five-year backfill sent that Dhan
+/// answered with no bars, in dhan_empty_answers. Bars mark a request done by being
+/// stored; these mark the rest, so a restart does not ask them again.
+/// </summary>
+public static class DhanEmptyAnswerLog
+{
+    /// <summary>The evening's bar pull; the key is the contract's symbol.</summary>
+    public const string StockOptionBars = "stock-option-bars";
+
+    /// <summary>The five-year backfill; the key is <see cref="BackfillKey"/>.</summary>
+    public const string StockBackfill = "stock-backfill";
+
+    /// <summary>The backfill's key: a stock and its expiry code, "TCS:1".</summary>
+    public static string BackfillKey(string stock, int expiryCode) =>
+        string.Create(CultureInfo.InvariantCulture, $"{stock}:{expiryCode}");
+
+    /// <summary>
+    /// The (key, day) pairs <paramref name="job"/> found empty on <paramref name="days"/>,
+    /// asked no earlier than <paramref name="dueUtc"/> of their day. An answer given
+    /// before a day's bars were due is not final: it is left out, so it is asked again.
+    /// </summary>
+    public static async Task<HashSet<(string Key, DateOnly Day)>> FinalAsync(
+        TradingDbContext db, string job, IReadOnlyCollection<DateOnly> days, Func<DateOnly, DateTime> dueUtc, CancellationToken cancellationToken)
+    {
+        var list = days.Distinct().ToList();
+        var answers = await db.DhanEmptyAnswers.AsNoTracking()
+            .Where(e => e.Job == job && list.Contains(e.Day))
+            .Select(e => new { e.Key, e.Day, e.AskedUtc })
+            .ToListAsync(cancellationToken);
+        return answers.Where(a => a.AskedUtc >= dueUtc(a.Day)).Select(a => (a.Key, a.Day)).ToHashSet();
+    }
+
+    /// <summary>Keeps <paramref name="answers"/> as answered with no bars at <paramref name="askedUtc"/>; one kept before takes the new time.</summary>
+    public static async Task AddAsync(
+        TradingDbContext db, string job, IReadOnlyCollection<(string Key, DateOnly Day)> answers, DateTime askedUtc, CancellationToken cancellationToken)
+    {
+        if (answers.Count == 0) return;
+        askedUtc = DateTime.SpecifyKind(askedUtc, DateTimeKind.Utc);
+        var keys = answers.Select(a => a.Key).Distinct(StringComparer.Ordinal).ToList();
+        var days = answers.Select(a => a.Day).Distinct().ToList();
+        var known = (await db.DhanEmptyAnswers
+                .Where(e => e.Job == job && days.Contains(e.Day) && keys.Contains(e.Key))
+                .ToListAsync(cancellationToken))
+            .ToDictionary(e => (e.Key, e.Day));
+
+        foreach (var (key, day) in answers.Distinct())
+        {
+            if (known.TryGetValue((key, day), out var row))
+                row.AskedUtc = askedUtc;
+            else
+                db.DhanEmptyAnswers.Add(new DhanEmptyAnswer { Job = job, Day = day, Key = key, AskedUtc = askedUtc });
+        }
+
+        await db.SaveChangesAsync(cancellationToken);
+        db.ChangeTracker.Clear();
+    }
+}
+
+/// <summary>
 /// Runs the bar pull after the close on trading days, and for any of the last
 /// few trading days a pull did not finish, while
 /// <see cref="DhanStockChainSettings.Enabled"/> and <see cref="DhanStockChainSettings.PullBars"/>
@@ -576,13 +668,14 @@ public sealed class DhanStockOptionBarWorker : BackgroundService
         if (!settings.Enabled || !settings.PullBars) return;
         if (_state.RetryAfterUtc is { } retry && nowUtc < retry) return;
 
-        var plan = DhanStockBarSchedule.Plan(
-            nowUtc, Session, TimeSpan.FromMinutes(Math.Max(0, settings.BarsAfterCloseMinutes)), settings.BarsCatchUpDays, _state.Done);
+        var afterClose = TimeSpan.FromMinutes(Math.Max(0, settings.BarsAfterCloseMinutes));
+        var plan = DhanStockBarSchedule.Plan(nowUtc, Session, afterClose, settings.BarsCatchUpDays, _state.Done);
 
         foreach (var day in plan.Days)
         {
             await using var scope = _scopes.CreateAsyncScope();
-            var report = await scope.ServiceProvider.GetRequiredService<DhanStockOptionBarPuller>().PullAsync(day, plan.UntilUtc, stoppingToken);
+            var due = DhanStockBarSchedule.DueUtc(Session(day), afterClose);
+            var report = await scope.ServiceProvider.GetRequiredService<DhanStockOptionBarPuller>().PullAsync(day, due, plan.UntilUtc, stoppingToken);
             _state.Ended(report, DateTime.UtcNow, RetryAfter);
 
             if (report.Pulled + report.Failed > 0 || !report.Finished)

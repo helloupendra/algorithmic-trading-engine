@@ -2278,6 +2278,27 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("dhan_depth200_updates", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanEmptyAnswer", b =>
+                {
+                    b.Property<string>("Job")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)");
+
+                    b.Property<DateOnly>("Day")
+                        .HasColumnType("date");
+
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<DateTime>("AskedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Job", "Day", "Key");
+
+                    b.ToTable("dhan_empty_answers", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.DhanGlobalBar", b =>
                 {
                     b.Property<long>("SecurityId")

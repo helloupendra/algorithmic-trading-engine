@@ -13,7 +13,8 @@ namespace AlgoTrading.IntegrationTests;
 /// index, the stored-day reads the resume rule uses, the option bars into
 /// option_contract_bars, the compression of a finished window with its
 /// measured rows and bytes, the stored-contracts read on the compressed chunk, a
-/// repeat insert into it, and the cursor and pause kept in system_settings.
+/// repeat insert into it, the cursor and pause kept in system_settings, and the
+/// answers with no bars kept in dhan_empty_answers.
 /// </summary>
 public sealed class DhanStockBackfillStoreTests
 {
@@ -97,6 +98,14 @@ public sealed class DhanStockBackfillStoreTests
             Assert.Equal(1, await store.InsertOptionBarsAsync([.. rows, Bar(Open.AddMinutes(2), 3600, "CE", 47m)], default));
             Assert.Equal(new[] { ("TCS", Expiry, Day) }, await store.PresentAsync([Day], default));
 
+            // Answers with no bars: the backfill's TCS code 2 on both days of its window,
+            // asked on 8 Dec 2026; the evening pull's 3700 call, asked at 11:15 IST that
+            // day, before its bars were due at 15:50.
+            var dueThatEvening = new DateTime(2021, 12, 9, 10, 20, 0, DateTimeKind.Utc);
+            await store.AddEmptyAsync(new DhanStockOptionUnit(stocks.Single(), 2, Day, Day.AddDays(1)), [Day, Day.AddDays(1)],
+                new DateTime(2026, 12, 7, 20, 30, 0, DateTimeKind.Utc), default);
+            await DhanEmptyAnswerLog.AddAsync(db, DhanEmptyAnswerLog.StockOptionBars, [("NSE:TCS21DEC3700CE", Day)], Open.AddHours(2), default);
+
             // The cursor and the pause survive a new context, as across a restart.
             var cursor = new DhanStockBackfillCursor { CandlesDoneThrough = Day, OptionsDoneThrough = Day, Codes = "1,2" };
             cursor.Count(Day, 42);
@@ -109,6 +118,14 @@ public sealed class DhanStockBackfillStoreTests
             Assert.True(await reread.PausedAsync(default));
             await reread.SetPausedAsync(false, "test", default);
             Assert.False(await store.PausedAsync(default));
+
+            // So do the empty answers. The backfill's are final; the pull's early one is
+            // not, until it is asked again after the day was due, which moves its one row.
+            Assert.Equal(new[] { ("TCS:2", Day), ("TCS:2", Day.AddDays(1)) }, (await reread.EmptyAsync([Day, Day.AddDays(1)], default)).Order());
+            Assert.Empty(await DhanEmptyAnswerLog.FinalAsync(again, DhanEmptyAnswerLog.StockOptionBars, [Day], _ => dueThatEvening, default));
+            await DhanEmptyAnswerLog.AddAsync(again, DhanEmptyAnswerLog.StockOptionBars, [("NSE:TCS21DEC3700CE", Day)], dueThatEvening.AddMinutes(5), default);
+            Assert.Equal(new[] { ("NSE:TCS21DEC3700CE", Day) }, await DhanEmptyAnswerLog.FinalAsync(again, DhanEmptyAnswerLog.StockOptionBars, [Day], _ => dueThatEvening, default));
+            Assert.Equal(3, await again.DhanEmptyAnswers.CountAsync());
         }
         finally
         {

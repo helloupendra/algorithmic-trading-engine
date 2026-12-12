@@ -757,6 +757,21 @@ volume. 20 KB per contract-day.
 - **Resumable.** A contract that has bars for the day is not asked for again.
   The pull also covers the last five trading days, so a day the API was down for
   in the evening is pulled on a later evening while its contracts are listed.
+- **Empty answers are kept.** About 1,800 of a day's contracts, strikes that did
+  not trade, answer with no bars. Each is kept in `dhan_empty_answers` (job
+  `stock-option-bars`, the day, the contract's symbol), so neither a later
+  evening nor an API restart asks it again. Until 12 Dec 2026 only stored bars
+  marked a contract done: every restart asked again the empties of each of the
+  five days looked back over, about 1,800 requests apiece, out of the quota the
+  five-year backfill shares. From 8 to 12 Dec 2026 those re-asks brought back
+  742 rows in all, for three contracts of 8 Dec, a day whose first pull also
+  had six failures.
+- **When an empty answer is final.** Only when it was given once the day's bars
+  were due: the close plus `BarsAfterCloseMinutes`, the moment the pull first
+  takes the day (`DhanStockBarSchedule.DueUtc`). An answer given before that,
+  for instance before the wait was lengthened or the close moved, is asked again,
+  and if it is still empty it takes the new time. A contract that fails is not
+  kept, so it is asked again too.
 - **When it stops.** 45 minutes before the next session opens (the morning job's
   warm-ups use the same budget from 08:45); when this process's Dhan requests
   for the day reach 90% of `DataRequestsPerDay`; or at a refused token or lapsed
@@ -2401,9 +2416,19 @@ from December 2021 to August 2026.
 
    So a stock with no options that day costs two requests, not fourteen. Two
    units run side by side (`Lanes`).
-4. **Skipping.** A unit is skipped when its stock already has bars for that
-   expiry on every trading day of the window: the recorder's own days, and
-   anything a stopped run stored.
+4. **Skipping.** A unit is skipped when, on every trading day of the window,
+   its stock has bars for that expiry or Dhan answered that stock and code with
+   none:
+   - the bars are the recorder's own days, and anything a stopped run stored;
+   - the empty answers are kept a day at a time in `dhan_empty_answers` (job
+     `stock-backfill`, key `TCS:1` for TCS code 1). A stock with no options
+     listed costs two requests a day, and on the first windows (December 2021)
+     616 of 861 units were such stocks. Before 12 Dec 2026 a window cut short
+     (market hours, the day's share, the morning archive, a restart) asked them
+     all again.
+
+   An empty answer counts once its day is over, because the range ends
+   yesterday (`DhanStockBackfillPlan.DueUtc`); one given earlier is asked again.
 5. **Compression.** After each window more than four days old, its
    `option_contract_bars` chunks are compressed at once. The compression policy
    would otherwise pack them at its next run, which can fall in market hours.
@@ -2414,7 +2439,8 @@ from December 2021 to August 2026.
    - how far the candles have got;
    - the requests used that IST day.
 
-   A restart or a deploy goes on from there.
+   A restart or a deploy goes on from there, and inside the window it was on it
+   asks only for the units neither stored nor answered empty (step 4).
 
 ### When it runs, and how much of the quota it takes
 
@@ -2570,12 +2596,12 @@ is.
 | `Providers/Dhan/DhanOptionChain.cs`, `DhanOptionChainClient.cs` | Chain model and client |
 | `Providers/Dhan/DhanChainPoller.cs` | Chain recorder: rows mapping, the strikes around the money, per-underlying rounds, a stock's chain, the hosted loop (index chains, later expiries, then stocks), its state and the saved on/off switch |
 | `Providers/Dhan/DhanStockChains.cs` | F&O stock chains: the day's stocks (`DhanStockUniverseBuilder`), how many and which in a round and the pause after a refusal (`DhanStockChainSchedule`), the sweep's state, the round's stock part |
-| `Providers/Dhan/DhanStockOptionBars.cs` | The after-close bar pull: request and answer rules (`DhanContractBars`), when it runs (`DhanStockBarSchedule`), the puller and the hosted worker; the `option_contract_bars` insert (`OptionContractBarWriter`) |
-| `Providers/Dhan/DhanStockOptionHistory.cs` | The five-year backfill's rules: two-day windows, the monthly expiry, the request and the bar mapping, the series order (`DhanStockOptionHistory`); the units and the resume rule (`DhanStockBackfillPlan`); quiet hours and the daily share (`DhanStockBackfillClock`) |
-| `Providers/Dhan/DhanStockBackfill.cs` | The backfill's cursor, live state, database work (stocks, stored days, inserts, compression) and the hosted worker |
-| `tests/AlgoTrading.UnitTests/DhanStockBackfillTests.cs` | Windows, expiries, the request and its limits, the mapping, the empty-ATM rule, resume, quiet hours, the share, the gate's background lane |
+| `Providers/Dhan/DhanStockOptionBars.cs` | The after-close bar pull: request and answer rules (`DhanContractBars`), when it runs (`DhanStockBarSchedule`), the puller and the hosted worker; the `option_contract_bars` insert (`OptionContractBarWriter`); the answers with no bars in `dhan_empty_answers`, for the pull and the backfill (`DhanEmptyAnswerLog`) |
+| `Providers/Dhan/DhanStockOptionHistory.cs` | The five-year backfill's rules: two-day windows, the monthly expiry, the request and the bar mapping, the series order (`DhanStockOptionHistory`); the units, the resume rule and when an empty answer is final (`DhanStockBackfillPlan`); quiet hours and the daily share (`DhanStockBackfillClock`) |
+| `Providers/Dhan/DhanStockBackfill.cs` | The backfill's cursor, live state, database work (stocks, stored days, inserts, empty answers, compression) and the hosted worker |
+| `tests/AlgoTrading.UnitTests/DhanStockBackfillTests.cs` | Windows, expiries, the request and its limits, the mapping, the empty-ATM rule, resume, the empty answers kept across a restart and the early one asked again, quiet hours, the share, the gate's background lane |
 | `Providers/Dhan/DhanApiClient.cs` (`DhanCallWindow`, `DhanRequestCounter`) | The chain calls of the last window, and the day's requests by class |
-| `tests/AlgoTrading.UnitTests/DhanStockChainTests.cs` | The chain window under the documented and the measured rule, the day's request count, the stocks' share of a round and their order, the pause after a refusal, the strike window, a stock's chain end to end, whole rounds against a fake Dhan, the bar pull's request, answer, schedule, resume, retry and stops, the wiring and the `.env` switch |
+| `tests/AlgoTrading.UnitTests/DhanStockChainTests.cs` | The chain window under the documented and the measured rule, the day's request count, the stocks' share of a round and their order, the pause after a refusal, the strike window, a stock's chain end to end, whole rounds against a fake Dhan, the bar pull's request, answer, schedule, resume, empty answers kept across a restart and the early one asked again, retry and stops, the wiring and the `.env` switch |
 | `Providers/Dhan/DhanRollingOptions.cs` | Expired options request and response rules: strike strings, windows, mapping, offsets, coverage runs |
 | `Providers/Dhan/DhanOptionHistoryImporter.cs` | Trading days, stored days, one window fetched with retries, bulk insert, coverage query |
 | `Providers/Dhan/DhanOptionHistoryJobs.cs` | Import request validation, the resume plan, job state, the background worker |

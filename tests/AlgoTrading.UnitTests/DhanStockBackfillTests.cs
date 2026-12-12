@@ -1,12 +1,15 @@
 using System.Text.Json;
+using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Providers.Dhan;
+using Microsoft.EntityFrameworkCore;
 
 namespace AlgoTrading.UnitTests;
 
 /// <summary>
 /// The five-year stock backfill's rules: the two-day windows Dhan answers, the
-/// monthly expiries that name each bar's contract, the resume rule, the
-/// market-hours pause, the daily budget, and the rate gate's background lane.
+/// monthly expiries that name each bar's contract, the resume rule and the empty
+/// answers it keeps, the market-hours pause, the daily budget, and the rate
+/// gate's background lane.
 /// </summary>
 public class DhanStockBackfillTests
 {
@@ -202,10 +205,79 @@ public class DhanStockBackfillTests
             ("SBIN", D(2025, 11, 25), D(2025, 11, 25)),
         };
 
-        var units = DhanStockBackfillPlan.Units(window, days, new[] { 1, 2 }, new[] { Sbin, Tcs }, ExpiryOn, present);
+        var units = DhanStockBackfillPlan.Units(window, days, new[] { 1, 2 }, new[] { Sbin, Tcs }, ExpiryOn, present, new HashSet<(string, DateOnly)>());
 
         Assert.Equal(new[] { ("SBIN", 1), ("SBIN", 2), ("TCS", 2) }, units.Select(u => (u.Stock.Name, u.ExpiryCode)));
         Assert.All(units, u => Assert.Equal((window.Item1, window.Item2), (u.From, u.To)));
+    }
+
+    private static DateOnly ExpiryOn2021(DateOnly day, int code) =>
+        DhanStockOptionHistory.ExpiryOn(day, code, (y, m) => DhanStockOptionHistory.MonthlyExpiry(y, m, Weekday));
+
+    private static TradingDbContext Db(string name) =>
+        new(new DbContextOptionsBuilder<TradingDbContext>().UseInMemoryDatabase(name).Options);
+
+    [Fact]
+    public async Task The_days_a_unit_answered_with_no_bars_are_kept_and_not_asked_again_after_a_restart()
+    {
+        // Thursday 9 and Friday 10 Dec 2021, code 1. TCS answered the 9th only; SBIN
+        // had no options listed (as JIOFIN before its listing): nothing on either day.
+        var window = (D(2021, 12, 9), D(2021, 12, 10));
+        var days = new[] { D(2021, 12, 9), D(2021, 12, 10) };
+        var tcs = new DhanStockOptionUnit(Tcs, 1, window.Item1, window.Item2);
+        var sbin = new DhanStockOptionUnit(Sbin, 1, window.Item1, window.Item2);
+        var tcsRows = DhanStockOptionHistory.Parse(Answer("ce", (D(2021, 12, 9), 9, 15, 3600m, 45.5m)), "TCS", 1, 0, "CE", window.Item1, window.Item2,
+            d => ExpiryOn2021(d, 1));
+        Assert.Equal(new[] { D(2021, 12, 10) }, DhanStockBackfillPlan.EmptyDays(tcs, tcsRows));
+        Assert.Equal(days, DhanStockBackfillPlan.EmptyDays(sbin, []));
+
+        string name = $"stock-backfill-empty-{Guid.NewGuid():N}";
+        var asked = DhanTestKit.Ist(D(2026, 12, 8), 2, 0);
+        await using (var db = Db(name))
+        {
+            var store = new DhanStockBackfillStore(db);
+            await store.AddEmptyAsync(tcs, DhanStockBackfillPlan.EmptyDays(tcs, tcsRows), asked, default);
+            await store.AddEmptyAsync(sbin, DhanStockBackfillPlan.EmptyDays(sbin, []), asked, default);
+        }
+
+        // A restart: a new context over the same database, and the window planned again.
+        await using (var db = Db(name))
+        {
+            var empty = await new DhanStockBackfillStore(db).EmptyAsync(days, default);
+            Assert.Equal(new[] { ("SBIN:1", D(2021, 12, 9)), ("SBIN:1", D(2021, 12, 10)), ("TCS:1", D(2021, 12, 10)) }, empty.Order());
+
+            var present = new HashSet<(string, DateOnly, DateOnly)> { ("TCS", ExpiryOn2021(D(2021, 12, 9), 1), D(2021, 12, 9)) };
+            Assert.Empty(DhanStockBackfillPlan.Units(window, days, new[] { 1 }, new[] { Sbin, Tcs }, ExpiryOn2021, present, empty));
+
+            // Code 2 was never asked: its units still are.
+            Assert.Equal(new[] { "SBIN", "TCS" },
+                DhanStockBackfillPlan.Units(window, days, new[] { 1, 2 }, new[] { Sbin, Tcs }, ExpiryOn2021, present, empty).Select(u => u.Stock.Name));
+        }
+    }
+
+    [Fact]
+    public async Task An_empty_answer_from_before_the_day_was_over_is_asked_again()
+    {
+        // Friday 10 Dec 2021 alone. The backfill's range ends yesterday, so a day's
+        // answer is final once the day is over: 00:00 IST on the 11th.
+        var window = (D(2021, 12, 10), D(2021, 12, 10));
+        var days = new[] { D(2021, 12, 10) };
+        var sbin = new DhanStockOptionUnit(Sbin, 1, window.Item1, window.Item2);
+        Assert.Equal(DhanTestKit.Ist(D(2021, 12, 11), 0, 0), DhanStockBackfillPlan.DueUtc(D(2021, 12, 10)));
+        await using var db = Db($"stock-backfill-early-{Guid.NewGuid():N}");
+        var store = new DhanStockBackfillStore(db);
+        var none = new HashSet<(string, DateOnly, DateOnly)>();
+
+        // Answered with no bars at 20:00 on the day itself: not final, asked again.
+        await store.AddEmptyAsync(sbin, days, DhanTestKit.Ist(D(2021, 12, 10), 20, 0), default);
+        Assert.Empty(await store.EmptyAsync(days, default));
+        Assert.Single(DhanStockBackfillPlan.Units(window, days, new[] { 1 }, new[] { Sbin }, ExpiryOn2021, none, await store.EmptyAsync(days, default)));
+
+        // Asked again after midnight and still empty: final, and the one row takes the new time.
+        await store.AddEmptyAsync(sbin, days, DhanTestKit.Ist(D(2021, 12, 11), 1, 0), default);
+        Assert.Equal(new[] { ("SBIN:1", D(2021, 12, 10)) }, await store.EmptyAsync(days, default));
+        Assert.Empty(DhanStockBackfillPlan.Units(window, days, new[] { 1 }, new[] { Sbin }, ExpiryOn2021, none, await store.EmptyAsync(days, default)));
+        Assert.Equal(1, await db.DhanEmptyAnswers.CountAsync());
     }
 
     [Fact]

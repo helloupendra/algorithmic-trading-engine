@@ -55,8 +55,9 @@ And the five-year stock backfill's store (`DhanStockBackfillStoreTests`): the F&
 stocks and their Dhan cash ids, the raw candle insert against the unique index,
 the stored-day reads its resume rule uses, option bars stored once, a finished
 window compressed with its rows and bytes measured, a repeat insert into the
-compressed chunk that writes only the new minute, and the cursor and pause read
-back from a new context.
+compressed chunk that writes only the new minute, and the cursor, the pause and
+the answers with no bars (`dhan_empty_answers`, an early one only once asked
+again) read back from a new context.
 
 `OPENFNO_TEST_REDIS` runs the actual Redis consumer-group implementation against a
 disposable Redis 7 server: failed delivery, replacement-consumer reclaim, successful

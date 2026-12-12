@@ -221,19 +221,21 @@ public sealed record DhanStockOptionUnit(DhanBackfillStock Stock, int ExpiryCode
 public static class DhanStockBackfillPlan
 {
     /// <summary>
-    /// The units of a window that are not stored yet. A unit is stored when every
-    /// trading day of the window has bars of that stock for the expiry its code
-    /// named that day: a unit's rows are written in one statement, so a unit is
-    /// stored whole or not at all.
+    /// The units of a window that are not done yet. A unit is done when, on every
+    /// trading day of the window, the stock has bars for the expiry its code named
+    /// that day, or Dhan answered that stock and code with none. A unit's rows are
+    /// written in one statement, so a unit is stored whole or not at all.
     /// </summary>
     /// <param name="present">(stock, expiry, day) triples option_contract_bars holds for the window's days.</param>
+    /// <param name="empty">(<see cref="DhanEmptyAnswerLog.BackfillKey"/>, day) pairs Dhan answered with no bars, once the day was over.</param>
     public static IReadOnlyList<DhanStockOptionUnit> Units(
         (DateOnly From, DateOnly To) window,
         IReadOnlyCollection<DateOnly> tradingDays,
         IReadOnlyList<int> expiryCodes,
         IReadOnlyList<DhanBackfillStock> stocks,
         Func<DateOnly, int, DateOnly> expiryOn,
-        IReadOnlySet<(string Stock, DateOnly Expiry, DateOnly Day)> present)
+        IReadOnlySet<(string Stock, DateOnly Expiry, DateOnly Day)> present,
+        IReadOnlySet<(string Key, DateOnly Day)> empty)
     {
         var days = tradingDays.Where(d => d >= window.From && d <= window.To).Order().ToList();
         var units = new List<DhanStockOptionUnit>();
@@ -244,12 +246,32 @@ public static class DhanStockBackfillPlan
         {
             foreach (var stock in stocks)
             {
-                if (days.All(d => present.Contains((stock.Name, expiryOn(d, code), d)))) continue;
+                string key = DhanEmptyAnswerLog.BackfillKey(stock.Name, code);
+                if (days.All(d => present.Contains((stock.Name, expiryOn(d, code), d)) || empty.Contains((key, d)))) continue;
                 units.Add(new DhanStockOptionUnit(stock, code, window.From, window.To));
             }
         }
 
         return units;
+    }
+
+    /// <summary>
+    /// When a day's expired options are due at Dhan: once the day is over (the
+    /// backfill's range ends yesterday). An empty answer given before it is not final.
+    /// </summary>
+    public static DateTime DueUtc(DateOnly day) => IstTime.StartOfDayUtc(day.AddDays(1));
+
+    /// <summary>
+    /// The days of a unit's window its rows have none of: every one, for a stock
+    /// with no options listed. A window's days are all trading days (<see cref="DhanStockOptionHistory.Windows"/>).
+    /// </summary>
+    public static IReadOnlyList<DateOnly> EmptyDays(DhanStockOptionUnit unit, IReadOnlyCollection<OptionContractBar> rows)
+    {
+        var withBars = rows.Select(r => IstTime.DateOf(r.BarStartUtc)).ToHashSet();
+        var days = new List<DateOnly>();
+        for (var d = unit.From; d <= unit.To; d = d.AddDays(1))
+            if (!withBars.Contains(d)) days.Add(d);
+        return days;
     }
 
     /// <summary>The trading days of [from, to] a stock's candles lack.</summary>

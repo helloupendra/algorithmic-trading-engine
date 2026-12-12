@@ -33,7 +33,9 @@ namespace AlgoTrading.Infrastructure.Providers.Dhan;
 // It runs only off-hours (not from 08:30 to 16:00 IST on a trading day), within its
 // own share of the account's daily quota, and behind every other caller at the
 // rate gate. Progress lives in system_settings (the window it has finished, the
-// day's count), so a restart or a deploy resumes where it stopped.
+// day's count), so a restart or a deploy resumes where it stopped. Inside a window,
+// a unit is skipped when its bars are stored or Dhan answered it with none
+// (dhan_empty_answers), so a window cut short asks only for what it has not asked.
 
 /// <summary>Where the backfill has got to, kept in system_settings so a restart resumes.</summary>
 public sealed class DhanStockBackfillCursor
@@ -455,6 +457,17 @@ public sealed class DhanStockBackfillStore
     public Task<int> InsertOptionBarsAsync(IReadOnlyList<OptionContractBar> rows, CancellationToken cancellationToken) =>
         OptionContractBarWriter.InsertAsync(_db, rows, int.MaxValue, cancellationToken);
 
+    /// <summary>(stock and code, day) pairs Dhan answered with no bars on the given days, asked once the day was over.</summary>
+    public Task<HashSet<(string Key, DateOnly Day)>> EmptyAsync(IReadOnlyCollection<DateOnly> days, CancellationToken cancellationToken) =>
+        DhanEmptyAnswerLog.FinalAsync(_db, DhanEmptyAnswerLog.StockBackfill, days, DhanStockBackfillPlan.DueUtc, cancellationToken);
+
+    /// <summary>Keeps the days of a unit Dhan answered with no bars, so they are not asked again.</summary>
+    public Task AddEmptyAsync(DhanStockOptionUnit unit, IReadOnlyCollection<DateOnly> days, DateTime askedUtc, CancellationToken cancellationToken)
+    {
+        string key = DhanEmptyAnswerLog.BackfillKey(unit.Stock.Name, unit.ExpiryCode);
+        return DhanEmptyAnswerLog.AddAsync(_db, DhanEmptyAnswerLog.StockBackfill, days.Select(d => (key, d)).ToList(), askedUtc, cancellationToken);
+    }
+
     /// <summary>
     /// Compresses the option_contract_bars chunks of [from, to] (IST days) that are
     /// not compressed yet, one statement each, and answers their stored rows and
@@ -818,8 +831,10 @@ public sealed class DhanStockBackfillWorker : BackgroundService
             IReadOnlyList<DhanStockOptionUnit> units;
             await using (var scope = _scopes.CreateAsyncScope())
             {
-                var present = await scope.ServiceProvider.GetRequiredService<DhanStockBackfillStore>().PresentAsync(days, stoppingToken);
-                units = DhanStockBackfillPlan.Units(window, days, codeList, plan.Stocks, plan.ExpiryOn, present);
+                var store = scope.ServiceProvider.GetRequiredService<DhanStockBackfillStore>();
+                var present = await store.PresentAsync(days, stoppingToken);
+                var empty = await store.EmptyAsync(days, stoppingToken);
+                units = DhanStockBackfillPlan.Units(window, days, codeList, plan.Stocks, plan.ExpiryOn, present, empty);
             }
 
             _state.OptionProgress(windowsDone, window, units.Count);
@@ -920,7 +935,7 @@ public sealed class DhanStockBackfillWorker : BackgroundService
     // Every request this process's backfill sent: a window's cost is the difference across it.
     private long _sent;
 
-    /// <summary>One unit fetched and stored in one statement.</summary>
+    /// <summary>One unit fetched and stored in one statement; the days it answered with no bars kept apart.</summary>
     private async Task StoreUnitAsync(
         DhanStockOptionUnit unit,
         IReadOnlyList<(int Offset, string OptionType)> series,
@@ -931,8 +946,10 @@ public sealed class DhanStockBackfillWorker : BackgroundService
         await using var scope = _scopes.CreateAsyncScope();
         var api = scope.ServiceProvider.GetRequiredService<DhanApiClient>();
         var store = scope.ServiceProvider.GetRequiredService<DhanStockBackfillStore>();
+        var asked = Now();
         var rows = await FetchUnitAsync(api, unit, series, expiryOn, cursor, cancellationToken);
         int inserted = rows.Count == 0 ? 0 : await store.InsertOptionBarsAsync(rows, CancellationToken.None);
+        await store.AddEmptyAsync(unit, DhanStockBackfillPlan.EmptyDays(unit, rows), asked, CancellationToken.None);
         _state.UnitDone(inserted, rows.Count == 0);
     }
 
