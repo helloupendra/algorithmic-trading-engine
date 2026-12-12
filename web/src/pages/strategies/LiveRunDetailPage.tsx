@@ -14,7 +14,7 @@ import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { useAuth, useViewOnly } from '../../lib/auth'
 import { useLiveRunOrders, useStrategies, useStrategyLive } from '../../lib/queries'
-import { formatDateTime, formatDuration, formatNumber, formatPrice, formatTime } from '../../lib/format'
+import { formatDateTime, formatDuration, formatNumber, formatPrice, formatTimeOnDay } from '../../lib/format'
 import { formatContract } from '../../lib/symbols'
 import { runDurationSeconds, shortStopReason, stoppedByLabel } from '../../lib/runHistory'
 import { Badge, InlineError, Loading } from '../../components/ui'
@@ -61,7 +61,7 @@ function OrdersTable({ orders, lotSize }: { orders: PaperOrderRow[]; lotSize: nu
             return (
               <tr key={o.id}>
                 <td className="muted" title={formatDateTime(o.filledUtc ?? o.createdUtc)}>
-                  {formatTime(o.filledUtc ?? o.createdUtc)}
+                  {formatTimeOnDay(o.filledUtc ?? o.createdUtc)}
                 </td>
                 <td className="mono" title={o.symbol}>
                   {formatContract(o.symbol)}

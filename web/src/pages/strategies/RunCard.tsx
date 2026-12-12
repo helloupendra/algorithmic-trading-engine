@@ -28,7 +28,7 @@ import {
   useStrategyLogs,
   useUpdateRunRisk,
 } from '../../lib/queries'
-import { formatAge, formatInrSigned, formatInrWhole, formatLots, formatNumber, formatPrice, formatTime } from '../../lib/format'
+import { formatAge, formatInrSigned, formatInrWhole, formatLots, formatNumber, formatPrice, formatTimeOnDay } from '../../lib/format'
 import { formatContract } from '../../lib/symbols'
 import { positionRowClass, positionValues } from '../../lib/positions'
 import {
@@ -561,20 +561,20 @@ function PositionsTable({
                 <td className="r">{formatNumber(p.quantity)}</td>
                 <td className="r mono">
                   {formatPrice(p.entryPrice)}
-                  <span className="cell-sub">{formatTime(p.openedUtc)}</span>
+                  <span className="cell-sub">{formatTimeOnDay(p.openedUtc)}</span>
                 </td>
                 <td className="r mono">
                   {carried ? (
                     <>
                       <span className="muted">→ book</span>
-                      <span className="cell-sub">{formatTime(p.closedUtc)}</span>
+                      <span className="cell-sub">{formatTimeOnDay(p.closedUtc)}</span>
                     </>
                   ) : open || p.exitPrice == null ? (
                     <span className="muted">—</span>
                   ) : (
                     <>
                       {formatPrice(p.exitPrice)}
-                      <span className="cell-sub">{formatTime(p.closedUtc)}</span>
+                      <span className="cell-sub">{formatTimeOnDay(p.closedUtc)}</span>
                     </>
                   )}
                 </td>
@@ -775,8 +775,8 @@ export function RunCard({
   // and a card made from a recent exit has the stop before the view brings
   // the start. "started · —" read as a fact about the run.
   const when = [
-    startedUtc != null ? `${startedBy ? `started by ${startedBy}` : 'started'} · ${formatTime(startedUtc)}` : null,
-    !isActive && stoppedUtc ? `stopped ${formatTime(stoppedUtc)}` : null,
+    startedUtc != null ? `${startedBy ? `started by ${startedBy}` : 'started'} · ${formatTimeOnDay(startedUtc)}` : null,
+    !isActive && stoppedUtc ? `stopped ${formatTimeOnDay(stoppedUtc)}` : null,
   ].filter((part): part is string => part != null)
 
   // "Capital used" sub-line: premium paid for open BUY legs and received for

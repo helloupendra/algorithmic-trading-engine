@@ -89,6 +89,29 @@ export function formatTime(iso: string | null | undefined): string {
   return d.toLocaleTimeString('en-IN', { timeZone: MARKET_TIME_ZONE, hour12: false })
 }
 
+/**
+ * A time of day that names its day when it is not today in IST: "10:45:12" for
+ * today, "9 Dec 10:45:12" for another day, "30 Dec 2025 10:45:12" in another
+ * year. A bare "10:45" on a run opened days ago read as today's, or yesterday's.
+ */
+export function formatTimeOnDay(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  const ymd = (x: Date) => x.toLocaleDateString('en-CA', { timeZone: MARKET_TIME_ZONE })
+  const time = formatTime(iso)
+  const [day, today] = [ymd(d), ymd(now)]
+  if (day === today) return time
+  const sameYear = day.slice(0, 4) === today.slice(0, 4)
+  const label = d.toLocaleDateString('en-IN', {
+    timeZone: MARKET_TIME_ZONE,
+    day: 'numeric',
+    month: 'short',
+    ...(sameYear ? {} : { year: 'numeric' }),
+  })
+  return `${label} ${time}`
+}
+
 /** "1h 12m", "38m 05s", "12s" — a run's length from its seconds. */
 export function formatDuration(seconds: number | null | undefined): string {
   if (seconds == null || !Number.isFinite(seconds) || seconds < 0) return '—'
