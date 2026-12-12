@@ -52,20 +52,23 @@ vendors and brokers it connects to, and who on the team may do what.
 
 Everything below is driven from the browser; there is no separate admin tool.
 
-Nine workspaces sit in a sidebar: **Today** (the day on one read-only page),
+Ten workspaces sit in a sidebar: **Today** (the day on one read-only page),
 **Desk** (today's sheet of runs, P&L and risk), **Markets** (the chain, charts,
 movers, flows and news), **Trade** (runs, the strategy library, history, orders
-and risk), **Portfolio**, **Research** (backtests, forecasts, the filter lab and
+and risk), **Portfolio**, **Mutual funds** (a plan for a beginner, every scheme
+with its past figures, calculators), **Research** (backtests, forecasts, the filter lab and
 notebooks), **AI** (an assistant, agents and a paper AI Trader behind a
 validator), **Data** (feeds, stored history, instruments, replay) and **System**
 (health, incidents, logs, the calendar, connectors and people). The open
 workspace lists its pages; the ticker across the top and the market session at
 the foot of the sidebar are live on every page.
 
-An **admin** sees all nine. A **trader** sees the workspaces their module grants
-allow, and only their own runs inside them. That split is enforced by the API,
-not by hiding menu items: a trader calling an admin endpoint directly is
-refused.
+An **admin** sees all ten. A **trader** sees the workspaces their module grants
+allow, and only their own runs inside them. A **viewer** reads every product
+page a fully granted trader reads and changes nothing. That split is enforced
+by the API, not by hiding menu items: a trader calling an admin endpoint
+directly is refused, and so is any request from a view-only account that is not
+a read.
 
 **About these screenshots.** They are the console as it ships, served by a local
 mock of the API with an invented trading day (Friday 6 November 2026, 13:45
@@ -113,6 +116,14 @@ rebuilt for any stored minute, which is what makes an option strategy testable
 at all. Above it: spot, the future and its premium, VIX, PCR, max pain, support
 and resistance.
 
+Each minute's chain is also priced by the desk itself: implied volatility and
+greeks from Black-76 on the forward read from put-call parity, stored once a
+minute. From that come the smile and the term structure at any stored minute,
+open interest by strike and minute through a session, the day's straddle band
+with the first minute it broke, and the exact windows where a day's recording
+is missing or thin. Alerts go out for a broken band, a jump in at-the-money IV,
+a surge in a strike's open interest and a stalled recorder, each once a day.
+
 ![The NIFTY option chain: spot, future, VIX, PCR, max pain, support and resistance, the open positions, and the strike ladder with OI, OI change, volume, IV, LTP and build-up labels around the at-the-money strike (invented data)](docs/image/console-chain.png)
 
 ### Trade: run history
@@ -148,6 +159,13 @@ Sentinel's latest checkup, each item with what to do about it.
   week's events, FII and DII flows and the indices with their option levels.
 - **⌘K:** one search box for pages, symbols, strategies and today's runs, on
   every screen, listing only what the viewer may open.
+- **Mutual funds:** a workspace for every signed-in account. *Start here* asks
+  someone new to money a few plain questions and writes a monthly plan by fund
+  type, with the funds of each type listed by one fixed, written rule. *Fund
+  types* explains every SEBI category in plain words, with past figures worked
+  out from AMFI's published NAVs. An explorer, a report for any scheme, a
+  comparison and calculators run on real past NAVs. It is education, not
+  advice: nothing is rated or recommended.
 - **Flows:** FII, DII, pro and client positions in index futures and cash-market
   flows, each section saying how fresh it is and what our own testing found.
 - **Forecasts:** models forecast the day's range, trend and direction before the
@@ -437,7 +455,10 @@ instrument masters (~100,000 contracts). Also idempotent.
 FYERS serves the history backfills and is the backup live feed; it needs an app
 and a daily access token. Dhan, the primary live feed and option chain recorder,
 is set up on its own page:
-[docs/modules/dhan_connector.md](docs/modules/dhan_connector.md).
+[docs/modules/dhan_connector.md](docs/modules/dhan_connector.md). When switched
+on, Dhan also backfills five years of 1-minute candles for the F&O stocks and
+their expired options' 1-minute bars with open interest, outside market hours
+and inside its own share of the request quota.
 
 1. Create an app at <https://myapi.fyers.in/dashboard>. Set its redirect URI to
    exactly `http://127.0.0.1:5025/api/auth/callback`.
@@ -551,7 +572,8 @@ The console lives in `web/`. What each module does:
 | **Strategies** | Live runner (mandatory underlying, lots × lot size, three-level risk rules editable while running), run history per user, strategy library |
 | **Backtesting** | Coverage-first launcher, replay over stored history on the same `on_bar` contract as the live runner, position-based results with skipped entries listed honestly |
 | **Connectors** | Data vendors and brokers: capability matrix, credentials, sessions, a probe that fetches real bars, and the routing table that decides which source serves which job |
-| **Users** | Accounts, server-enforced module grants, strategy packages with limits, invitations, sessions |
+| **Users** | Accounts, three roles (admin, trader and a view-only viewer), server-enforced module grants, strategy packages with limits, invitations that carry a role, sessions |
+| **Mutual funds** | *Start here* (a few questions, then a monthly plan by fund type), *Fund types* (every SEBI category in plain words with past figures), the explorer, a report for any scheme, compare and calculators on real NAVs from AMFI. Open to every signed-in account; education, not advice |
 | **System** | Service health, the kill switch and trading limits, and the alerter |
 | **Activity log** | Who did what, across every module: click an account to see where they have been, filter to refusals only ([notes](docs/modules/activity_log.md)) |
 | **Trader screens** | What a trader sees, already narrowed by their module grants and strategy package |
@@ -565,7 +587,7 @@ an operator asks, not three.
 **Access control is enforced on the server, not in the menu.** A trader without a
 module grant gets `403` from the matching endpoints whether they use the console
 or `curl`; a trader outside their strategy package is refused at deploy time with
-the reason. Hiding a nav entry is not access control — anyone can type a URL.
+the reason; a view-only account gets `403` for anything that is not a read. Hiding a nav entry is not access control — anyone can type a URL.
 
 ### Service endpoints
 
@@ -886,15 +908,16 @@ rm -rf .venv data/instruments/*.csv
 | Document | Contents |
 |---|---|
 | [docs/modules/connectors_module.md](docs/modules/connectors_module.md) | Data vendors and brokers: the provider seam, capability matrix, routing and failover rules |
-| [docs/modules/users_module.md](docs/modules/users_module.md) | Roles, server-enforced module grants, session control and invitations |
+| [docs/modules/users_module.md](docs/modules/users_module.md) | Roles (admin, trader, view-only), server-enforced module grants, session control and invitations |
 | [docs/modules/strategy_packages.md](docs/modules/strategy_packages.md) | What a trader may run and the ceilings that come with it |
 | [docs/modules/strategies_module.md](docs/modules/strategies_module.md) | Live runner: lots × lot size, risk levels, multi-instance runs |
 | [docs/modules/backtesting_module.md](docs/modules/backtesting_module.md) | Replay engine and the coverage-first launcher |
 | [docs/modules/strategy_lab.md](docs/modules/strategy_lab.md) | Strategy Lab: an option-buying strategy written in words, read into a spec, checked and backtested on years of index and option minute bars (`/api/Lab`) |
-| [docs/modules/option_chain.md](docs/modules/option_chain.md) | The option chain and its open-interest history: where OI comes from, and why a session missed cannot be recovered |
+| [docs/modules/option_chain.md](docs/modules/option_chain.md) | The option chain and its open-interest history: where OI comes from, why a session missed cannot be recovered, the desk's own per-minute IV and greeks, the straddle band, the recording's gaps and the chain alerts |
+| [docs/modules/mutual_funds_module.md](docs/modules/mutual_funds_module.md) | Mutual funds: every scheme and its daily NAV from AMFI, the fund report and how each figure is computed, fund types, the explorer and the workspace; facts only, no ratings |
 | [docs/modules/activity_log.md](docs/modules/activity_log.md) | Who did what, across every module — what is recorded, what deliberately is not |
 | [docs/modules/ira_data_gateway.md](docs/modules/ira_data_gateway.md) | The read-only data gateway an assistant queries the desk through: a scoped token, eight bounded endpoints, compact answers |
-| [docs/modules/dhan_connector.md](docs/modules/dhan_connector.md) | The primary data vendor: its daily token (taken automatically with PIN + TOTP), live feed, option chain recording and expired-options history |
+| [docs/modules/dhan_connector.md](docs/modules/dhan_connector.md) | The primary data vendor: its daily token (taken automatically with PIN + TOTP), live feed, option chain recording, expired-options history and the five-year backfill of F&O stock candles and their expired options |
 | [docs/modules/sentinel.md](docs/modules/sentinel.md) | The desk's watchman: its agents and rules, how a finding becomes an incident, and what it will never do |
 | [docs/modules/pager.md](docs/modules/pager.md) | The phone call: which failures wake the owner, which never do, how a page escalates, and how the pager itself is watched |
 | [docs/modules/monitoring.md](docs/modules/monitoring.md) | The outside uptime check and the Grafana boards: what each shows, where every number comes from, and how a change reaches the server |
