@@ -420,6 +420,23 @@ public class DhanOptionHistoryTests
     }
 
     [Fact]
+    public void A_signed_out_Dhan_stops_the_import_without_an_error()
+    {
+        // The message DhanApiClient gives when there is no token (a weekend, or before the morning sign-in).
+        Assert.True(DhanOptionHistoryWorker.StopsUntilAPersonActs(new DhanApiException(401, null, "Dhan is not signed in.")));
+        Assert.True(DhanOptionHistoryWorker.StopsUntilAPersonActs(new DhanApiException(400, "807", "token expired")));
+        Assert.True(DhanOptionHistoryWorker.StopsUntilAPersonActs(new DhanApiException(401, "806", "Data APIs not Subscribed")));
+    }
+
+    [Fact]
+    public void Any_other_failure_of_the_import_is_still_an_error()
+    {
+        Assert.False(DhanOptionHistoryWorker.StopsUntilAPersonActs(new DhanApiException(500, null, "server error")));
+        Assert.False(DhanOptionHistoryWorker.StopsUntilAPersonActs(new DhanApiException(429, "805", "too many requests")));
+        Assert.False(DhanOptionHistoryWorker.StopsUntilAPersonActs(new InvalidOperationException("a bug")));
+    }
+
+    [Fact]
     public void Retries_the_network_but_not_its_own_cancellation()
     {
         Assert.True(DhanOptionHistoryImporter.IsTransient(new HttpRequestException("reset"), CancellationToken.None));

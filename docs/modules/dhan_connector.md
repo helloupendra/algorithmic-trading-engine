@@ -2321,6 +2321,11 @@ Strategy Lab could not test anything later.
 - **Retries.** If an import fails or a window fails, it is tried again 30
   minutes later. What it has finished is kept in memory: after a restart it
   asks again, and every stored day is skipped.
+- **Dhan signed out.** With no token (a weekend, or before the morning
+  sign-in) or a lapsed data plan, an import stops at its first request and logs
+  a warning with the reason, not an error, so no incident opens on each
+  30-minute try. Until 13 Dec 2026 it logged an error: a restart on a Saturday
+  night opened incident #633, which counted 27 tries.
 - **Today.** The day's session is in once Dhan's index calendar shows it. If
   the calendar does not show the day yet, that day is filled the next evening.
 - **Switch.** `DHAN_OPTION_HISTORY_DAILY_ENABLED=true` in the server's `.env`,

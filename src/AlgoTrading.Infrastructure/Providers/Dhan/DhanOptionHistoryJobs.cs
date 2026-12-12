@@ -367,6 +367,12 @@ public sealed class DhanOptionHistoryWorker : BackgroundService
         }
     }
 
+    /// <summary>
+    /// True for a refusal that every later request would get too: a missing or dead token, or a lapsed
+    /// data plan. The import stops on it and says why, without logging an error.
+    /// </summary>
+    public static bool StopsUntilAPersonActs(Exception ex) => ex is DhanApiException { StopsEverything: true };
+
     private async Task RunAsync(DhanOptionHistoryJob job, CancellationToken stoppingToken)
     {
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken, job.Cancellation.Token);
@@ -441,6 +447,15 @@ public sealed class DhanOptionHistoryWorker : BackgroundService
             if (job.Cancellation.IsCancellationRequested) job.Finish("cancelled", "cancelled by an admin; posting the same import again resumes it");
             else if (stoppingToken.IsCancellationRequested) job.Finish("interrupted", "the API stopped; posting the same import again resumes it");
             else job.Finish("failed");
+        }
+        catch (Exception ex) when (StopsUntilAPersonActs(ex))
+        {
+            // Dhan is signed out (a weekend, or before the morning sign-in) or the data plan has lapsed:
+            // nothing can be read until a person acts, and the evening schedule tries again by itself.
+            // A state of the account, not a fault of the import, so a warning: as an error it opened an
+            // incident on every try, 27 of them on the night of 12 Dec (#633).
+            _logger.LogWarning("Dhan option history import {Job} stopped: {Reason}", job.Id, ex.Message);
+            job.Finish("failed", ex.Message);
         }
         catch (Exception ex)
         {
