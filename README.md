@@ -17,7 +17,7 @@
   <a href="LICENSE">PolyForm Noncommercial 1.0.0</a>
 </p>
 
-![The Today page in the light theme: the day's net P&L after charges, live runs, open legs, what needs a look, trading by account and the worst runs, under a sidebar of workspaces and a live market ticker (invented data, strategy names hidden)](docs/image/console-today.png)
+![A 14-second tour of the console on an invented trading day: Today, the Desk, the NIFTY option chain, run history and backtests (invented data, strategy names hidden, not a quote)](docs/image/console-tour.gif)
 
 This repository is the whole desk: a polyglot, event-driven platform for Indian
 equity and derivatives markets. A .NET 10 backend owns persistence, risk and
@@ -71,6 +71,8 @@ refused.
 mock of the API with an invented trading day (Friday 6 November 2026, 13:45
 IST). Strategy names are letters and the accounts are `admin` and `paper-2`.
 Nothing in them is a quote or a result of this deployment.
+
+![The Today page in the light theme: the day's net P&L after charges, live runs, open legs, what needs a look, trading by account and the worst runs, under a sidebar of workspaces and a live market ticker (invented data, strategy names hidden)](docs/image/console-today.png)
 
 ### Light by default, dark by choice, and on a phone
 
@@ -278,7 +280,7 @@ the machine.
 
    ┌──────────────────────┐
    │ Web console (React)  │  dev :5173, or served by the API from wwwroot
-   │ admin + trader       │──► AlgoTrading.Api REST (polling)
+   │ admin + trader       │──► AlgoTrading.Api: SignalR hub (/hubs/livefeed) + REST
    └──────────────────────┘
 
    Observability:  Prometheus :9090  ──►  Grafana :3000
