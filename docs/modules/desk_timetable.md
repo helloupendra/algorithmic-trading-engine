@@ -77,6 +77,7 @@ quotes until the close squares them off.
 | 00:00–06:00 | `market-close.sh` for the day before, only if 23:58 was missed | weekdays | `market_close_due`, `scripts/lib/desk-common.sh` |
 | 00:15 | Sentinel's end-of-day checkup (a message only when something is wrong) | every day | `sentinel/checkup/slots.py` |
 | 20 minutes after the archive is due (00:10, or 00:35 the US winter) | AI Data Curator's night pass: code checks the trading day's recorded data, the model triages what it found ([AI](ai.md#data-curator)). Waits for the archive's marker, at most two hours. | after trading days | `DataCuratorAgent.cs` |
+| from 02:30 | Stored-history coverage: every (symbol, resolution) of the candles counted again into `candle_coverage`, 25 pairs at a time and at most 30 seconds a minute, its place saved after each batch ([data module](data_module.md#stored-history-coverage)). Only at quiet hours: 01:00–08:30 on a weekday, any time at the weekend; the first count after the deploy that added it runs at the first quiet minute. | every day | `CandleCoveragePlan.cs`, `CandleCoverageService.cs` |
 | 06:00 | Nightly archive to Google Drive | every day | server crontab, `scripts/archive-to-drive.sh` |
 | 07:00 | Mutual fund NAV retry: AMFI's daily file again, only when the 23:30 run failed or fell short of the last business day ([mutual funds](mutual_funds_module.md)) | every day, when needed | `MutualFundSchedule.cs` |
 | 07:15 | Mutual fund report jobs' retry: the benchmark TRIs and the TER again, only when the 23:45 run failed or fell short ([mutual funds](mutual_funds_module.md)) | every day, when needed | `MutualFundAnalyticsSchedule` in `MutualFundAnalyticsState.cs` |
@@ -113,7 +114,9 @@ quotes until the close squares them off.
 | 23:58 | `market-close.sh`: every run flat and stopped, feeds and recorders off. The deploy gate opens right after it. | weekdays | `scripts/desk.sh`, `desk-common.sh` |
 
 Always running: the desk checks the API's health every 30 seconds and GitHub every 2 minutes. The AI docs index
-refreshes every 6 hours.
+refreshes every 6 hours. Every minute the API counts again each (symbol, resolution) whose candles are new, for the
+Data pages' inventory ([data module](data_module.md#stored-history-coverage)): one probe of the primary key on a
+minute with nothing new, a few seconds after the nightly archive.
 
 Ira's data gateway (`GET /api/data/…`, [Ira's data gateway](ira_data_gateway.md)) answers whenever it is asked, the
 session included, with no job of its own. Its limits are the same at every hour, sized for the session: 30 calls a

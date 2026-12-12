@@ -376,6 +376,9 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.RunPnlRecorderService
 // During the NSE session: a Dhan feed silent past its own reconnect is switched to FYERS (once a day), or in a dry run reported.
 builder.Services.AddHostedService<AlgoTrading.Api.Services.FeedFailoverService>();
 builder.Services.AddHostedService<AlgoTrading.Api.Services.NightlyArchiveService>();
+// The stored-history inventory (GET api/MarketData/coverage): new candles recounted every
+// minute, every (symbol, resolution) recounted each night at quiet hours (data_module.md).
+builder.Services.AddHostedService<AlgoTrading.Api.Services.CandleCoverageService>();
 // Hand-placed positions held overnight: kept on the feed, settled at expiry
 // (after the close, and on start-up for anything that expired while down).
 builder.Services.AddHostedService<AlgoTrading.Api.Services.CarriedPositionsService>();

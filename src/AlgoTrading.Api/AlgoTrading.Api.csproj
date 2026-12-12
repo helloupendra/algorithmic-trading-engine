@@ -36,6 +36,7 @@
 
   <ItemGroup>
     <InternalsVisibleTo Include="AlgoTrading.UnitTests" />
+    <InternalsVisibleTo Include="AlgoTrading.IntegrationTests" />
   </ItemGroup>
 
   <ItemGroup>

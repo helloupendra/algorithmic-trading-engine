@@ -12,6 +12,13 @@ that can create databases, then run:
 dotnet test tests/AlgoTrading.IntegrationTests/AlgoTrading.IntegrationTests.csproj
 ```
 
+The stored-history inventory (`CandleCoverageStoreTests`, on the same variable) checks
+the counter's SQL: the skip scan lists every (symbol, resolution) in the index's own
+order across batches, the primary-key range finds the pairs of new candles, a recount
+replaces or removes a pair's row, and the counter run minute by minute, through a
+backfill, a new pair and a deleted one, ends equal to the GROUP BY the coverage endpoint
+used to run per request.
+
 Authentication tests cover concurrent refresh, logout/revoke races, reuse, family
 isolation, the unique active-token index, and rollback on failure or cancellation.
 

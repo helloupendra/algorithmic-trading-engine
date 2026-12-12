@@ -1601,6 +1601,33 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("candles", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.CandleCoverage", b =>
+                {
+                    b.Property<string>("Symbol")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)");
+
+                    b.Property<string>("Resolution")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)");
+
+                    b.Property<long>("BarCount")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CountedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("FirstUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<DateTime>("LastUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.HasKey("Symbol", "Resolution");
+
+                    b.ToTable("candle_coverage", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.CandlePatternRule", b =>
                 {
                     b.Property<long>("Id")

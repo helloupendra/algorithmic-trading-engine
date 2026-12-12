@@ -15,6 +15,10 @@ public class TradingDbContext : DbContext
     }
     public DbSet<ManualOrderReceipt> ManualOrderReceipts => Set<ManualOrderReceipt>();
     public DbSet<Candle> Candles => Set<Candle>();
+
+    /// <summary>The candles' first and last stamp and count per (symbol, resolution), kept by <c>CandleCoverageService</c>.</summary>
+    public DbSet<CandleCoverage> CandleCoverage => Set<CandleCoverage>();
+
     public DbSet<BrokerSession> BrokerSessions => Set<BrokerSession>();
     public DbSet<BrokerConfig> BrokerConfigs => Set<BrokerConfig>();
     protected override void OnModelCreating(ModelBuilder modelBuilder)

@@ -1,6 +1,7 @@
 using AlgoTrading.Application.UseCases.MarketData;
 using AlgoTrading.Contracts.MarketData;
 using AlgoTrading.Infrastructure.Persistence;
+using AlgoTrading.Infrastructure.Services;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -34,9 +35,10 @@ public class MarketDataController : ControllerBase
     }
 
     /// <summary>
-    /// How long the inventory is reused. It counts every candle row, five pages
-    /// poll it every minute, and the table grows with every stock imported — so
-    /// the answer is shared for a minute rather than recounted per caller.
+    /// How long the inventory is reused. Five pages poll it every minute; the
+    /// stored candles' part is a read of candle_coverage, but the live part still
+    /// groups live_bars, so the answer is shared for a minute rather than read
+    /// per caller.
     /// </summary>
     private static readonly TimeSpan CoverageFor = TimeSpan.FromSeconds(60);
     private const string CoverageKey = "market-data:coverage";
@@ -45,28 +47,48 @@ public class MarketDataController : ControllerBase
     /// The data inventory: every (symbol, resolution) this installation has
     /// candles for, with the exact date range and bar count — so a user can see
     /// at a glance what is chartable before picking anything.
-    /// Sources: "backfill" = the candles table (FYERS history sync),
-    /// "live" = 1-minute bars aggregated during live ingestion sessions.
+    /// Sources: "backfill" = the candles table (broker history, the importers and
+    /// the nightly archive), "live" = 1-minute bars aggregated during live
+    /// ingestion sessions.
     /// </summary>
+    /// <remarks>
+    /// The candles' figures come from candle_coverage, which
+    /// <see cref="AlgoTrading.Api.Services.CandleCoverageService"/> keeps: a pair whose candles
+    /// changed is recounted within a minute or two, and every pair every night.
+    /// Until 12 Dec 2026 they were a GROUP BY over every candle on each request,
+    /// which passed the 30-second command timeout at about 95 million rows
+    /// (incident #623). Before the first full count has finished (just after the
+    /// deploy that added it, at the next quiet hour) the answer is 503 with a
+    /// message, never a partial list read as the whole inventory.
+    /// </remarks>
     [HttpGet("coverage")]
     public async Task<IActionResult> GetCoverage(CancellationToken cancellationToken)
     {
         if (_cache.TryGetValue(CoverageKey, out object? cached) && cached is not null)
             return Ok(cached);
 
-        var backfill = await _dbContext.Candles
-            .AsNoTracking()
-            .GroupBy(c => new { c.Symbol, c.Resolution })
-            .Select(g => new
+        var counted = await CandleCoverageStore.ReadAsync(_dbContext, cancellationToken);
+        if (counted is null)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                symbol = g.Key.Symbol,
-                resolution = g.Key.Resolution,
-                fromUtc = g.Min(x => x.TimeStampUtc),
-                toUtc = g.Max(x => x.TimeStampUtc),
-                barCount = g.Count(),
+                message = "The stored candles are being counted for the first time. The count runs at quiet hours "
+                    + "(01:00–08:30 IST on a weekday, any time at the weekend) and takes a few minutes; this list is "
+                    + "served from then on.",
+            });
+        }
+
+        var backfill = counted
+            .Select(c => new
+            {
+                symbol = c.Symbol,
+                resolution = c.Resolution,
+                fromUtc = c.FirstUtc,
+                toUtc = c.LastUtc,
+                barCount = c.BarCount,
                 source = "backfill",
             })
-            .ToListAsync(cancellationToken);
+            .ToList();
 
         var live = await _dbContext.LiveBars
             .AsNoTracking()
@@ -77,7 +99,7 @@ public class MarketDataController : ControllerBase
                 resolution = g.Key.Resolution,
                 fromUtc = g.Min(x => x.BarStartUtc),
                 toUtc = g.Max(x => x.BarStartUtc),
-                barCount = g.Count(),
+                barCount = g.LongCount(),
                 source = "live",
             })
             .ToListAsync(cancellationToken);
