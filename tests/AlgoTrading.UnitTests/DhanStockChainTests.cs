@@ -343,13 +343,18 @@ public class DhanStockChainTests
     {
         using var desk = Desk.Create(chainCallsPerRound: 4);
         await desk.SeedAsync();
+        // Five minutes ago, but never before today's IST midnight: run at 00:04 IST, five minutes ago
+        // was yesterday and STKA counted as not recorded today (13 Dec 2026).
+        DateTime nowUtc = DateTime.UtcNow;
+        DateTime todayStartUtc = DateOnly.FromDateTime(nowUtc.AddMinutes(330)).ToDateTime(TimeOnly.MinValue).AddMinutes(-330);
+        DateTime capturedUtc = nowUtc.AddMinutes(-5) < todayStartUtc ? todayStartUtc : nowUtc.AddMinutes(-5);
         await desk.WithDbAsync(async db =>
         {
             // STKA's chain was stored this morning, before the restart.
             db.OptionChainSnapshots.Add(new OptionChainSnapshot
             {
                 Underlying = "STKA", ExpiryDate = desk.StockExpiry, StrikePrice = 100m, OptionType = "CE", Symbol = "NSE:STKA100CE",
-                CapturedUtc = DateTime.UtcNow.AddMinutes(-5), SpotPrice = 101m, SourceKey = "dhan",
+                CapturedUtc = DateTime.SpecifyKind(capturedUtc, DateTimeKind.Utc), SpotPrice = 101m, SourceKey = "dhan",
             });
             await db.SaveChangesAsync();
         });
