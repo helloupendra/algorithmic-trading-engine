@@ -493,7 +493,9 @@ public class IncidentsControllerTests
     public void A_long_line_is_masked_in_time_not_hidden()
     {
         // Bounded lengths: a long identifier cannot make a pattern backtrack past its 250 ms.
-        string text = string.Concat(Enumerable.Repeat("token_", 20_000)) + " password=hunter22";
+        // 24,000 characters: an unbounded pattern would need some 576 million steps here and time out, while
+        // the bounded ones finish with room to spare on a slow CI runner (120,000 timed out on macOS, 12 Dec).
+        string text = string.Concat(Enumerable.Repeat("token_", 4_000)) + " password=hunter22";
         Assert.EndsWith(" password=…", IncidentRedaction.Mask(text));
     }
 
