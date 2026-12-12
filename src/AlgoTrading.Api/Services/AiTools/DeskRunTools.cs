@@ -8,6 +8,7 @@ using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using static AlgoTrading.Api.Services.AiTools.AiToolFormat;
+using AlgoTrading.Domain.Constants;
 
 namespace AlgoTrading.Api.Services.AiTools;
 
@@ -38,7 +39,7 @@ public sealed class RunsTool(LiveRunHistoryBuilder history, TimeProvider? time =
     public JsonObject Parameters => AiToolSchema.Object(
         ("date", AiToolSchema.Text("IST day as yyyy-MM-dd, or 'today' / 'yesterday'. Default today."), false),
         ("account", AiToolSchema.Text("Only this account's runs (user name)."), false),
-        ("strategy", AiToolSchema.Text("Only runs whose strategy name contains this."), false),
+        ("strategy", AiToolSchema.Text("Only this strategy: its id or the owner's name for it (Opener, Breaker, Guard, Sniper); other text, every strategy whose name contains it."), false),
         ("status", AiToolSchema.OneOf("Which runs. Default any.", "any", "running", "stopped"), false));
 
     public async Task<AiToolOutput> RunAsync(AiToolArgs args, CancellationToken cancellationToken)
@@ -68,7 +69,7 @@ public sealed class RunsTool(LiveRunHistoryBuilder history, TimeProvider? time =
         var rows = runs
             .Where(r => r.Role != "alerts")
             .Where(r => account is null || string.Equals(r.UserName, account, StringComparison.OrdinalIgnoreCase))
-            .Where(r => strategy is null || r.StrategyName.Contains(strategy, StringComparison.OrdinalIgnoreCase))
+            .Where(r => StrategyNames.Matches(r.StrategyName, strategy))
             .OrderBy(r => r.StartedUtc)
             .ToList();
 
@@ -78,6 +79,7 @@ public sealed class RunsTool(LiveRunHistoryBuilder history, TimeProvider? time =
         {
             runId = r.RunId,
             strategy = r.StrategyName,
+            name = StrategyNames.Display(r.StrategyName),
             account = r.UserName,
             underlying = r.Underlying,
             status = r.Status,
@@ -207,6 +209,7 @@ public sealed class RunTool(TradingDbContext db, PositionViewBuilder views, RunP
         {
             runId,
             strategy = run.StrategyName,
+            name = StrategyNames.Display(run.StrategyName),
             account,
             underlying = parameters.Underlying ?? run.Symbol,
             lots = parameters.Lots,
@@ -508,6 +511,7 @@ public sealed class OpenPositionsTool(OpenPositionsBuilder positions, TimeProvid
             {
                 runId = p.RunId,
                 strategy = p.StrategyName,
+                name = StrategyNames.Display(p.StrategyName),
                 manualBook = p.IsManualBook ? true : (bool?)null,
                 account = p.UserName,
                 contract = p.Label,

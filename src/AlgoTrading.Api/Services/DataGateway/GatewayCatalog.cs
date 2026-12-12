@@ -157,7 +157,7 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 from = "yyyy-MM-dd, default 6 days before to",
                 to = $"yyyy-MM-dd, default today; at most {GatewayRuns.MaxDays} days from from",
                 date = "view=trades only: the day, default today",
-                strategy = "only strategies whose name contains this",
+                strategy = "a strategy's id or the owner's name for it (Opener, Breaker, Guard, Sniper) picks that one strategy; other text, every strategy whose id or name contains it",
                 account = "only this account (user name)",
                 limit = $"1–{GatewayRuns.MaxLimit}, default {GatewayRuns.DefaultLimit}",
             },

@@ -213,7 +213,7 @@ def desk_runs(
     from_date: IstDate = None,
     to_date: IstDate = None,
     date: IstDate = None,
-    strategy: Annotated[str | None, Field(max_length=60, description="Only strategies whose name contains this.")] = None,
+    strategy: Annotated[str | None, Field(max_length=60, description="One strategy by the owner's name for it (Opener, Breaker, Guard, Sniper) or its id; other text matches every strategy whose name contains it.")] = None,
     account: Annotated[str | None, Field(max_length=100, description="Only this account (user name).")] = None,
     limit: Annotated[int, Field(ge=1, le=100, description="Rows to return.")] = 50,
 ) -> dict:

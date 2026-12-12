@@ -5,6 +5,7 @@ using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using static AlgoTrading.Api.Services.AiTools.AiToolFormat;
+using AlgoTrading.Domain.Constants;
 
 namespace AlgoTrading.Api.Services.AiTools;
 
@@ -37,7 +38,7 @@ public sealed class StrategyHistoryTool(LiveRunHistoryBuilder history, TradingDb
     public string Name => AiToolNames.StrategyHistory;
 
     public string Description =>
-        "How runs did over a period, in one call: pick a strategy (name contains), an underlying, an account, and a " +
+        "How runs did over a period, in one call: pick a strategy (its id or the owner's name for it), an underlying, an account, and a " +
         "period ('this_month', 'last_month', 'last_7_days', 'last_30_days') or from/to dates. Returns totals (net " +
         "after charges, gross, charges, runs, winning and losing days), net by day, by underlying and by strategy, " +
         "the best and worst runs with their ids (read one with get_run), and stats of the closed trades: count, win " +
@@ -45,7 +46,7 @@ public sealed class StrategyHistoryTool(LiveRunHistoryBuilder history, TradingDb
         "hour of entry. Use it for any question about a strategy's or an account's week or month.";
 
     public JsonObject Parameters => AiToolSchema.Object(
-        ("strategy", AiToolSchema.Text("Strategy name, or part of it, as get_runs shows it."), false),
+        ("strategy", AiToolSchema.Text("A strategy's id or the owner's name for it (Opener, Breaker, Guard, Sniper) picks that one strategy; other text, every strategy whose name contains it."), false),
         ("underlying", AiToolSchema.Text("NIFTY, BANKNIFTY, SENSEX, CRUDEOIL..."), false),
         ("account", AiToolSchema.Text("Only this account's runs (user name)."), false),
         ("period", AiToolSchema.OneOf("A named period. Default this_month.", "this_month", "last_month", "last_7_days", "last_30_days"), false),
@@ -74,7 +75,7 @@ public sealed class StrategyHistoryTool(LiveRunHistoryBuilder history, TradingDb
 
         var rows = runs
             .Where(r => r.Role != "alerts")
-            .Where(r => strategy is null || r.StrategyName.Contains(strategy, StringComparison.OrdinalIgnoreCase))
+            .Where(r => StrategyNames.Matches(r.StrategyName, strategy))
             .Where(r => account is null || string.Equals(r.UserName, account, StringComparison.OrdinalIgnoreCase))
             .ToList();
 
@@ -118,7 +119,7 @@ public sealed class StrategyHistoryTool(LiveRunHistoryBuilder history, TradingDb
             },
             byDay,
             byUnderlying = rows.GroupBy(r => r.Underlying).Select(g => new { underlying = g.Key, runs = g.Count(), net = Rs(g.Sum(Net)) }).OrderBy(g => g.net).ToList(),
-            byStrategy = rows.GroupBy(r => r.StrategyName).Select(g => new { strategy = g.Key, runs = g.Count(), net = Rs(g.Sum(Net)) }).OrderBy(g => g.net).ToList(),
+            byStrategy = rows.GroupBy(r => r.StrategyName).Select(g => new { strategy = g.Key, name = StrategyNames.Display(g.Key), runs = g.Count(), net = Rs(g.Sum(Net)) }).OrderBy(g => g.net).ToList(),
             byAccount = rows.GroupBy(r => r.UserName ?? "?").Select(g => new { account = g.Key, runs = g.Count(), net = Rs(g.Sum(Net)) }).ToList(),
             trades,
             runs = rows.OrderByDescending(r => Math.Abs(Net(r))).Take(ListedRuns).OrderBy(r => r.StartedUtc).Select(r => new
@@ -126,6 +127,7 @@ public sealed class StrategyHistoryTool(LiveRunHistoryBuilder history, TradingDb
                 runId = r.RunId,
                 date = Day(r).ToString("yyyy-MM-dd"),
                 strategy = r.StrategyName,
+                name = StrategyNames.Display(r.StrategyName),
                 underlying = r.Underlying,
                 account = r.UserName,
                 net = Rs(Net(r)),

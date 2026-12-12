@@ -332,7 +332,7 @@ shorter ones added up (5 for 15, then 1), else the live bars. Each row's `change
 | `view` | `days` (default): P&L per IST day the runs started; `strategies`: per strategy; `runs`: each run (today also takes the runs still running from earlier days); `trades`: one day's legs. |
 | `from`, `to` | Days, default the last 7; at most 31. Not for `trades`. |
 | `date` | `trades` only: the day, default today. |
-| `strategy`, `account` | Only strategies whose name contains this; only this account (user name). |
+| `strategy`, `account` | A strategy's id or the owner's name for it (Opener, Breaker, Guard, Sniper) picks that one strategy (`TrendRider` is not also Breaker, Guard and Sniper); other text, every strategy whose id or name contains it. Each row also carries `name`, the owner's name where it has one. Only this account (user name). |
 | `limit` | 1–100, default 50. |
 
 The figures are the Desk's (`LiveRunHistoryBuilder`, as the Runs page and the desk assistant's `get_runs`): net =
@@ -351,7 +351,7 @@ out. Accounts are named by user name only; nothing else of a user is read.
   "summary": { "runs": 14, "active": 0, "netPnl": 1840.5, "winners": 8, "losers": 6, "byAccount": [ { "account": "owner", "runs": 14, "netPnl": 1840.5 } ] },
   "items": [
     { "date": "2026-12-03", "runs": 7, "netPnl": 2310, "realizedPnl": 2595.4, "charges": 285.4, "winners": 5, "losers": 2,
-      "best": { "runId": 1402, "strategy": "TrendRider", "netPnl": 1980 }, "worst": { "runId": 1398, "strategy": "Spark", "netPnl": -410.2 } }
+      "best": { "runId": 1402, "strategy": "TrendRider", "name": "Opener", "netPnl": 1980 }, "worst": { "runId": 1398, "strategy": "Spark", "name": "Spark", "netPnl": -410.2 } }
   ]
 }
 ```

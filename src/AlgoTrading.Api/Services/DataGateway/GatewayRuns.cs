@@ -3,6 +3,7 @@ using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using static AlgoTrading.Api.Services.DataGateway.DataGatewayFormat;
+using AlgoTrading.Domain.Constants;
 
 namespace AlgoTrading.Api.Services.DataGateway;
 
@@ -51,7 +52,7 @@ public sealed class GatewayRuns(TradingDbContext db, LiveRunHistoryBuilder histo
         var rows = runs
             .Where(r => r.Role != "alerts")
             .Where(r => account is null || string.Equals(r.UserName, account, StringComparison.OrdinalIgnoreCase))
-            .Where(r => strategy is null || r.StrategyName.Contains(strategy, StringComparison.OrdinalIgnoreCase))
+            .Where(r => StrategyNames.Matches(r.StrategyName, strategy))
             .ToList();
 
         List<object> list = view switch
@@ -100,7 +101,7 @@ public sealed class GatewayRuns(TradingDbContext db, LiveRunHistoryBuilder histo
         var runs = (await history.ListTradingDayAsync(day, cancellationToken))
             .Where(r => r.Role != "alerts")
             .Where(r => account is null || string.Equals(r.UserName, account, StringComparison.OrdinalIgnoreCase))
-            .Where(r => strategy is null || r.StrategyName.Contains(strategy, StringComparison.OrdinalIgnoreCase))
+            .Where(r => StrategyNames.Matches(r.StrategyName, strategy))
             .ToDictionary(r => r.RunId);
         var ids = runs.Keys.ToList();
 
@@ -124,6 +125,7 @@ public sealed class GatewayRuns(TradingDbContext db, LiveRunHistoryBuilder histo
         {
             runId = p.SimulationRunId,
             strategy = runs[p.SimulationRunId].StrategyName,
+            name = StrategyNames.Display(runs[p.SimulationRunId].StrategyName),
             account = runs[p.SimulationRunId].UserName,
             symbol = p.Symbol,
             direction = p.Direction,
@@ -199,14 +201,15 @@ public sealed class GatewayRuns(TradingDbContext db, LiveRunHistoryBuilder histo
         {
             date,
             strategy,
+            name = strategy is null ? null : StrategyNames.Display(strategy),
             runs = runs.Count,
             netPnl = Money(runs.Sum(Net)),
             realizedPnl = Money(runs.Sum(r => r.GrossPnl)),
             charges = Money(runs.Sum(r => r.Charges)),
             winners = runs.Count(r => Net(r) > 0),
             losers = runs.Count(r => Net(r) < 0),
-            best = new { runId = best.RunId, strategy = best.StrategyName, netPnl = Money(Net(best)) },
-            worst = new { runId = worst.RunId, strategy = worst.StrategyName, netPnl = Money(Net(worst)) },
+            best = new { runId = best.RunId, strategy = best.StrategyName, name = StrategyNames.Display(best.StrategyName), netPnl = Money(Net(best)) },
+            worst = new { runId = worst.RunId, strategy = worst.StrategyName, name = StrategyNames.Display(worst.StrategyName), netPnl = Money(Net(worst)) },
         };
     }
 
@@ -214,6 +217,7 @@ public sealed class GatewayRuns(TradingDbContext db, LiveRunHistoryBuilder histo
     {
         runId = r.RunId,
         strategy = r.StrategyName,
+        name = StrategyNames.Display(r.StrategyName),
         account = r.UserName,
         underlying = r.Underlying,
         status = r.Status,

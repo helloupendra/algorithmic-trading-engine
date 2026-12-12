@@ -5,7 +5,7 @@
  * 28 Nov 2026, the owner's names for the trend family: TrendRider is Opener (the morning range's break),
  * TrendRiderV2 is Breaker (yesterday's high or low), TrendRiderV2BE is Guard (Breaker with the breakeven step),
  * TrendRiderV2OB is Sniper (Guard with the stop at the order block).
- * Same list in src/AlgoTrading.Api/Services/StrategyNames.cs.
+ * Same list in src/AlgoTrading.Domain/Constants/StrategyNames.cs.
  */
 const NAMES: Readonly<Record<string, string>> = {
   TrendRider: 'Opener',
