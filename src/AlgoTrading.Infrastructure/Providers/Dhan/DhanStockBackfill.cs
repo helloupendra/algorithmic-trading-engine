@@ -59,6 +59,15 @@ public sealed class DhanStockBackfillCursor
     /// <summary>The backfill's own Dhan requests on <see cref="CountDay"/>.</summary>
     public long RequestsThatDay { get; set; }
 
+    /// <summary>The first day of the option window kept open because units of it failed even when asked once more.</summary>
+    public DateOnly? HeldFrom { get; set; }
+
+    /// <summary>Rounds in a row that ended on <see cref="HeldFrom"/> with units still failing.</summary>
+    public int HeldRounds { get; set; }
+
+    /// <summary>The held window is asked again from this time; no request goes out before it.</summary>
+    public DateTime? HeldUntilUtc { get; set; }
+
     public static DhanStockBackfillCursor Read(string? json)
     {
         if (string.IsNullOrWhiteSpace(json)) return new DhanStockBackfillCursor();
@@ -82,6 +91,32 @@ public sealed class DhanStockBackfillCursor
 
     /// <summary>The backfill's requests on <paramref name="day"/>: zero once the day has changed.</summary>
     public long RequestsOn(DateOnly day) => CountDay == day ? RequestsThatDay : 0;
+
+    /// <summary>
+    /// Whether an option window that ended with <paramref name="stillFailing"/> units
+    /// failing even when asked once more stays open until <paramref name="untilUtc"/>,
+    /// so a later round asks them again instead of the cursor passing their days.
+    /// After <paramref name="maxRounds"/> such rounds in a row it is let go, done
+    /// without them, so one unit that always fails cannot stop the backfill.
+    /// </summary>
+    public bool HoldOpen(DateOnly windowFrom, int stillFailing, int maxRounds, DateTime untilUtc)
+    {
+        if (stillFailing > 0)
+        {
+            HeldRounds = HeldFrom == windowFrom ? HeldRounds + 1 : 1;
+            HeldFrom = windowFrom;
+            if (HeldRounds < maxRounds)
+            {
+                HeldUntilUtc = untilUtc;
+                return true;
+            }
+        }
+
+        HeldFrom = null;
+        HeldRounds = 0;
+        HeldUntilUtc = null;
+        return false;
+    }
 
     public void Count(DateOnly day, long requests)
     {
@@ -265,7 +300,7 @@ public sealed class DhanStockBackfillState
             stocksWithoutDhanId = StocksWithoutId,
             expiryCodes = Codes,
             strikesEachSide = Offsets,
-            cursor = new { candlesDoneThrough = cursor.CandlesDoneThrough, optionsDoneThrough = cursor.OptionsDoneThrough, codes = cursor.Codes },
+            cursor = new { candlesDoneThrough = cursor.CandlesDoneThrough, optionsDoneThrough = cursor.OptionsDoneThrough, codes = cursor.Codes, heldFrom = cursor.HeldFrom, heldRounds = cursor.HeldRounds, heldUntilUtc = cursor.HeldUntilUtc },
             candles = new { windowsTotal = CandleWindowsTotal, windowsDone = CandleWindowsDone, stock = CandleStock, rowsInserted = Interlocked.Read(ref _candleRows) },
             options = new
             {
@@ -566,6 +601,16 @@ public sealed class DhanStockBackfillWorker : BackgroundService
     /// </summary>
     internal static readonly TimeSpan RetryFailedAfter = TimeSpan.FromMinutes(1);
 
+    /// <summary>
+    /// A window whose units still fail after that is kept open and asked again this
+    /// long later: on 12 Dec 2026 three units of 22 Jul 2022 failed twice with DH-904
+    /// and the window was passed without them.
+    /// </summary>
+    internal static readonly TimeSpan HoldFailedFor = TimeSpan.FromMinutes(15);
+
+    /// <summary>Rounds a window is kept open for units that keep failing before it is done without them.</summary>
+    internal const int MaxHeldRounds = 3;
+
     /// <summary>Chunks newer than this are left to the compression policy: the evening's bar pull still writes them.</summary>
     private static readonly TimeSpan CompressOlderThan = TimeSpan.FromDays(4);
 
@@ -661,6 +706,9 @@ public sealed class DhanStockBackfillWorker : BackgroundService
         var today = IstTime.DateOf(now);
         if (!DhanStockBackfillClock.WithinBudget(cursor.RequestsOn(today), settings.StockBackfill.RequestsPerDay, _gate.Today().Total, settings.DataRequestsPerDay))
             return ("today's share of the Dhan quota is used: resumes after midnight IST", IstTime.StartOfDayUtc(today.AddDays(1)));
+
+        if (cursor.HeldUntilUtc is { } held && now < held)
+            return ($"units of the window from {cursor.HeldFrom:yyyy-MM-dd} failed even when asked once more: asked again then (round {cursor.HeldRounds + 1} of {MaxHeldRounds})", held);
 
         return null;
     }
@@ -813,9 +861,8 @@ public sealed class DhanStockBackfillWorker : BackgroundService
         }
 
         var series = DhanStockOptionHistory.Series(settings.StrikesEachSide);
-        var doneThrough = cursor.OptionsDoneThroughFor(codes);
-        var windows = plan.Windows.Where(w => doneThrough is not { } d || w.From > d).ToList();
-        int windowsDone = plan.Windows.Count - windows.Count;
+        var windows = DhanStockBackfillPlan.WindowsAfter(plan.TradingDays, cursor.OptionsDoneThroughFor(codes));
+        int windowsDone = Math.Max(0, plan.Windows.Count - windows.Count);
         _state.OptionProgress(windowsDone, null, 0);
 
         foreach (var window in windows)
@@ -892,12 +939,39 @@ public sealed class DhanStockBackfillWorker : BackgroundService
                 return;
             }
 
-            if (!failed.IsEmpty && !await RetryFailedAsync(window, failed, series, plan.ExpiryOn, cursor, stoppingToken))
+            int stillFailing = 0;
+            if (!failed.IsEmpty)
             {
-                // Stopped before the retries were done: the window is not marked done, so
-                // the next run asks again for what it lacks and skips what it has.
+                if (await RetryFailedAsync(window, failed, series, plan.ExpiryOn, cursor, stoppingToken) is not { } left)
+                {
+                    // Stopped before the retries were done: the window is not marked done, so
+                    // the next run asks again for what it lacks and skips what it has.
+                    if (Stop(cursor) is { } why) _state.Set("waiting", why.Why, why.Until);
+                    return;
+                }
+
+                stillFailing = left;
+            }
+
+            if (cursor.HoldOpen(window.From, stillFailing, MaxHeldRounds, Now() + HoldFailedFor))
+            {
+                // Not done either: after the wait the next round asks again for what the
+                // window lacks, which is only the units that failed.
+                await using (var scope = _scopes.CreateAsyncScope())
+                    await scope.ServiceProvider.GetRequiredService<DhanStockBackfillStore>().SaveCursorAsync(cursor, CancellationToken.None);
+                _state.Cursor(cursor);
+                _logger.LogWarning(
+                    "Dhan stock backfill: {Failing} unit(s) of {From:yyyy-MM-dd}..{To:yyyy-MM-dd} failed even when asked once more; the window stays open and they are asked again in {Minutes:0} min (round {Round} of {Rounds}).",
+                    stillFailing, window.From, window.To, HoldFailedFor.TotalMinutes, cursor.HeldRounds + 1, MaxHeldRounds);
                 if (Stop(cursor) is { } why) _state.Set("waiting", why.Why, why.Until);
                 return;
+            }
+
+            if (stillFailing > 0)
+            {
+                _logger.LogWarning(
+                    "Dhan stock backfill: {Failing} unit(s) of {From:yyyy-MM-dd}..{To:yyyy-MM-dd} still failed after {Rounds} rounds; the window is done without them (listed under errors).",
+                    stillFailing, window.From, window.To, MaxHeldRounds);
             }
 
             _state.WindowMeasured(Interlocked.Read(ref _sent) - requestsBefore);
@@ -955,10 +1029,10 @@ public sealed class DhanStockBackfillWorker : BackgroundService
 
     /// <summary>
     /// The window's failed units once more, one at a time, a minute after the rest.
-    /// A unit that fails again is listed under errors and the window is done
-    /// without it. False when market hours, the day's share or shutdown stopped it first.
+    /// A unit that fails again is listed under errors. Answers how many failed
+    /// again; null when market hours, the day's share or shutdown stopped it first.
     /// </summary>
-    private async Task<bool> RetryFailedAsync(
+    private async Task<int?> RetryFailedAsync(
         (DateOnly From, DateOnly To) window,
         IReadOnlyCollection<DhanStockOptionUnit> failed,
         IReadOnlyList<(int Offset, string OptionType)> series,
@@ -968,11 +1042,12 @@ public sealed class DhanStockBackfillWorker : BackgroundService
     {
         _state.Set("options", $"Expired options of {window.From:yyyy-MM-dd}..{window.To:yyyy-MM-dd}: {failed.Count} unit(s) asked once more.");
         try { await Task.Delay(RetryFailedAfter, _time, stoppingToken); }
-        catch (OperationCanceledException) { return false; }
+        catch (OperationCanceledException) { return null; }
 
+        int failedAgain = 0;
         foreach (var unit in failed)
         {
-            if (Stop(cursor) is not null || stoppingToken.IsCancellationRequested) return false;
+            if (Stop(cursor) is not null || stoppingToken.IsCancellationRequested) return null;
             try
             {
                 await StoreUnitAsync(unit, series, expiryOn, cursor, stoppingToken);
@@ -984,13 +1059,14 @@ public sealed class DhanStockBackfillWorker : BackgroundService
             }
             catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
             {
+                failedAgain++;
                 _state.UnitFailed(unit, ex.Message);
                 _logger.LogWarning("Dhan stock backfill {Stock} code {Code} {From:yyyy-MM-dd}..{To:yyyy-MM-dd} failed twice: {Message}",
                     unit.Stock.Name, unit.ExpiryCode, unit.From, unit.To, ex.Message);
             }
         }
 
-        return true;
+        return failedAgain;
     }
 
     private Task<List<OptionContractBar>> FetchUnitAsync(

@@ -309,6 +309,80 @@ public class DhanStockBackfillTests
         Assert.Null(DhanStockBackfillCursor.Read("not json").OptionsDoneThrough);
     }
 
+    /// <summary>NSE's full-day holidays from the calendar the API ships (SeedData/market_calendar.json).</summary>
+    private static HashSet<DateOnly> SeededNseHolidays()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "AlgoTrading.Api", "SeedData", "market_calendar.json")))
+            dir = dir.Parent;
+        using var calendar = JsonDocument.Parse(File.ReadAllText(Path.Combine(dir!.FullName, "src", "AlgoTrading.Api", "SeedData", "market_calendar.json")));
+        return calendar.RootElement.GetProperty("holidays").EnumerateArray()
+            .Where(h => h.GetProperty("exchange").GetString() == "NSE" && h.GetProperty("closure").GetString() == "FullDay")
+            .Select(h => DateOnly.ParseExact(h.GetProperty("date").GetString()!, "yyyy-MM-dd"))
+            .ToHashSet();
+    }
+
+    [Fact]
+    public void Kept_current_it_asks_every_trading_day_once_across_consecutive_days_a_weekend_and_a_holiday()
+    {
+        var holidays = SeededNseHolidays();
+        Assert.Contains(D(2026, 12, 25), holidays);   // Christmas, a Friday
+        bool Trading(DateOnly d) => Weekday(d) && !holidays.Contains(d);
+
+        // Current through Friday 11 Dec 2026. Each night after midnight IST the range
+        // ends yesterday. No run from the 22nd to the 24th (Dhan signed out, say): the
+        // 25th catches up four days at once.
+        var from = D(2021, 12, 13);
+        DateOnly? cursor = D(2026, 12, 11);
+        var asked = new List<DateOnly>();
+        for (var today = D(2026, 12, 12); today <= D(2027, 1, 1); today = today.AddDays(1))
+        {
+            if (today >= D(2026, 12, 22) && today <= D(2026, 12, 24)) continue;
+            foreach (var (windowFrom, windowTo) in DhanStockBackfillPlan.WindowsAfter(Days(from, today.AddDays(-1), Trading).ToList(), cursor))
+            {
+                Assert.True(windowTo.DayNumber - windowFrom.DayNumber <= 1);
+                asked.AddRange(Days(windowFrom, windowTo, Trading));
+                cursor = windowTo;
+            }
+        }
+
+        // Every trading day once, in order: 14 to 18 Dec, 21 to 24, then 28 to 31.
+        Assert.Equal(Days(D(2026, 12, 14), D(2026, 12, 31), Trading), asked);
+        Assert.DoesNotContain(D(2026, 12, 25), asked);
+    }
+
+    [Fact]
+    public void A_window_whose_units_keep_failing_stays_open_for_three_rounds_then_is_let_go()
+    {
+        // 12 Dec 2026: three units of 22 Jul 2022 failed twice with DH-904.
+        var window = D(2022, 7, 22);
+        var at = DhanTestKit.Ist(D(2026, 12, 12), 2, 28);
+        var cursor = new DhanStockBackfillCursor { OptionsDoneThrough = D(2022, 7, 21), Codes = "1,2" };
+        int rounds = DhanStockBackfillWorker.MaxHeldRounds;
+        Assert.Equal(3, rounds);
+
+        // The window stays open, the cursor short of it, and the hold survives a restart.
+        Assert.True(cursor.HoldOpen(window, 3, rounds, at.AddMinutes(15)));
+        var back = DhanStockBackfillCursor.Read(cursor.Write());
+        Assert.Equal((window, 1, at.AddMinutes(15)), (back.HeldFrom!.Value, back.HeldRounds, back.HeldUntilUtc!.Value));
+        Assert.Equal(D(2022, 7, 21), back.OptionsDoneThrough);
+
+        // Round two: one still fails, so it stays open. Round three: still failing, so it
+        // is let go, and one unit that always fails cannot stop the backfill.
+        Assert.True(back.HoldOpen(window, 1, rounds, at.AddMinutes(32)));
+        Assert.Equal(2, back.HeldRounds);
+        Assert.False(back.HoldOpen(window, 1, rounds, at.AddMinutes(49)));
+        Assert.Null(back.HeldFrom);
+        Assert.Null(back.HeldUntilUtc);
+
+        // A round with nothing failing ends a hold; a hold on another window starts at round one.
+        Assert.True(back.HoldOpen(window, 2, rounds, at.AddMinutes(60)));
+        Assert.False(back.HoldOpen(window, 0, rounds, at.AddMinutes(75)));
+        Assert.Equal(0, back.HeldRounds);
+        Assert.True(back.HoldOpen(D(2022, 7, 25), 1, rounds, at.AddMinutes(90)));
+        Assert.Equal((D(2022, 7, 25), 1), (back.HeldFrom!.Value, back.HeldRounds));
+    }
+
     // ---- when it runs --------------------------------------------------------
 
     private static DhanSessionDay Session(DateOnly day)

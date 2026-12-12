@@ -2446,6 +2446,14 @@ from December 2021 to August 2026.
 
    A restart or a deploy goes on from there, and inside the window it was on it
    asks only for the units neither stored nor answered empty (step 4).
+7. **Windows after the cursor.** Each round pairs the trading days after the
+   last window done, not the whole range. Until 13 Dec 2026 it paired the whole
+   range and took the windows that start after the cursor. Once the backfill is
+   current that drops a day: on Tuesday it asks Monday alone, and on Wednesday
+   the range pairs Monday with Tuesday, a window that starts on a day already
+   done, so Tuesday was never asked (two days a week). Kept current, it now
+   asks each new trading day once; after nights it did not run, it pairs the
+   days it missed.
 
 ### When it runs, and how much of the quota it takes
 
@@ -2476,8 +2484,14 @@ from December 2021 to August 2026.
   30 and 60 s. A unit that still fails is asked once more a minute after the
   window's other units, because Dhan's throttling (`DH-904`) can outlast those
   retries (one unit in the first 860, at 02:28 on 8 Dec 2026). If it fails again,
-  it is listed under `errors` and the window is done without it. A refused token
-  or a lapsed plan stops everything for 30 minutes.
+  it is listed under `errors` and the window stays open: the cursor does not
+  pass it (`heldFrom` and `heldRounds` in the cursor), nothing is asked for 15
+  minutes, and then the window's missing units are asked again. After three
+  such rounds in a row the window is done without them, so one unit that always
+  fails cannot stop the backfill. Until 13 Dec 2026 the window was done at once:
+  on 12 Dec three units of 22 Jul 2022 (code 2) failed twice with `DH-904`, and
+  the cursor passed that day without them. A refused token or a lapsed plan stops
+  everything for 30 minutes.
 
 ### Size (estimated 7 Dec 2026, measured where it says so)
 
@@ -2602,9 +2616,9 @@ is.
 | `Providers/Dhan/DhanChainPoller.cs` | Chain recorder: rows mapping, the strikes around the money, per-underlying rounds, a stock's chain, the hosted loop (index chains, later expiries, then stocks), its state and the saved on/off switch |
 | `Providers/Dhan/DhanStockChains.cs` | F&O stock chains: the day's stocks (`DhanStockUniverseBuilder`), how many and which in a round and the pause after a refusal (`DhanStockChainSchedule`), the sweep's state, the round's stock part |
 | `Providers/Dhan/DhanStockOptionBars.cs` | The after-close bar pull: request and answer rules (`DhanContractBars`), when it runs (`DhanStockBarSchedule`), the puller and the hosted worker; the `option_contract_bars` insert (`OptionContractBarWriter`); the answers with no bars in `dhan_empty_answers`, for the pull and the backfill (`DhanEmptyAnswerLog`) |
-| `Providers/Dhan/DhanStockOptionHistory.cs` | The five-year backfill's rules: two-day windows, the monthly expiry, the request and the bar mapping, the series order (`DhanStockOptionHistory`); the units, the resume rule and when an empty answer is final (`DhanStockBackfillPlan`); quiet hours and the daily share (`DhanStockBackfillClock`) |
-| `Providers/Dhan/DhanStockBackfill.cs` | The backfill's cursor, live state, database work (stocks, stored days, inserts, empty answers, compression) and the hosted worker |
-| `tests/AlgoTrading.UnitTests/DhanStockBackfillTests.cs` | Windows, expiries, the request and its limits, the mapping, the empty-ATM rule, resume, the empty answers kept across a restart and the early one asked again, quiet hours, the share, the gate's background lane |
+| `Providers/Dhan/DhanStockOptionHistory.cs` | The five-year backfill's rules: two-day windows, the monthly expiry, the request and the bar mapping, the series order (`DhanStockOptionHistory`); the windows after the cursor, the units, the resume rule and when an empty answer is final (`DhanStockBackfillPlan`); quiet hours and the daily share (`DhanStockBackfillClock`) |
+| `Providers/Dhan/DhanStockBackfill.cs` | The backfill's cursor (with the window held open for units that keep failing), live state, database work (stocks, stored days, inserts, empty answers, compression) and the hosted worker |
+| `tests/AlgoTrading.UnitTests/DhanStockBackfillTests.cs` | Windows, expiries, the request and its limits, the mapping, the empty-ATM rule, resume, the empty answers kept across a restart and the early one asked again, every trading day asked once when kept current (the shipped holiday calendar), the held window, quiet hours, the share, the gate's background lane |
 | `Providers/Dhan/DhanApiClient.cs` (`DhanCallWindow`, `DhanRequestCounter`) | The chain calls of the last window, and the day's requests by class |
 | `tests/AlgoTrading.UnitTests/DhanStockChainTests.cs` | The chain window under the documented and the measured rule, the day's request count, the stocks' share of a round and their order, the pause after a refusal, the strike window, a stock's chain end to end, whole rounds against a fake Dhan, the bar pull's request, answer, schedule, resume, empty answers kept across a restart and the early one asked again, retry and stops, the wiring and the `.env` switch |
 | `Providers/Dhan/DhanRollingOptions.cs` | Expired options request and response rules: strike strings, windows, mapping, offsets, coverage runs |

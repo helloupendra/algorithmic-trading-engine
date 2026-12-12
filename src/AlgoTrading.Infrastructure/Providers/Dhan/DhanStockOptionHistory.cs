@@ -221,6 +221,16 @@ public sealed record DhanStockOptionUnit(DhanBackfillStock Stock, int ExpiryCode
 public static class DhanStockBackfillPlan
 {
     /// <summary>
+    /// The option windows still to ask: the trading days after <paramref name="doneThrough"/>,
+    /// paired afresh. Pairing the whole range and keeping the windows that start after
+    /// the cursor drops a day once the backfill is current: on Tuesday it asks Monday
+    /// alone, and on Wednesday the range pairs Monday with Tuesday, a window that
+    /// starts on a day already done, so Tuesday was never asked.
+    /// </summary>
+    public static IReadOnlyList<(DateOnly From, DateOnly To)> WindowsAfter(IEnumerable<DateOnly> tradingDays, DateOnly? doneThrough) =>
+        DhanStockOptionHistory.Windows(doneThrough is { } done ? tradingDays.Where(d => d > done) : tradingDays);
+
+    /// <summary>
     /// The units of a window that are not done yet. A unit is done when, on every
     /// trading day of the window, the stock has bars for the expiry its code named
     /// that day, or Dhan answered that stock and code with none. A unit's rows are
