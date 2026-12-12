@@ -28,6 +28,9 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
         await File.WriteAllTextAsync(Path.Combine(_root, "docs", "architecture", "index.html"), "<!doctype html><title>architecture</title>");
         Directory.CreateDirectory(Path.Combine(_root, "report2", "spark"));
         await File.WriteAllTextAsync(Path.Combine(_root, "report2", "spark", "index.html"), "<!doctype html><title>report</title>");
+        Directory.CreateDirectory(Path.Combine(_root, "assets"));
+        await File.WriteAllTextAsync(Path.Combine(_root, "assets", "main-DWeLwAQk.js"), "console.log(1);");
+        await File.WriteAllTextAsync(Path.Combine(_root, "theme-boot.js"), "console.log(2);");
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Test", ContentRootPath = _root, WebRootPath = _root });
         builder.WebHost.UseTestServer();
@@ -35,7 +38,7 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
         _app = builder.Build();
         _app.UseFolderRedirects();
         _app.UseConsoleDefaultFiles();
-        _app.UseStaticFiles();
+        _app.UseConsoleStaticFiles();
         _app.UseRouting();
         _app.MapConsoleFallbacks();
         await _app.StartAsync();
@@ -201,4 +204,32 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
 
         Assert.Null(ConsoleSite.FolderRedirect(path, files));
     }
+
+    [Fact]
+    public async Task A_hashed_build_file_is_cached_for_a_year_and_a_page_is_checked_on_every_load()
+    {
+        var hashed = await _client.GetAsync("/assets/main-DWeLwAQk.js");
+        var plain = await _client.GetAsync("/theme-boot.js");
+        var page = await _client.GetAsync("/funds");
+        var home = await _client.GetAsync("/");
+
+        Assert.Equal(HttpStatusCode.OK, hashed.StatusCode);
+        Assert.Equal(ConsoleSite.ImmutableCache, hashed.Headers.CacheControl?.ToString());
+        Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
+        Assert.Null(plain.Headers.CacheControl);
+        Assert.Equal("no-cache", page.Headers.CacheControl?.ToString());
+        Assert.Equal("no-cache", home.Headers.CacheControl?.ToString());
+        Assert.Contains("<title>home</title>", await home.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("/assets/main-DWeLwAQk.js", true)]
+    [InlineData("/assets/index-Bx_9-a1Z.css", true)]
+    [InlineData("/assets/inter-latin-400-normal-C38fXH4l.woff2", true)]
+    [InlineData("/theme-boot.js", false)]
+    [InlineData("/assets/logo.png", false)]            // no hash in the name
+    [InlineData("/assets/sub/main-DWeLwAQk.js", false)]
+    [InlineData("/docs/assets/main-DWeLwAQk.js", false)]
+    public void Only_a_build_file_named_by_its_hash_is_immutable(string path, bool immutable) =>
+        Assert.Equal(immutable, ConsoleSite.IsHashedAsset(path));
 }

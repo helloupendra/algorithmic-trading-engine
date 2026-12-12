@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.FileProviders;
 
 namespace AlgoTrading.Api.Services;
@@ -105,6 +106,37 @@ public static class ConsoleSite
         return app.UseDefaultFiles(options);
     }
 
+    /// <summary>The cache header of a build file whose name carries its content hash: it never changes at that address.</summary>
+    public const string ImmutableCache = "public, max-age=31536000, immutable";
+
+    private static readonly Regex HashedAsset = new(@"^/assets/[^/]+-[A-Za-z0-9_-]{8}\.[a-z0-9]+$", RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// True for a Vite build file under /assets whose name ends in its content hash ("/assets/main-DWeLwAQk.js"). A new
+    /// build gives changed content a new name, so the old address can be kept for a year.
+    /// </summary>
+    public static bool IsHashedAsset(string path) => HashedAsset.IsMatch(path);
+
+    /// <summary>
+    /// The static files' cache headers. A hashed build file is immutable: without a header of ours Cloudflare gave it its
+    /// default four hours, after which every page load asked again for each of the ~30 bundles a page uses, and on
+    /// 12 Dec 2026 the owner's connection reached Cloudflare in Paris, ~190 ms a round trip, so each ask cost that much.
+    /// An HTML page is no-cache: it names the bundles, so a browser must check it on every load to see a deploy at once.
+    /// </summary>
+    public static StaticFileOptions FileOptions() => new()
+    {
+        OnPrepareResponse = context =>
+        {
+            if (IsHashedAsset(context.Context.Request.Path.Value ?? string.Empty))
+                context.Context.Response.Headers.CacheControl = ImmutableCache;
+            else if (context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
+                context.Context.Response.Headers.CacheControl = "no-cache";
+        },
+    };
+
+    /// <summary>The static files, with <see cref="FileOptions"/>'s cache headers.</summary>
+    public static IApplicationBuilder UseConsoleStaticFiles(this IApplicationBuilder app) => app.UseStaticFiles(FileOptions());
+
     /// <summary>Maps the two fallbacks; both are open to anyone, as a page's HTML is (the data behind it is not).</summary>
     public static void MapConsoleFallbacks(this WebApplication app)
     {
@@ -112,7 +144,7 @@ public static class ConsoleSite
         // passed only because the fallback answered every unknown path with a 200; with unknown paths now a 404 it
         // must be a real endpoint (19 Oct 2026: the first deploy without it read as "API restart FAILED").
         app.MapGet("/health", () => Results.Text("ok")).AllowAnonymous().ExcludeFromDescription();
-        app.MapFallbackToFile(FallbackPattern, "index.html").AllowAnonymous();
+        app.MapFallbackToFile(FallbackPattern, "index.html", FileOptions()).AllowAnonymous();
         app.MapFallback(IraPattern, ServeIraShellAsync).AllowAnonymous();
         app.MapFallback(NotFoundPattern, ServeAppNotFoundAsync).AllowAnonymous();
         app.MapFallback(DocsPattern, ServeDocsNotFoundAsync).AllowAnonymous();

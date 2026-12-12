@@ -709,7 +709,7 @@ app.Use(async (context, next) =>
 
 // "/" is the static homepage (home.html) when the build has one; see ConsoleSite.UseConsoleDefaultFiles.
 AlgoTrading.Api.Services.ConsoleSite.UseConsoleDefaultFiles(app);
-app.UseStaticFiles();
+AlgoTrading.Api.Services.ConsoleSite.UseConsoleStaticFiles(app);
 
 app.UseRouting();
 app.UseHttpMetrics();
