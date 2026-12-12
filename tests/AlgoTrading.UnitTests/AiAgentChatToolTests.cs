@@ -334,7 +334,7 @@ public sealed class AiAgentChatToolTests
         {
             Fingerprint = "f1", Agent = "trading", Rule = "feed_stall", Severity = IncidentSeverity.High, Status = IncidentStatus.Open,
             Title = "Dhan feed stalled", Summary = "No NIFTY ticks for 3 minutes.",
-            EvidenceJson = JsonSerializer.Serialize(new[] { "Recv-Q 950000 on the feed socket", $"db password={Password}", "ip-172-31-20-148 load 7.9" }),
+            EvidenceJson = JsonSerializer.Serialize(new[] { "Recv-Q 950000 on the feed socket", $"db password={Password}", "ip-10-0-1-25 load 7.9" }),
             FirstSeenUtc = Eleven.AddMinutes(-5), LastSeenUtc = Eleven,
         };
         db.Incidents.Add(incident);
@@ -353,7 +353,7 @@ public sealed class AiAgentChatToolTests
         string all = json.GetRawText();
         Assert.Equal(3, json.GetProperty("evidence").GetArrayLength());
         Assert.DoesNotContain(Password, all);
-        Assert.DoesNotContain("ip-172-31-20-148", all);
+        Assert.DoesNotContain("ip-10-0-1-25", all);
         Assert.Contains("Recv-Q 950000", all);
         Assert.Equal(("now", "The feed stopped draining its socket"), (json.GetProperty("explanation").GetProperty("urgency").GetString(),
             json.GetProperty("explanation").GetProperty("title").GetString()));

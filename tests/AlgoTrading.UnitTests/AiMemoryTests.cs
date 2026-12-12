@@ -144,7 +144,7 @@ public sealed class AiMemoryTests
         var ai = Build();
         var memory = Memory(ai);
 
-        var note = await memory.RememberAsync(null, "  The desk runs on ip-172-31-20-148,   reachable at 10.0.0.5.  ", "upendra", "telegram", CancellationToken.None);
+        var note = await memory.RememberAsync(null, "  The desk runs on ip-10-0-1-25,   reachable at 10.0.0.5.  ", "upendra", "telegram", CancellationToken.None);
 
         Assert.Equal((AiMemoryStatus.Active, AiMemoryKind.Note, AiMemorySource.Owner, "telegram"), (note.Status, note.Kind, note.Source, note.Via));
         Assert.Equal("The desk runs on [host], reachable at [ip].", note.Text);

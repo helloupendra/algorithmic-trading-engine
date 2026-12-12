@@ -601,7 +601,7 @@ def accepted(when, ip, key=OWNER_KEY, method="publickey", user="ubuntu", key_typ
     """One sshd 'Accepted' line as Ubuntu 24.04's rsyslog writes it; ``when`` is a UTC datetime."""
     stamp = to_ist(when).isoformat(timespec="microseconds")
     key_part = f" ssh2: {key_type} {key}" if method == "publickey" else " ssh2"
-    return (f"{stamp} ip-172-31-20-148 sshd[{pid}]: Accepted {method} for {user} from {ip} port 51234{key_part}\n")
+    return (f"{stamp} ip-10-0-1-25 sshd[{pid}]: Accepted {method} for {user} from {ip} port 51234{key_part}\n")
 
 
 class SshLoginTests(SecurityTestCase):
@@ -728,7 +728,7 @@ class OpenPortTests(SecurityTestCase):
         self.assertIn("tcp/8080: container web publishes 0.0.0.0:8080->80/tcp", f.evidence)
 
     def test_a_listener_on_the_private_interface_counts_as_public(self):
-        self.shell.outputs["ss"] = (0, "LISTEN 0 128 172.31.20.148:9000 0.0.0.0:*\n")
+        self.shell.outputs["ss"] = (0, "LISTEN 0 128 10.0.1.25:9000 0.0.0.0:*\n")
         self.assertEqual(["Port 9000 is open to the internet on the server"],
                          [f.title for f in self.by_rule(self.check(), "open-port")])
 
@@ -745,7 +745,7 @@ class OpenPortTests(SecurityTestCase):
         self.shell.outputs["ss"] = (0, "LISTEN 0 5 172.17.0.1:8000 0.0.0.0:*\n"
                                        "LISTEN 0 5 0.0.0.0:8001 0.0.0.0:*\n"
                                        "LISTEN 0 5 [::]:8002 [::]:*\n"
-                                       "LISTEN 0 5 172.31.16.109:8003 0.0.0.0:*\n"
+                                       "LISTEN 0 5 10.0.2.40:8003 0.0.0.0:*\n"
                                        "LISTEN 0 5 127.0.0.1:8004 0.0.0.0:*\n")
         found = self.by_rule(self.check(), "open-port")
         self.assertEqual(["3 ports are open to the internet on the server: 8001-8003"], [f.title for f in found])
