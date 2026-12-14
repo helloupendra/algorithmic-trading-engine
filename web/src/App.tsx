@@ -19,6 +19,7 @@ import './styles.css'
 const WatchlistPage = lazy(() => import('./pages/trader/WatchlistPage').then((m) => ({ default: m.WatchlistPage })))
 const ChartPage = lazy(() => import('./pages/markets/chart/ChartPage').then((m) => ({ default: m.ChartPage })))
 const FootprintPage = lazy(() => import('./pages/markets/footprint/FootprintPage').then((m) => ({ default: m.FootprintPage })))
+const FlowChartPage = lazy(() => import('./pages/markets/flow/FlowChartPage').then((m) => ({ default: m.FlowChartPage })))
 const PositionsPage = lazy(() => import('./pages/trade/PositionsPage').then((m) => ({ default: m.PositionsPage })))
 const OrdersPage = lazy(() => import('./pages/trade/OrdersPage').then((m) => ({ default: m.OrdersPage })))
 const MarketNewsPage = lazy(() => import('./pages/data/MarketNewsPage').then((m) => ({ default: m.MarketNewsPage })))
@@ -234,6 +235,8 @@ export default function App() {
                     <Route path="/markets/patterns" element={<PatternAlertsPage />} />
                     {/* The NIFTY future's volume at each price by side, from the trades recorder; its API is admin-only. */}
                     <Route path="/markets/footprint" element={<FootprintPage />} />
+                    {/* NIFTY candle by candle with the chain and the future under each, and a sample score; its API is admin-only while the score is untested. */}
+                    <Route path="/markets/flow" element={<FlowChartPage />} />
 
                     <Route path="/trade/runs" element={<LiveRunnerPage />} />
                     <Route path="/trade/risk" element={<RiskV2Page />} />

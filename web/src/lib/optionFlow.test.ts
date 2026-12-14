@@ -1,0 +1,126 @@
+import { describe, expect, it } from 'vitest'
+import { candleIndexAt, istClock, lakh, pickStrikes, rupees, shortVolume, sideOf, strongSide, tradesOf, type FlowCandle } from './optionFlow'
+import type { LivePosition, OptionChain, OptionChainLeg } from './types'
+
+const candle = (over: Partial<FlowCandle> = {}): FlowCandle => ({
+  startUtc: '2026-12-11T03:45:00Z',
+  complete: true,
+  open: 100,
+  high: 101,
+  low: 99,
+  close: 100.5,
+  futureVolume: null,
+  volumeZ: null,
+  oiDelta: null,
+  volumeDelta: null,
+  oiChange: null,
+  callWall: null,
+  callWallOi: null,
+  putWall: null,
+  putWallOi: null,
+  pcr: null,
+  spot: null,
+  chainAtUtc: null,
+  call: [],
+  put: [],
+  ...over,
+})
+
+const leg = (delta: number, ltp: number): OptionChainLeg =>
+  ({ delta, lastTradedPrice: ltp, impliedVolatility: 14 }) as unknown as OptionChainLeg
+
+describe('the score', () => {
+  it('names the side a point went to', () => {
+    const c = candle({ call: ['oiDelta', 'volDelta'], put: ['volume'] })
+    expect(sideOf(c, 'oiDelta')).toBe('CE')
+    expect(sideOf(c, 'volume')).toBe('PE')
+    expect(sideOf(c, 'fresh')).toBeNull()
+  })
+
+  it('calls a side strong only at three points or more', () => {
+    expect(strongSide(candle({ call: ['oiDelta', 'volDelta'] }))).toBeNull()
+    expect(strongSide(candle({ call: ['volume', 'oiDelta', 'volDelta'] }))).toBe('CE')
+    expect(strongSide(candle({ put: ['volume', 'fresh', 'oiDelta', 'volDelta'] }))).toBe('PE')
+  })
+})
+
+describe('numbers as the owner reads them', () => {
+  it('writes lakh with a sign', () => {
+    expect(lakh(5_760_000)).toBe('+57.6 L')
+    expect(lakh(-1_480_000)).toBe('−14.8 L')
+    expect(lakh(null)).toBe('–')
+  })
+  it('shortens futures volume', () => {
+    expect(shortVolume(45_825)).toBe('45.8K')
+    expect(shortVolume(298_090)).toBe('2.98 L')
+  })
+  it('rounds rupees and keeps the sign', () => {
+    expect(rupees(12_681.5)).toBe('+₹12,682')
+    expect(rupees(-4_114.5)).toBe('−₹4,115')
+    expect(rupees((158.05 - 189.7) * 130)).toBe('−₹4,115')
+  })
+  it('reads the clock in IST', () => {
+    expect(istClock('2026-12-11T04:25:00Z')).toBe('09:55')
+  })
+})
+
+describe('the strike', () => {
+  it('is the one whose delta is nearest 0.6 on each side', () => {
+    const chain = {
+      strikes: [
+        { strikePrice: 25600, call: leg(0.66, 250), put: leg(-0.35, 92) },
+        { strikePrice: 25650, call: leg(0.61, 218.6), put: leg(-0.4, 110) },
+        { strikePrice: 25700, call: leg(0.56, 189.2), put: leg(-0.44, 129) },
+        { strikePrice: 25850, call: leg(0.4, 120), put: leg(-0.59, 205) },
+      ],
+    } as unknown as OptionChain
+    const { call, put } = pickStrikes(chain)
+    expect(call?.strike).toBe(25650)
+    expect(call?.ltp).toBe(218.6)
+    expect(put?.strike).toBe(25850)
+  })
+  it('gives nothing without a chain', () => {
+    expect(pickStrikes(null)).toEqual({ call: null, put: null })
+  })
+})
+
+describe('the trades', () => {
+  const position = (over: Partial<LivePosition>): LivePosition =>
+    ({
+      id: 1,
+      groupId: 'g',
+      symbol: 'NSE:NIFTY25D1525700CE',
+      contract: { underlying: 'NIFTY', strike: 25700, optionType: 'CE', expiryDate: '2026-12-15', label: 'NIFTY 25700 CE' },
+      side: 'BUY',
+      lots: 2,
+      lotSize: 65,
+      quantity: 130,
+      status: 'Closed',
+      entryPrice: 189.7,
+      exitPrice: 158.05,
+      openedUtc: '2026-12-11T04:25:02Z',
+      closedUtc: '2026-12-11T04:46:36Z',
+      ...over,
+    }) as unknown as LivePosition
+
+  it('takes P&L as exit less entry times quantity, nothing else', () => {
+    const [t] = tradesOf([position({})])
+    expect(t.pnl).toBeCloseTo(-4114.5, 6)
+    expect(t.side).toBe('CE')
+    expect(t.strike).toBe(25700)
+  })
+  it('leaves an open leg without P&L, and sorts by entry', () => {
+    const out = tradesOf([position({ id: 2, openedUtc: '2026-12-11T06:00:00Z', exitPrice: null, closedUtc: null }), position({})])
+    expect(out.map((t) => t.key)).toEqual(['1', '2'])
+    expect(out[1].pnl).toBeNull()
+  })
+})
+
+describe('placing a moment on the candles', () => {
+  const candles = [candle({ startUtc: '2026-12-11T03:45:00Z' }), candle({ startUtc: '2026-12-11T03:50:00Z' }), candle({ startUtc: '2026-12-11T03:55:00Z' })]
+  it('finds the candle a time falls in', () => {
+    expect(candleIndexAt(candles, '2026-12-11T03:52:10Z')).toBe(1)
+    expect(candleIndexAt(candles, '2026-12-11T04:30:00Z')).toBe(2)
+    expect(candleIndexAt(candles, '2026-12-11T03:40:00Z')).toBe(-1)
+  })
+})
