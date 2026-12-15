@@ -262,6 +262,8 @@ public static class DependencyInjection
         services.AddScoped<Services.ChainMetrics.ChainMetricsReader>();
         // The flow chart: the index candle by candle with the chain and the future beneath it.
         services.AddScoped<Services.ChainMetrics.OptionFlowReader>();
+        // The volume profile page: the near future's one-minute bars over the last few sessions.
+        services.AddScoped<Services.ChainMetrics.VolumeProfileReader>();
         services.AddSingleton<Services.ChainMetrics.OptionChainMetricsState>();
         services.AddHostedService<Services.ChainMetrics.OptionChainMetricsService>();
 

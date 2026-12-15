@@ -206,6 +206,21 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         ],
       },
       {
+        // The near-month NIFTY future's volume profile (POC, value area) per
+        // day, from its one-minute bars. Admin-only: an estimate, untested.
+        key: 'volume-profile',
+        label: 'Volume profile',
+        home: '/markets/volume-profile',
+        requires: 'admin',
+        pages: [
+          {
+            label: 'Volume profile',
+            to: '/markets/volume-profile',
+            keywords: ['poc', 'point of control', 'value area', 'vah', 'val', 'volume at price', 'market profile', 'nifty future'],
+          },
+        ],
+      },
+      {
         key: 'chain',
         label: 'Option chain',
         home: '/markets/chain',

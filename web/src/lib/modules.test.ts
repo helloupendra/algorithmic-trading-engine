@@ -135,7 +135,7 @@ describe('navFor', () => {
 
   it('gives an admin one page per tab, the backtests aside', () => {
     const nav = navFor(admin)
-    expect(pagesOf(nav, 'markets')).toEqual(['Watchlist', 'Commodity', 'Chart', 'Footprint', 'Flow chart', 'Option chain', 'Strategy builder', 'Movers', 'Factors', 'News', 'Alerts', 'Patterns'])
+    expect(pagesOf(nav, 'markets')).toEqual(['Watchlist', 'Commodity', 'Chart', 'Footprint', 'Flow chart', 'Volume profile', 'Option chain', 'Strategy builder', 'Movers', 'Factors', 'News', 'Alerts', 'Patterns'])
     expect(pagesOf(nav, 'trade')).toEqual(['Runs', 'Library', 'History', 'Positions', 'Orders', 'Manual order', 'Risk'])
     expect(pagesOf(nav, 'research')).toEqual(['Backtests', 'New backtest', 'Runs', 'Compare', 'Strategy Lab', 'Forecasts', 'Filter lab', 'Notebook'])
     expect(pagesOf(nav, 'system')).toEqual(['Health', 'Incidents', 'Log', 'Calendar', 'Connectors', 'People'])
@@ -154,7 +154,7 @@ describe('navFor', () => {
     const urls = allUrls(nav)
     expect(urls.filter((u) => u.startsWith('/system') || u.startsWith('/data') || u.startsWith('/ai'))).toEqual([])
     expect(urls).toContain('/desk')
-    for (const hidden of ['Connectors', 'Feeds', 'Health', 'Incidents', 'Patterns', 'Footprint', 'Flow chart', 'Risk', 'Commodity', 'Runs']) {
+    for (const hidden of ['Connectors', 'Feeds', 'Health', 'Incidents', 'Patterns', 'Footprint', 'Flow chart', 'Volume profile', 'Risk', 'Commodity', 'Runs']) {
       expect(nav.flatMap((w) => w.pages.map((p) => p.label))).not.toContain(hidden)
     }
   })
