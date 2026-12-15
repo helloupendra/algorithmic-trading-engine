@@ -111,7 +111,7 @@ export function FlowChartPage() {
           <i className={dir}>
             {signed(change)} ({signed((change / candle.open) * 100)}%)
           </i>
-          <span className="muted">· {istClock(candle.startUtc)}{candle.complete ? '' : ' · ban rahi hai'}</span>
+          <span className="muted">· {istClock(candle.startUtc)}{candle.complete ? '' : ' · forming'}</span>
         </div>
         <div className="flow__legend-row muted">
           <span className="sw sw--or" /> OR 30m {session?.openingRangeHigh?.toFixed(2) ?? '–'} / {session?.openingRangeLow?.toFixed(2) ?? '–'}
@@ -133,12 +133,12 @@ export function FlowChartPage() {
       <div className="flow__legend-row">
         <b>Futures volume</b> <span className="muted">{session?.futureSymbol?.replace('NSE:', '') ?? ''}</span> {shortVolume(candle.futureVolume)}
         <span className="muted"> · z</span> {candle.volumeZ == null ? '–' : signed(candle.volumeZ)}
-        <span className="muted"> · gaadha bar = tez</span>
+        <span className="muted"> · dark bar = high</span>
       </div>
     ),
     oiDelta: candle && (
       <div className="flow__legend-row">
-        <b>OI × Δ</b> <span className="muted">09:15 se</span>{' '}
+        <b>OI × Δ</b> <span className="muted">since 09:15</span>{' '}
         <i className={(candle.oiDelta ?? 0) >= 0 ? 'up' : 'down'}>
           {lakh(candle.oiDelta)} → {(candle.oiDelta ?? 0) >= 0 ? 'CE' : 'PE'}
         </i>
@@ -146,7 +146,7 @@ export function FlowChartPage() {
     ),
     volDelta: candle && (
       <div className="flow__legend-row">
-        <b>Vol × Δ</b> <span className="muted">is candle ka</span>{' '}
+        <b>Vol × Δ</b> <span className="muted">this candle</span>{' '}
         <i className={(candle.volumeDelta ?? 0) >= 0 ? 'up' : 'down'}>
           {lakh(candle.volumeDelta)} → {(candle.volumeDelta ?? 0) >= 0 ? 'CE' : 'PE'}
         </i>
@@ -154,7 +154,7 @@ export function FlowChartPage() {
     ),
     score: candle && (
       <div className="flow__legend-row">
-        <b>Score</b> <span className="muted">upar CE · neeche PE</span> <i className="up">CE {candle.call.length}/4</i>{' '}
+        <b>Score</b> <span className="muted">up CE · down PE</span> <i className="up">CE {candle.call.length}/4</i>{' '}
         <i className="down">PE {candle.put.length}/4</i>
       </div>
     ),
@@ -181,13 +181,13 @@ export function FlowChartPage() {
           ))}
         </div>
         <label className="flow__field">
-          <span>Din</span>
+          <span>Day</span>
           <input type="date" value={shownDay} max={today} onChange={(e) => set('day', e.target.value && e.target.value < today ? e.target.value : null)} />
         </label>
         <label className="flow__field">
           <span>Trades</span>
           <select value={runId == null ? 'none' : String(runId)} onChange={(e) => set('run', e.target.value)}>
-            <option value="none">Koi nahi</option>
+            <option value="none">None</option>
             {runList.map((r) => (
               <option key={r.runId} value={r.runId}>
                 {strategyName(r.strategyName)} · #{r.runId}
@@ -196,7 +196,7 @@ export function FlowChartPage() {
           </select>
         </label>
         <span className="flow__chip">
-          <b>Sample</b> · yeh score abhi test nahi hua
+          <b>Sample</b> · this score is not tested
         </span>
         <span className="flow__status">
           {session?.live ? <span className="flow__live">● Live</span> : null}
@@ -205,7 +205,7 @@ export function FlowChartPage() {
         </span>
       </div>
 
-      {flow.isError && <p className="flow__note">Data nahi mila: {(flow.error as Error)?.message ?? 'error'}</p>}
+      {flow.isError && <p className="flow__note">Could not load the data: {(flow.error as Error)?.message ?? 'error'}</p>}
       {session?.reason && <p className="flow__note">{session.reason}</p>}
 
       <div className="flow__main">
@@ -226,8 +226,8 @@ export function FlowChartPage() {
               </div>
             ) : null,
           )}
-          {flow.isPending && <div className="flow__empty">Load ho raha hai…</div>}
-          {session && candles.length === 0 && <div className="flow__empty">Is din ki candles nahi mili.</div>}
+          {flow.isPending && <div className="flow__empty">Loading…</div>}
+          {session && candles.length === 0 && <div className="flow__empty">No candles were recorded on this day.</div>}
         </div>
         <FlowPanel
           candle={candle}
@@ -241,38 +241,38 @@ export function FlowChartPage() {
       </div>
 
       <details className="flow__help">
-        <summary>Kaise padhein?</summary>
+        <summary>How to read it</summary>
         <dl>
           <dt>Candle</dt>
-          <dd>Hara = NIFTY us candle mein upar band hua, laal = neeche. Upar 1m / 5m / 15m se candle ka size badlo.</dd>
+          <dd>Green = NIFTY closed higher in that candle, red = lower. Change the candle size with 1m / 5m / 15m at the top.</dd>
           <dt>OR, Day open</dt>
-          <dd>Pehle 30 minute (09:15–09:44) ka high aur low; Opener isi ke bahar close par entry leta hai. Day open = din ka pehla bhav.</dd>
+          <dd>The high and low of the first 30 minutes (09:15–09:44); Opener enters on a close outside it. Day open = the day&apos;s first price.</dd>
           <dt>Call wall / Put wall</dt>
-          <dd>Spot ke upar sabse zyada call OI wala strike (rukawat) aur neeche sabse zyada put OI wala (support). Din bhar khisakti hain, isliye seedhi-tedhi line.</dd>
+          <dd>The strike above spot with the most call OI (resistance) and the one below with the most put OI (support). They move during the day, hence the stepped lines.</dd>
           <dt>Futures volume</dt>
-          <dd>NIFTY ke near-month future ka volume (index ka apna volume nahi hota). Gaadha bar = normal se tez (z ≥ 0.5, pichhli 20 candles ke hisaab se).</dd>
+          <dd>Volume of the NIFTY near-month future (the index has no volume of its own). A dark bar = higher than normal (z ≥ 0.5 against the last 20 candles).</dd>
           <dt>OI × Δ</dt>
-          <dd>Aaj 09:15 se ATM ke 10-10 strikes par kitna naya OI aaya, delta se tola hua. Zero ke upar (hara) = puts zyada likhe gaye = CE ke liye accha; neeche (laal) = calls likhe gaye = PE.</dd>
+          <dd>New OI since 09:15 across 10 strikes either side of ATM, weighted by delta. Above zero (green) = more puts written = good for CE; below (red) = calls written = PE.</dd>
           <dt>Vol × Δ</dt>
-          <dd>Is candle mein options ki trading kis taraf jhuki: hara = call side, laal = put side.</dd>
+          <dd>Which way option trading leaned in this candle: green = call side, red = put side.</dd>
           <dt>Score</dt>
-          <dd>4 sawal, har "haan" ek block. Upar hare = CE, neeche laal = PE. 3 ya 4 = mazboot (chart par ▲ / ▼). Yeh rule abhi test nahi hua.</dd>
+          <dd>4 questions, one block per &quot;yes&quot;. Green above = CE, red below = PE. 3 or 4 = strong (▲ / ▼ on the chart). This rule has not been tested.</dd>
           <dt>Strike</dt>
-          <dd>Delta ≈ 0.6 wala strike (aam taur par 1 strike ITM): NIFTY ke har 10 point par premium lagbhag 6 rupaye chalta hai.</dd>
+          <dd>The strike with delta ≈ 0.6 (usually 1 strike ITM): its premium moves about ₹6 for every 10 points of NIFTY.</dd>
           <dt>Trades</dt>
-          <dd>Chune hue run ke BUY aur exit. P&amp;L = (exit − entry) × quantity, koi charges nahi.</dd>
+          <dd>The chosen run&apos;s BUYs and exits. P&amp;L = (exit − entry) × quantity, no charges.</dd>
           <dt>Mouse</dt>
-          <dd>Scroll = zoom, drag = khiskao, click = candle pin (dobara click = hatao). Chart par click ke baad ← → se candle badlo, Esc se pin hatao.</dd>
+          <dd>Scroll = zoom, drag = pan, click = pin a candle (click again to unpin). After clicking the chart, the left and right arrows move the candle; Esc unpins.</dd>
         </dl>
       </details>
 
       <details className="flow__help">
-        <summary>Saari candles (table)</summary>
+        <summary>All candles (table)</summary>
         <div className="flow__table-wrap">
           <table className="flow__table">
             <thead>
               <tr>
-                <th>Samay</th>
+                <th>Time</th>
                 <th>Open</th>
                 <th>High</th>
                 <th>Low</th>

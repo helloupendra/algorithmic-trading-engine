@@ -36,7 +36,7 @@ function value(candle: FlowCandle, point: FlowPoint): string {
     case 'volume':
       return `z ${candle.volumeZ == null ? '–' : signed(candle.volumeZ)}`
     case 'fresh':
-      return candle.oiChange == null ? 'pehli candle' : `OI ${lakh(candle.oiChange)}`
+      return candle.oiChange == null ? 'first candle' : `OI ${lakh(candle.oiChange)}`
     case 'oiDelta':
       return lakh(candle.oiDelta)
     case 'volDelta':
@@ -61,7 +61,7 @@ export function FlowPanel({
   trades: readonly FlowTrade[]
   runName: string | null
 }) {
-  if (!candle) return <aside className="flow__side muted">Candle par mouse le jao.</aside>
+  if (!candle) return <aside className="flow__side muted">Point at a candle.</aside>
 
   const change = candle.close - candle.open
   const strong = strongSide(candle)
@@ -77,7 +77,12 @@ export function FlowPanel({
   const maxOi = Math.max(1, ...rows.flatMap((s) => [s.call?.openInterest ?? 0, s.put?.openInterest ?? 0]))
   const atmRow = atmIndex >= 0 ? strikes[atmIndex] : undefined
 
-  const lean = candle.call.length > candle.put.length ? `Jhukaav CE ki taraf (${candle.call.length}/4).` : candle.put.length > candle.call.length ? `Jhukaav PE ki taraf (${candle.put.length}/4).` : ''
+  const lean =
+    candle.call.length > candle.put.length
+      ? `Leaning CE (${candle.call.length}/4).`
+      : candle.put.length > candle.call.length
+        ? `Leaning PE (${candle.put.length}/4).`
+        : ''
 
   return (
     <aside className="flow__side" aria-live="polite">
@@ -85,14 +90,14 @@ export function FlowPanel({
         <h2>
           {istClock(candle.startUtc)}–{end} · {tf}m candle
         </h2>
-        <span className="flow-pin">{pinned ? '📌 pinned · Esc' : 'click = pin'}</span>
+        <span className="flow-pin">{pinned ? '📌 pinned · Esc' : 'click to pin'}</span>
       </div>
       <div className="flow-px">
         {candle.close.toFixed(2)}
         <small className={change >= 0 ? 'up' : 'down'}>
           {signed(change)} ({signed((change / candle.open) * 100)}%)
         </small>
-        {!candle.complete && <small className="muted"> · candle ban rahi hai</small>}
+        {!candle.complete && <small className="muted"> · candle still forming</small>}
       </div>
 
       <div className="flow-card">
@@ -110,19 +115,19 @@ export function FlowPanel({
           {strong ? (
             <>
               <b className={strong === 'CE' ? 'up' : 'down'}>
-                {strong} side mazboot ({strong === 'CE' ? candle.call.length : candle.put.length}/4).
+                {strong} side strong ({strong === 'CE' ? candle.call.length : candle.put.length}/4).
               </b>{' '}
-              Sample rule ke hisaab se yahan {strong} lene ka mauka.
+              By the sample rule, a chance to buy {strong} here.
             </>
           ) : (
             <>
-              <b>Koi side 3/4 tak nahi.</b> Sample rule: abhi ruko. {lean}
+              <b>Neither side reaches 3/4.</b> Sample rule: wait. {lean}
             </>
           )}
         </p>
       </div>
 
-      <h3>4 sawal</h3>
+      <h3>The 4 questions</h3>
       <table className="flow-checks">
         <tbody>
           {FLOW_POINTS.map((p) => {
@@ -143,7 +148,7 @@ export function FlowPanel({
         </tbody>
       </table>
 
-      <h3>Kaunsi strike? (delta ≈ 0.6)</h3>
+      <h3>Which strike? (delta ≈ 0.6)</h3>
       <div className="flow-picks">
         <div className={`flow-pick${strong === 'CE' ? ' is-best' : ''}`}>
           <div className="flow-pick__k up">{pc ? `${pc.strike} CE` : '–'}</div>
@@ -164,7 +169,7 @@ export function FlowPanel({
         {chainLoading && <span className="muted"> · …</span>}
       </h3>
       {rows.length === 0 ? (
-        <p className="muted">{chainLoading ? 'Chain load ho rahi hai…' : 'Is candle ki chain nahi mili.'}</p>
+        <p className="muted">{chainLoading ? 'Loading the chain…' : 'No chain was recorded for this candle.'}</p>
       ) : (
         <table className="flow-oc">
           <thead>
@@ -221,13 +226,13 @@ export function FlowPanel({
         </table>
       )}
       <p className="flow-note">
-        OI ke neeche chhota number = OI change. Halka rang = ITM. Box = delta 0.6 wala strike.
+        Small number under OI = OI change. Shaded = ITM. Box = the delta 0.6 strike.
         {atmRow?.call?.impliedVolatility != null && ` ATM IV: CE ${atmRow.call.impliedVolatility.toFixed(1)} · PE ${atmRow.put?.impliedVolatility?.toFixed(1) ?? '–'}.`}
       </p>
 
       <h3>Trades {runName ? `· ${strategyName(runName)}` : ''}</h3>
       {trades.length === 0 ? (
-        <p className="muted">Is din chune hue run ka koi trade nahi.</p>
+        <p className="muted">The chosen run has no trades on this day.</p>
       ) : (
         trades.map((t) => (
           <div key={t.key} className="flow-trade">
@@ -235,7 +240,7 @@ export function FlowPanel({
               <span>
                 BUY {t.label}
               </span>
-              {t.pnl != null ? <span className={t.pnl >= 0 ? 'up' : 'down'}>{rupees(t.pnl)}</span> : <span className="muted">khula hai</span>}
+              {t.pnl != null ? <span className={t.pnl >= 0 ? 'up' : 'down'}>{rupees(t.pnl)}</span> : <span className="muted">open</span>}
             </div>
             <div className="muted">
               {istClock(t.entryUtc)} @ ₹{t.entryPrice.toFixed(2)}
@@ -244,7 +249,7 @@ export function FlowPanel({
           </div>
         ))
       )}
-      <p className="flow-note">P&amp;L = (exit − entry) × quantity, koi charges nahi.</p>
+      <p className="flow-note">P&amp;L = (exit − entry) × quantity, no charges.</p>
     </aside>
   )
 }
