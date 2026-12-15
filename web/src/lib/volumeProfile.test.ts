@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candles, clock, dayLabel, fixedMinutes, profile, readDay, shortDay, volumeText, type VpSession } from './volumeProfile'
+import { candles, clock, dayLabel, fixedMinutes, prevLevels, profile, readDay, shortDay, sweeps, volumeText, type VpSession } from './volumeProfile'
 
 function session(bars: [minute: number, o: number, h: number, l: number, c: number, v: number][], complete = true): VpSession {
   return {
@@ -112,5 +112,75 @@ describe('words', () => {
     expect(shortDay('2026-12-14')).toBe('14 Dec')
     expect(fixedMinutes({ a: 7, b: 3 }, 5)).toEqual({ a: 3, b: 7, m0: 15, m1: 40 })
     expect(fixedMinutes({ a: 20, b: 24 }, 15).m1).toBe(375)
+  })
+})
+
+describe('sweeps', () => {
+  // Previous day: high 140, low 100, value area 110–140 (see the profile tests above).
+  const lv = { high: 139, low: 100, vah: 140, val: 110 }
+
+  it("marks a candle that went past a level and closed back, and what came after", () => {
+    const s = session([
+      [0, 120, 121, 115, 116, 10], // inside
+      [1, 116, 117, 108, 112, 10], // below VAL 110 and back above: a down sweep, 2 points past
+      [2, 112, 125, 111, 124, 10], // the half hour after: up to 130 (20 above the level), never below 108
+      [3, 124, 130, 120, 128, 10],
+    ])
+    const out = sweeps(s, candles(s, 1), lv, 1)
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ level: 'VAL', dir: 'down', price: 110, k0: 1, kx: 1, start: 1, end: 2, extreme: 108, past: 2, back: 20, further: 0, partial: false })
+  })
+
+  it('counts a sweep that closes back on the next candle, as on 15 Dec at VAL', () => {
+    const s = session([
+      [0, 120, 121, 112, 113, 10],
+      [1, 113, 113, 110, 110.5, 10], // down to VAL 110 exactly: not past it
+      [2, 109, 118, 108.5, 117, 10], // opens below, 1.5 past, closes back above
+      [3, 117, 125, 116, 124, 10],
+    ])
+    const out = sweeps(s, candles(s, 1), lv, 1)
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ level: 'VAL', dir: 'down', k0: 2, k1: 2, extreme: 108.5, past: 1.5, back: 15 })
+
+    const two = session([
+      [0, 120, 121, 112, 113, 10],
+      [1, 113, 113, 107, 108, 10], // closes below VAL...
+      [2, 108, 115, 106, 114, 10], // ...and back above on the next candle: one sweep over both, 4 past
+    ])
+    expect(sweeps(two, candles(two, 1), lv, 1)[0]).toMatchObject({ level: 'VAL', k0: 1, k1: 2, kx: 2, end: 3, extreme: 106, past: 4 })
+  })
+
+  it('is not a sweep when price holds beyond for two closes, or came from the far side', () => {
+    const hold = session([
+      [0, 120, 121, 112, 113, 10],
+      [1, 113, 113, 107, 108, 10],
+      [2, 108, 109, 105, 106, 10],
+      [3, 106, 112, 104, 111, 10], // back above only on the third close: a break that failed later
+    ])
+    expect(sweeps(hold, candles(hold, 1), lv, 1).filter((w) => w.level === 'VAL')).toEqual([])
+    const fromBelow = session([[0, 105, 112, 104, 111, 10]]) // opened below VAL and closed above: a re-entry
+    expect(sweeps(fromBelow, candles(fromBelow, 1), lv, 1)).toEqual([])
+  })
+
+  it('joins neighbouring candles that sweep the same level, keeping the farthest wick', () => {
+    const s = session([
+      [0, 135, 142, 134, 138, 10], // up past VAH 140 by 2, and past the high 139 by 3
+      [1, 138, 145, 136, 137, 10], // again, farther: 5 past VAH
+      [2, 137, 138, 120, 121, 10],
+    ])
+    const out = sweeps(s, candles(s, 1), lv, 1)
+    const vah = out.find((w) => w.level === 'VAH')!
+    expect(vah).toMatchObject({ dir: 'up', k0: 0, k1: 1, kx: 1, end: 2, extreme: 145, past: 5, back: 20, further: 0 })
+    expect(out.find((w) => w.level === 'PDH')).toMatchObject({ k0: 0, k1: 1, past: 6 })
+  })
+
+  it('says when the half hour after it is not over yet', () => {
+    const s = session([[0, 115, 116, 109, 113, 10]], false)
+    const [w] = sweeps(s, candles(s, 1), lv, 1)
+    expect(w).toMatchObject({ level: 'VAL', back: null, further: null, partial: true })
+  })
+
+  it("takes the previous day's high and low from its bars", () => {
+    expect(prevLevels(day, profile(day, 10)!)).toEqual({ high: 139, low: 100, vah: 140, val: 110 })
   })
 })

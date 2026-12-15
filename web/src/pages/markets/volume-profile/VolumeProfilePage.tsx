@@ -11,19 +11,27 @@ import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useVolumeProfile } from '../../../lib/queries'
 import {
+  SWEEP_AFTER,
+  SWEEP_NAMES,
+  SWEEP_SHORT,
   VP_ROWS,
   VP_TIMEFRAMES,
+  candles,
   clock,
   dayLabel,
   fixedMinutes,
   price0,
+  prevLevels,
   price2,
   profile,
   readDay,
   shortDay,
+  sweeps,
   volumeText,
   type FixedRange,
+  type PrevLevels,
   type Profile,
+  type Sweep,
   type VpRow,
   type VpSession,
   type VpTimeframe,
@@ -46,6 +54,7 @@ export function VolumeProfilePage() {
   const tf = (VP_TIMEFRAMES.find((t) => String(t) === params.get('tf')) ?? 5) as VpTimeframe
   const row = (VP_ROWS.find((r) => String(r) === params.get('row')) ?? 10) as VpRow
   const showPrev = params.get('prev') !== '0'
+  const showSweeps = params.get('sweeps') !== '0'
   const set = (changes: Record<string, string | null>) =>
     setParams(
       (p) => {
@@ -63,6 +72,12 @@ export function VolumeProfilePage() {
   const data = query.data && query.data.throughDate === (upto ?? query.data.throughDate) ? query.data : undefined
   const sessions = useMemo(() => data?.sessions ?? [], [data])
   const profiles = useMemo(() => sessions.map((s) => profile(s, row)), [sessions, row])
+  // Each session's previous-day levels and the sweeps of them, at the candle size shown.
+  const levelsBy = useMemo<(PrevLevels | null)[]>(
+    () => sessions.map((_, i) => (showSweeps && i > 0 && profiles[i - 1] ? prevLevels(sessions[i - 1], profiles[i - 1]!) : null)),
+    [sessions, profiles, showSweeps],
+  )
+  const sweepsBy = useMemo<(Sweep[] | null)[]>(() => sessions.map((s, i) => (levelsBy[i] ? sweeps(s, candles(s, tf), levelsBy[i]!, tf) : null)), [sessions, levelsBy, tf])
   const picked = params.get('pick')
   const di = useMemo(() => {
     const i = picked ? sessions.findIndex((s) => s.date === picked) : -1
@@ -139,6 +154,9 @@ export function VolumeProfilePage() {
             Previous day
           </button>
         )}
+        <button type="button" className={`vp__toggle${showSweeps ? ' is-on' : ''}`} aria-pressed={showSweeps} onClick={() => set({ sweeps: showSweeps ? '0' : null })}>
+          Sweeps
+        </button>
         <label className="vp__field">
           <span>Up to</span>
           <input type="date" value={upto ?? today} max={today} onChange={(e) => set({ day: e.target.value && e.target.value < today ? e.target.value : null, pick: null })} />
@@ -166,7 +184,7 @@ export function VolumeProfilePage() {
 
       <div className="vp__main">
         <div className="vp__chart" tabIndex={0} onKeyDown={onKey} aria-label="Volume profile chart. Left and right arrows change the day; Escape clears the fixed range.">
-          <VolumeProfileChart sessions={sessions} profiles={profiles} mode={mode} di={di} tf={tf} row={row} showPrev={showPrev} fixed={fixed} onFixed={setFixed} />
+          <VolumeProfileChart sessions={sessions} profiles={profiles} mode={mode} di={di} tf={tf} row={row} showPrev={showPrev} levelsBy={levelsBy} sweepsBy={sweepsBy} fixed={fixed} onFixed={setFixed} />
           {query.isPending && <div className="vp__empty">Loading…</div>}
           {data && sessions.length === 0 && <div className="vp__empty">No sessions found.</div>}
         </div>
@@ -174,7 +192,10 @@ export function VolumeProfilePage() {
           {mode === 'all' ? (
             <AllDays sessions={sessions} profiles={profiles} row={row} onPick={(i) => set({ view: null, pick: i === sessions.length - 1 ? null : sessions[i].date })} />
           ) : session && profiles[di] ? (
-            <OneDay session={session} p={profiles[di]!} prevSession={sessions[di - 1]} prev={di > 0 ? profiles[di - 1] : null} fixed={fixed && fixedProfile ? { ...fixedMinutes(fixed, tf), p: fixedProfile } : null} />
+            <>
+              <OneDay session={session} p={profiles[di]!} prevSession={sessions[di - 1]} prev={di > 0 ? profiles[di - 1] : null} fixed={fixed && fixedProfile ? { ...fixedMinutes(fixed, tf), p: fixedProfile } : null} />
+              {showSweeps && levelsBy[di] && <Sweeps list={sweepsBy[di] ?? []} levels={levelsBy[di]!} tf={tf} />}
+            </>
           ) : null}
           <HowTo asOf={sessions[sessions.length - 1]} />
         </aside>
@@ -323,6 +344,61 @@ function OneDay({
   )
 }
 
+function Sweeps({ list, levels, tf }: { list: Sweep[]; levels: PrevLevels; tf: number }) {
+  return (
+    <>
+      <h3>Sweeps of the previous day&apos;s levels</h3>
+      <div className="vp__card">
+        <p className="vp__small vp__small--top">
+          PDH {price0(levels.high)} · pVAH {price0(levels.vah)} · pVAL {price0(levels.val)} · PDL {price0(levels.low)}. A sweep: price went past one and a {tf}m candle
+          closed back on the side it came from, the same candle or the next.
+        </p>
+        {list.length === 0 ? (
+          <p className="vp__small">No sweeps so far.</p>
+        ) : (
+          <table className="vp__levels vp__sweeps">
+            <thead>
+              <tr>
+                <th>Time</th>
+                <th>Level</th>
+                <th>Past by</th>
+                <th title={`The ${SWEEP_AFTER} minutes after the sweep`}>Next {SWEEP_AFTER} min</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((w) => (
+                <tr key={`${w.level}-${w.k0}`}>
+                  <td>{clock(w.start)}</td>
+                  <td title={SWEEP_NAMES[w.level]}>
+                    <span className="vp__diamond" />
+                    {SWEEP_SHORT[w.level]} {price0(w.price)} {w.dir === 'up' ? '↑' : '↓'}
+                  </td>
+                  <td>{w.past.toFixed(1)}</td>
+                  <td>
+                    {w.back == null ? (
+                      <span className="muted">wait</span>
+                    ) : (
+                      <>
+                        {price0(w.back)} back
+                        {w.further ? <span className="muted"> · {price0(w.further)} further</span> : null}
+                        {w.partial && <span className="muted"> · so far</span>}
+                      </>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+        <p className="vp__small">
+          &quot;Back&quot; = how far price went back from the level; &quot;further&quot; = how far past the sweep&apos;s farthest point. Seen after the fact: in our
+          35-day test (Sep–Dec 2026), buying the bounce at the previous day&apos;s VAL/VAH came out about flat.
+        </p>
+      </div>
+    </>
+  )
+}
+
 function AllDays({ sessions, profiles, row, onPick }: { sessions: VpSession[]; profiles: (Profile | null)[]; row: number; onPick: (i: number) => void }) {
   return (
     <>
@@ -391,6 +467,11 @@ function HowTo({ asOf }: { asOf: VpSession | undefined }) {
           <dt>Previous day</dt>
           <dd>
             Opening above, inside or below the previous day&apos;s value area hints at the day&apos;s tone. This is the common reading; it has not been tested on our data.
+          </dd>
+          <dt>Sweep</dt>
+          <dd>
+            A candle went past the previous day&apos;s high, low, VAH or VAL and closed back: the orders resting there were taken, and price turned. Easy to see after the
+            fact; it does not say a turn will follow.
           </dd>
           <dt>Mouse</dt>
           <dd>Drag across the chart for a fixed-range profile (Esc clears it). After clicking the chart, the left and right arrows change the day. On a phone, tap to see a price.</dd>

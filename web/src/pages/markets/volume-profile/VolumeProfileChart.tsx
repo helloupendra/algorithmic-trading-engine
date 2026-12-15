@@ -17,6 +17,7 @@ import { cssVar } from '../../../lib/chartTheme'
 import { useTheme } from '../../../lib/theme'
 import {
   SESSION_MINUTES,
+  SWEEP_SHORT,
   candles,
   clock,
   dayLabel,
@@ -27,7 +28,9 @@ import {
   shortDay,
   volumeText,
   type FixedRange,
+  type PrevLevels,
   type Profile,
+  type Sweep,
   type VpCandle,
   type VpSession,
 } from '../../../lib/volumeProfile'
@@ -89,7 +92,7 @@ interface Scale {
   hi: number
 }
 
-function scaleOf(L: Layout, V: View, prev: Profile | null): Scale {
+function scaleOf(L: Layout, V: View, near: number[]): Scale {
   let lo = Infinity
   let hi = -Infinity
   for (const s of V.slots)
@@ -101,15 +104,13 @@ function scaleOf(L: Layout, V: View, prev: Profile | null): Scale {
     lo = 0
     hi = 1
   }
-  if (prev) {
-    // Yesterday's levels join the scale when they are near enough to matter.
-    const span = hi - lo
-    for (const p of [prev.pocPrice, prev.vah, prev.val])
-      if (p > lo - span && p < hi + span) {
-        lo = Math.min(lo, p)
-        hi = Math.max(hi, p)
-      }
-  }
+  // Yesterday's levels join the scale when they are near enough to matter.
+  const range = hi - lo
+  for (const p of near)
+    if (p > lo - range && p < hi + range) {
+      lo = Math.min(lo, p)
+      hi = Math.max(hi, p)
+    }
   const pad = (hi - lo) * 0.06 || 10
   lo -= pad
   hi += pad
@@ -167,13 +168,16 @@ interface Picture {
   mode: VpMode
   tf: number
   prev: Profile | null
+  /** Day mode with sweeps on: the previous day's high, low, VAH and VAL, drawn as lines. */
+  levels: PrevLevels | null
+  sweepsBy: (Sweep[] | null)[]
   range: FixedRange | null
   rangeProfile: Profile | null
   hover: { x: number; y: number } | null
 }
 
 function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colours, font: string) {
-  const { L, V, Y, mode, tf, prev, hover } = pic
+  const { L, V, Y, mode, tf, prev, levels, hover } = pic
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
   ctx.clearRect(0, 0, L.w, L.h)
   ctx.font = `11px ${font}`
@@ -251,6 +255,17 @@ function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colo
       hline(p, 0, L.plotW, C.muted, [2, 3], 1)
       tags.push({ p, text, bg: C.tag, fg: C.text })
     }
+  if (levels) {
+    const lines: [number, string][] = [
+      [levels.high, 'PDH'],
+      [levels.low, 'PDL'],
+    ]
+    if (!prev) lines.push([levels.vah, 'Prev VAH'], [levels.val, 'Prev VAL'])
+    for (const [p, text] of lines) {
+      hline(p, 0, L.plotW, C.muted, [1, 3], 1)
+      tags.push({ p, text, bg: C.tag, fg: C.text })
+    }
+  }
 
   // The fixed range: a shaded box, its own profile from the left edge, and its levels.
   const slot0 = V.slots[0]
@@ -299,6 +314,33 @@ function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colo
         ctx.fillRect(Math.round(x - bw / 2) + 0.5, L.volTop + L.volH - vh, Math.max(1, Math.round(bw)), vh)
         ctx.globalAlpha = 1
       }
+    }
+
+  // Sweeps: a diamond just past the farthest wick, ringed in the ground colour, with the level's name.
+  ctx.textAlign = 'center'
+  for (const s of V.slots)
+    for (const w of pic.sweepsBy[s.i] ?? []) {
+      const x = Math.round(xOf(V, s, w.kx)) + 0.5
+      const up = w.dir === 'up'
+      const y = Y.of(w.extreme) + (up ? -9 : 9)
+      if (y < 4 || y > L.mainH - 4) continue
+      const diamond = (r: number) => {
+        ctx.beginPath()
+        ctx.moveTo(x, y - r)
+        ctx.lineTo(x + r, y)
+        ctx.lineTo(x, y + r)
+        ctx.lineTo(x - r, y)
+        ctx.closePath()
+        ctx.fill()
+      }
+      ctx.fillStyle = C.ink
+      diamond(7)
+      ctx.fillStyle = C.text
+      diamond(5)
+      ctx.fillStyle = C.axis
+      ctx.font = `10px ${font}`
+      ctx.fillText(SWEEP_SHORT[w.level], x, y + (up ? -12 : 12))
+      ctx.font = `11px ${font}`
     }
 
   // Pane edges, the volume scale, the time axis.
@@ -379,6 +421,8 @@ export function VolumeProfileChart({
   tf,
   row,
   showPrev,
+  levelsBy,
+  sweepsBy,
   fixed,
   onFixed,
 }: {
@@ -391,6 +435,9 @@ export function VolumeProfileChart({
   tf: number
   row: number
   showPrev: boolean
+  /** With sweeps on: each session's previous-day levels and its sweeps, parallel to sessions (null when off or unknown). */
+  levelsBy: (PrevLevels | null)[]
+  sweepsBy: (Sweep[] | null)[]
   fixed: FixedRange | null
   onFixed: (range: FixedRange) => void
 }) {
@@ -417,7 +464,13 @@ export function VolumeProfileChart({
   const L = useMemo(() => layoutOf(size.w, size.h), [size])
   const V = useMemo(() => viewOf(L, sessions, mode, di, tf), [L, sessions, mode, di, tf])
   const prev = mode === 'day' && showPrev && di > 0 ? (profiles[di - 1] ?? null) : null
-  const Y = useMemo(() => scaleOf(L, V, prev), [L, V, prev])
+  const levels = mode === 'day' ? (levelsBy[di] ?? null) : null
+  const Y = useMemo(() => {
+    const near: number[] = []
+    if (prev) near.push(prev.pocPrice, prev.vah, prev.val)
+    if (levels) near.push(levels.high, levels.low, levels.vah, levels.val)
+    return scaleOf(L, V, near)
+  }, [L, V, prev, levels])
   const range = mode === 'day' ? (drag ?? fixed) : null
   const rangeProfile = useMemo(() => {
     const s = sessions[di]
@@ -448,8 +501,8 @@ export function VolumeProfileChart({
       tag: cssVar('--surface3'),
       ink: cssVar('--bg0'),
     }
-    paint(ctx, dpr, { L, V, Y, sessions, profiles, mode, tf, prev, range, rangeProfile, hover }, C, getComputedStyle(cv).fontFamily || 'sans-serif')
-  }, [L, V, Y, sessions, profiles, mode, tf, prev, range, rangeProfile, hover, theme])
+    paint(ctx, dpr, { L, V, Y, sessions, profiles, mode, tf, prev, levels, sweepsBy, range, rangeProfile, hover }, C, getComputedStyle(cv).fontFamily || 'sans-serif')
+  }, [L, V, Y, sessions, profiles, mode, tf, prev, levels, sweepsBy, range, rangeProfile, hover, theme])
 
   const point = (e: PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect()
@@ -562,6 +615,12 @@ export function VolumeProfileChart({
             <span className="vp__box vp__box--poc" />
             most volume (POC)
           </div>
+          {sweepsBy.some((w) => w) && (
+            <div className="vp__legend-row muted">
+              <span className="vp__diamond" />
+              sweep: went past the previous day&apos;s high (PDH), low (PDL), VAH (pVAH) or VAL (pVAL) and closed back
+            </div>
+          )}
           {atPrice && p && (
             <div className="vp__legend-row">
               <span className="muted">

@@ -160,6 +160,122 @@ export function fixedMinutes(r: FixedRange, tf: number): { a: number; b: number;
   return { a, b, m0: a * tf, m1: Math.min((b + 1) * tf, SESSION_MINUTES) }
 }
 
+// ---- sweeps of the previous day's levels ----
+
+/** The previous session's levels a sweep is measured against (futures prices). */
+export interface PrevLevels {
+  high: number
+  low: number
+  vah: number
+  val: number
+}
+export type SweepLevel = 'PDH' | 'VAH' | 'VAL' | 'PDL'
+export const SWEEP_NAMES: Record<SweepLevel, string> = {
+  PDH: "previous day's high",
+  VAH: "previous day's VAH",
+  VAL: "previous day's VAL",
+  PDL: "previous day's low",
+}
+/** Short labels for the chart: "p" marks the previous day's value area, apart from today's VAH/VAL. */
+export const SWEEP_SHORT: Record<SweepLevel, string> = { PDH: 'PDH', VAH: 'pVAH', VAL: 'pVAL', PDL: 'PDL' }
+/** How long after a sweep its outcome is measured, in minutes. */
+export const SWEEP_AFTER = 30
+
+export function prevLevels(prev: VpSession, p: Profile): PrevLevels {
+  return { high: Math.max(...prev.high), low: Math.min(...prev.low), vah: p.vah, val: p.val }
+}
+
+export interface Sweep {
+  level: SweepLevel
+  price: number
+  /** 'up': went above the level and closed back below it; 'down': went below and closed back above. */
+  dir: 'up' | 'down'
+  /** First and last candle slot; adjacent candles sweeping the same level the same way are one sweep. */
+  k0: number
+  k1: number
+  /** The slot of the candle with the farthest wick, where the marker goes. */
+  kx: number
+  /** Session minute the sweep starts, and the minute after its last candle. */
+  start: number
+  end: number
+  /** The farthest wick past the level, and by how many points. */
+  extreme: number
+  past: number
+  /** In the SWEEP_AFTER minutes after it: how far price went back from the level, and how far it went past the extreme (0 = not at all). */
+  back: number | null
+  further: number | null
+  /** Those minutes are not over yet. */
+  partial: boolean
+}
+
+/**
+ * Sweeps of the previous day's high, low, VAH and VAL: the candle before was
+ * on one side of a level, price went past it, and closed back on that side in
+ * the same candle or the next one (beyond for two closes is a break, not a
+ * sweep). The day's first candle counts from its own open. Facts after the
+ * event, not a signal.
+ */
+export function sweeps(s: VpSession, cs: VpCandle[], lv: PrevLevels, tf: number): Sweep[] {
+  const levels: [SweepLevel, number][] = [
+    ['PDH', lv.high],
+    ['VAH', lv.vah],
+    ['VAL', lv.val],
+    ['PDL', lv.low],
+  ]
+  const out: Sweep[] = []
+  for (let j = 0; j < cs.length; j++) {
+    const c = cs[j]
+    const ref = j > 0 ? cs[j - 1].c : c.o
+    for (const [level, L] of levels) {
+      const dir = ref < L && c.h > L ? 'up' : ref > L && c.l < L ? 'down' : null
+      if (!dir) continue
+      const back = (q: VpCandle | undefined) => q != null && (dir === 'up' ? q.c < L : q.c > L)
+      const upto = back(c) ? j : back(cs[j + 1]) ? j + 1 : -1
+      if (upto < 0) continue
+      let kx = c.k
+      let extreme = dir === 'up' ? c.h : c.l
+      for (let i = j + 1; i <= upto; i++) {
+        const e = dir === 'up' ? cs[i].h : cs[i].l
+        if (dir === 'up' ? e > extreme : e < extreme) {
+          extreme = e
+          kx = cs[i].k
+        }
+      }
+      let last: Sweep | undefined
+      for (const w of out) if (w.level === level && w.dir === dir) last = w
+      if (last && c.k <= last.k1 + 1) {
+        // Back to back with the one before: one sweep.
+        last.k1 = Math.max(last.k1, cs[upto].k)
+        last.end = (last.k1 + 1) * tf
+        if (dir === 'up' ? extreme > last.extreme : extreme < last.extreme) {
+          last.extreme = extreme
+          last.kx = kx
+        }
+        last.past = Math.abs(last.extreme - L)
+        continue
+      }
+      out.push({ level, price: L, dir, k0: c.k, k1: cs[upto].k, kx, start: c.m0, end: (cs[upto].k + 1) * tf, extreme, past: Math.abs(extreme - L), back: null, further: null, partial: false })
+    }
+  }
+  const lastMinute = s.minutes.length ? s.minutes[s.minutes.length - 1] : -1
+  for (const w of out) {
+    let hi = -Infinity
+    let lo = Infinity
+    for (let i = 0; i < s.minutes.length; i++) {
+      const m = s.minutes[i]
+      if (m < w.end || m >= w.end + SWEEP_AFTER) continue
+      hi = Math.max(hi, s.high[i])
+      lo = Math.min(lo, s.low[i])
+    }
+    if (Number.isFinite(hi)) {
+      w.back = Math.max(0, w.dir === 'up' ? w.price - lo : hi - w.price)
+      w.further = Math.max(0, w.dir === 'up' ? hi - w.extreme : w.extreme - lo)
+    }
+    w.partial = !s.complete && lastMinute + 1 < Math.min(w.end + SWEEP_AFTER, SESSION_MINUTES)
+  }
+  return out
+}
+
 export type Side = 'above' | 'inside' | 'below'
 export const sideOf = (p: number, pr: Profile): Side => (p > pr.vah ? 'above' : p < pr.val ? 'below' : 'inside')
 

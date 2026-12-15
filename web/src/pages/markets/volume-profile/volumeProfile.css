@@ -50,6 +50,10 @@
 .vp__box--va { background: var(--acct-1); opacity: .6; }
 .vp__box--out { background: var(--text-3); opacity: .5; }
 .vp__box--poc { background: var(--warn); }
+.vp__diamond { display: inline-block; width: 8px; height: 8px; background: var(--text); transform: rotate(45deg); box-shadow: 0 0 0 2px var(--bg0); vertical-align: middle; margin: 0 7px 2px 7px; }
+.vp__sweeps td { vertical-align: top; }
+.vp__sweeps td:nth-child(2) { white-space: nowrap; }
+.vp__small--top { margin: 0 0 6px; }
 
 .vp__side { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px 16px; background: var(--surface); max-height: min(78vh, 820px); overflow-y: auto; font-size: var(--fs-s); }
 .vp__side h2 { font-size: 15px; margin: 0; }
