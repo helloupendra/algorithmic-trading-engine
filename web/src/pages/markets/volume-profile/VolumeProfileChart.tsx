@@ -1,9 +1,10 @@
 /**
  * The volume profile chart: one canvas drawn by hand (lightweight-charts has no
- * volume-at-price), in the console's colours. "Ek din" shows one session's
- * candles with its profile on the right; "Saare din" puts the sessions side by
- * side, each with its own profile. Dragging across a day draws a fixed-range
- * profile for those minutes.
+ * volume-at-price), in the console's colours. "One day" shows one session's
+ * candles with its profile on the right; "All days" puts the sessions side by
+ * side, each with its own profile. Dragging across a day with a mouse draws a
+ * fixed-range profile for those minutes; on a touch screen a tap only moves
+ * the crosshair, so scrolling or tapping never starts one by accident.
  *
  * Colours: candles --pos / --neg; the POC --warn; value-area rows and VAH/VAL
  * --acct-1; rows outside it and yesterday's levels --text-3; the fixed range
@@ -243,9 +244,9 @@ function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colo
   }
   if (prev)
     for (const [p, text] of [
-      [prev.pocPrice, 'Kal POC'],
-      [prev.vah, 'Kal VAH'],
-      [prev.val, 'Kal VAL'],
+      [prev.pocPrice, 'Prev POC'],
+      [prev.vah, 'Prev VAH'],
+      [prev.val, 'Prev VAL'],
     ] as const) {
       hline(p, 0, L.plotW, C.muted, [2, 3], 1)
       tags.push({ p, text, bg: C.tag, fg: C.text })
@@ -385,7 +386,7 @@ export function VolumeProfileChart({
   /** Each session's whole-day profile at the current row size, parallel to sessions. */
   profiles: (Profile | null)[]
   mode: VpMode
-  /** The session shown in "Ek din". */
+  /** The session shown in "One day". */
   di: number
   tf: number
   row: number
@@ -464,9 +465,14 @@ export function VolumeProfileChart({
     if (drag) setDrag({ a: drag.a, b: slotAt(x) })
   }
   const onDown = (e: PointerEvent<HTMLCanvasElement>) => {
+    const { x, y } = point(e)
+    // A finger shows the crosshair where it lands and leaves it there; only a mouse drag makes a fixed range.
+    if (e.pointerType !== 'mouse') {
+      setHover(x < L.plotW && y < L.bodyH ? { x, y } : null)
+      return
+    }
     const s = V.slots[0]
     if (mode !== 'day' || !s) return
-    const { x, y } = point(e)
     if (x >= s.w || y > L.mainH) return
     setDrag({ a: slotAt(x), b: slotAt(x) })
     try {
@@ -491,7 +497,7 @@ export function VolumeProfileChart({
   if (hover && hover.y < L.mainH && p) {
     const k = Math.floor(Y.inv(hover.y) / p.row)
     const v = p.rows.get(k) ?? 0
-    atPrice = { lo: k * p.row, hi: (k + 1) * p.row, v, where: k === p.poc ? 'POC' : k >= p.lo && k <= p.hi ? 'value area ke andar' : 'value area ke bahar' }
+    atPrice = { lo: k * p.row, hi: (k + 1) * p.row, v, where: k === p.poc ? 'POC' : k >= p.lo && k <= p.hi ? 'inside the value area' : 'outside the value area' }
   }
 
   return (
@@ -499,9 +505,9 @@ export function VolumeProfileChart({
       <canvas
         ref={canvasRef}
         className="vp__canvas"
-        aria-label="NIFTY futures ki candles aur volume profile"
+        aria-label="NIFTY futures candles with the volume profile"
         onPointerMove={onMove}
-        onPointerLeave={() => setHover(null)}
+        onPointerLeave={(e) => (e.pointerType === 'mouse' ? setHover(null) : undefined)}
         onPointerDown={onDown}
         onPointerUp={onUp}
         onPointerCancel={() => setDrag(null)}
@@ -539,31 +545,31 @@ export function VolumeProfileChart({
               <i>
                 {price0(p.val)}–{price0(p.vah)}
               </i>{' '}
-              <span className="muted">(70% volume)</span>
+              <span className="muted">(70% of volume)</span>
               {prev && (
                 <>
                   <span className="vp__sw vp__sw--prev" />
-                  <span className="muted">Kal ke levels</span>
+                  <span className="muted">Previous day</span>
                 </>
               )}
             </div>
           )}
           <div className="vp__legend-row muted">
             <span className="vp__box vp__box--va" />
-            value area ki row
+            value-area row
             <span className="vp__box vp__box--out" />
-            bahar ki row
+            outside row
             <span className="vp__box vp__box--poc" />
-            sabse zyada volume (POC)
+            most volume (POC)
           </div>
           {atPrice && p && (
             <div className="vp__legend-row">
               <span className="muted">
-                Is price ({price0(atPrice.lo)}–{price0(atPrice.hi)}) par
+                At {price0(atPrice.lo)}–{price0(atPrice.hi)}:
               </span>{' '}
               <i>{volumeText(atPrice.v)}</i>{' '}
               <span className="muted">
-                volume · din ka {((atPrice.v / p.total) * 100).toFixed(1)}% ·{' '}
+                volume · {((atPrice.v / p.total) * 100).toFixed(1)}% of the day ·{' '}
                 {atPrice.where === 'POC' ? <b className="vp__poc-word">POC</b> : atPrice.where}
               </span>
             </div>
@@ -572,10 +578,10 @@ export function VolumeProfileChart({
       )}
       {hc && (
         <div className="vp__vol-legend" style={{ top: L.volTop + 4 }}>
-          <b>Volume (time ke hisaab se)</b> {volumeText(hc.c.v)} is candle mein
+          <b>Volume (by time)</b> {volumeText(hc.c.v)} in this candle
         </div>
       )}
-      {mode === 'day' && !fixed && !drag && V.slots[0] && <div className="vp__hint">Chart par drag karein: us samay ka &quot;fixed range&quot; profile</div>}
+      {mode === 'day' && !fixed && !drag && V.slots[0] && <div className="vp__hint">Drag across the chart for a fixed-range profile of those minutes</div>}
     </div>
   )
 }
