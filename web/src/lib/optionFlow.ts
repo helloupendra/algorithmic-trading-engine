@@ -71,12 +71,12 @@ export interface FlowSession {
 export const STRONG_SCORE = 3
 export const STRONG_VOLUME_Z = 0.5
 
-/** The four questions, in the owner's words. */
+/** The four questions. */
 export const POINT_TEXT: Record<FlowPoint, { title: string; why: string }> = {
-  volume: { title: 'Futures volume tez?', why: 'z ≥ 0.5 ho to candle ki disha ko point' },
-  fresh: { title: 'Naya paisa aaya?', why: 'chain ka OI badha aur volume normal se kam nahi' },
-  oiDelta: { title: 'OI × Δ (09:15 se)', why: 'puts zyada likhe = support = CE' },
-  volDelta: { title: 'Vol × Δ (is candle)', why: 'call side ki trading zyada = CE' },
+  volume: { title: 'Futures volume high?', why: "z ≥ 0.5 gives a point to the candle's direction" },
+  fresh: { title: 'Fresh money in?', why: "the chain's OI rose and volume is not below normal" },
+  oiDelta: { title: 'OI × Δ (since 09:15)', why: 'more puts written = support = CE' },
+  volDelta: { title: 'Vol × Δ (this candle)', why: 'more call-side trading = CE' },
 }
 
 export function sideOf(candle: FlowCandle, point: FlowPoint): 'CE' | 'PE' | null {

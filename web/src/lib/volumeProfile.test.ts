@@ -88,15 +88,15 @@ describe('readDay', () => {
       [2, 140, 141, 105, 130, 100],
     ])
     const lines = readDay(today, profile(today, 10)!, prev)
-    expect(lines[0]).toBe('Open 150.00: kal ke value area (110–140) ke upar.')
-    expect(lines[1]).toBe('09:16 par wapas kal ke value area mein aaya.')
-    expect(lines[2]).toBe('Phir doosre kinare (kal ka VAL 110) tak gaya: 09:17.')
-    expect(lines[lines.length - 1]).toMatch(/^Close 130\.00: aaj ke value area ke (andar|upar|neeche)\.$/)
+    expect(lines[0]).toBe("Opened at 150.00, above the previous day's value area (110–140).")
+    expect(lines[1]).toBe("Came back into the previous day's value area at 09:16.")
+    expect(lines[2]).toBe('Then reached the far edge (previous VAL 110) at 09:17.')
+    expect(lines[lines.length - 1]).toMatch(/^Closed at 130\.00, (inside|above|below) the day's value area\.$/)
   })
 
   it('names the time instead of the close while the day is on', () => {
     const live = session([[0, 100, 101, 99, 100.5, 10]], false)
-    expect(readDay(live, profile(live, 10)!, null)).toEqual(['Abhi (09:15) 100.50: aaj ke value area ke andar.'])
+    expect(readDay(live, profile(live, 10)!, null)).toEqual(["Now (09:15) 100.50, inside the day's value area."])
   })
 })
 

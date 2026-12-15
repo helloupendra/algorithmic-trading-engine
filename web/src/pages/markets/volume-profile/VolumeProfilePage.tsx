@@ -97,11 +97,11 @@ export function VolumeProfilePage() {
           <b>NIFTY FUT</b>
           <span>{session ? session.futureSymbol.replace('NSE:', '') : 'near month'} · NSE</span>
         </div>
-        <div className="seg" role="group" aria-label="Dikhao">
+        <div className="seg" role="group" aria-label="View">
           {(
             [
-              ['day', 'Ek din'],
-              ['all', 'Saare din'],
+              ['day', 'One day'],
+              ['all', 'All days'],
             ] as const
           ).map(([m, label]) => (
             <button key={m} type="button" className={`seg__btn${m === mode ? ' is-active' : ''}`} aria-pressed={m === mode} onClick={() => set({ view: m === 'day' ? null : m })}>
@@ -110,7 +110,7 @@ export function VolumeProfilePage() {
           ))}
         </div>
         {mode === 'day' && sessions.length > 0 && (
-          <div className="seg" role="group" aria-label="Din">
+          <div className="seg" role="group" aria-label="Day">
             {sessions.map((s, i) => (
               <button key={s.date} type="button" className={`seg__btn${i === di ? ' is-active' : ''}`} aria-pressed={i === di} onClick={() => pick(i)}>
                 {shortDay(s.date)}
@@ -126,7 +126,7 @@ export function VolumeProfilePage() {
             </button>
           ))}
         </div>
-        <div className="seg" role="group" aria-label="Row (point)">
+        <div className="seg" role="group" aria-label="Row size (points)">
           <span className="vp__seg-label">Row</span>
           {VP_ROWS.map((r) => (
             <button key={r} type="button" className={`seg__btn${r === row ? ' is-active' : ''}`} aria-pressed={r === row} onClick={() => set({ row: r === 10 ? null : String(r) })}>
@@ -136,39 +136,39 @@ export function VolumeProfilePage() {
         </div>
         {mode === 'day' && (
           <button type="button" className={`vp__toggle${showPrev ? ' is-on' : ''}`} aria-pressed={showPrev} onClick={() => set({ prev: showPrev ? '0' : null })}>
-            Kal ke levels
+            Previous day
           </button>
         )}
         <label className="vp__field">
-          <span>Tak</span>
+          <span>Up to</span>
           <input type="date" value={upto ?? today} max={today} onChange={(e) => set({ day: e.target.value && e.target.value < today ? e.target.value : null, pick: null })} />
         </label>
         {fixed && (
-          <button type="button" className="vp__fixed-chip" title="Esc bhi daba sakte hain" onClick={() => setFixed(null)}>
+          <button type="button" className="vp__fixed-chip" title="Esc clears it too" onClick={() => setFixed(null)}>
             Fixed range: {clock(fixedMinutes(fixed, tf).m0)}–{clock(fixedMinutes(fixed, tf).m1)} ✕
           </button>
         )}
-        <span className="vp__chip" title="Profile 1-minute candles se andaaza hai; koi rule test nahi hua">
-          <b>Sample</b> · andaaza, test nahi hua
+        <span className="vp__chip" title="The profile is estimated from 1-minute bars; no rule on it has been tested">
+          <b>Estimate</b> · not tested
         </span>
         <span className="vp__status">
           {data?.live ? <span className="vp__live">● Live</span> : null}
           {newest?.lastBarUtc && (
             <span className="muted">
-              · {shortDay(newest.date)} {new Date(newest.lastBarUtc).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })} tak
+              · last bar {shortDay(newest.date)} {new Date(newest.lastBarUtc).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Kolkata' })}
             </span>
           )}
         </span>
       </div>
 
-      {query.isError && <p className="vp__note">Data nahi mila: {(query.error as Error)?.message ?? 'error'}</p>}
+      {query.isError && <p className="vp__note">Could not load the data: {(query.error as Error)?.message ?? 'error'}</p>}
       {data?.reason && <p className="vp__note">{data.reason}</p>}
 
       <div className="vp__main">
-        <div className="vp__chart" tabIndex={0} onKeyDown={onKey} aria-label="Volume profile chart. ← → se din badlo, Esc se fixed range hatao.">
+        <div className="vp__chart" tabIndex={0} onKeyDown={onKey} aria-label="Volume profile chart. Left and right arrows change the day; Escape clears the fixed range.">
           <VolumeProfileChart sessions={sessions} profiles={profiles} mode={mode} di={di} tf={tf} row={row} showPrev={showPrev} fixed={fixed} onFixed={setFixed} />
-          {query.isPending && <div className="vp__empty">Load ho raha hai…</div>}
-          {data && sessions.length === 0 && <div className="vp__empty">Koi din nahi mila.</div>}
+          {query.isPending && <div className="vp__empty">Loading…</div>}
+          {data && sessions.length === 0 && <div className="vp__empty">No sessions found.</div>}
         </div>
         <aside className="vp__side">
           {mode === 'all' ? (
@@ -204,13 +204,13 @@ function OneDay({
     <>
       <h2>
         {dayLabel(session.date)} · volume profile
-        {!session.complete && n > 0 && <span className="muted vp__h2-sub"> ({clock(session.minutes[n - 1])} tak)</span>}
+        {!session.complete && n > 0 && <span className="muted vp__h2-sub"> (to {clock(session.minutes[n - 1])})</span>}
       </h2>
       <div className="vp__px">
         {price2(last)}
         <small className={change >= 0 ? 'up' : 'down'}>
           {change >= 0 ? '+' : ''}
-          {price2(change)} open se
+          {price2(change)} from the open
         </small>
       </div>
       <div className="vp__card">
@@ -219,14 +219,14 @@ function OneDay({
             <tr>
               <th />
               <th>Futures</th>
-              <th title="Futures ke daam minus premium">Index</th>
+              <th title="Futures level minus the day's premium">Index</th>
             </tr>
           </thead>
           <tbody>
             <tr>
               <td className="n">
                 <span className="vp__sw vp__sw--poc" />
-                POC<span className="why">sabse zyada volume</span>
+                POC<span className="why">price with the most volume</span>
               </td>
               <td>{price0(p.pocPrice)}</td>
               <td>{index(p.pocPrice)}</td>
@@ -234,7 +234,7 @@ function OneDay({
             <tr>
               <td className="n">
                 <span className="vp__sw vp__sw--va" />
-                VAH<span className="why">value area ka upar ka kinara</span>
+                VAH<span className="why">top of the value area</span>
               </td>
               <td>{price0(p.vah)}</td>
               <td>{index(p.vah)}</td>
@@ -242,7 +242,7 @@ function OneDay({
             <tr>
               <td className="n">
                 <span className="vp__sw vp__sw--va" />
-                VAL<span className="why">value area ka neeche ka kinara</span>
+                VAL<span className="why">bottom of the value area</span>
               </td>
               <td>{price0(p.val)}</td>
               <td>{index(p.val)}</td>
@@ -250,21 +250,23 @@ function OneDay({
           </tbody>
         </table>
         <p className="vp__small">
-          Din ka volume {volumeText(p.total)} · value area {price0(p.vah - p.val)} point chauda
-          {session.basis != null && ` · futures index se ${price0(session.basis)} point ${session.basis >= 0 ? 'upar (premium)' : 'neeche (discount)'}, isliye index wale daam alag`}.
+          Day volume {volumeText(p.total)} · value area {price0(p.vah - p.val)} points wide
+          {session.basis != null &&
+            ` · the future trades ${price0(Math.abs(session.basis))} points ${session.basis >= 0 ? 'above' : 'below'} the index (${session.basis >= 0 ? 'premium' : 'discount'}), so the index levels differ`}
+          .
         </p>
       </div>
       {prev && prevSession && (
         <>
-          <h3>Kal ({dayLabel(prevSession.date)}) ke levels</h3>
+          <h3>Previous day ({dayLabel(prevSession.date)})</h3>
           <div className="vp__card">
             <table className="vp__levels">
               <tbody>
                 {(
                   [
-                    ['Kal POC', prev.pocPrice],
-                    ['Kal VAH', prev.vah],
-                    ['Kal VAL', prev.val],
+                    ['POC', prev.pocPrice],
+                    ['VAH', prev.vah],
+                    ['VAL', prev.val],
                   ] as const
                 ).map(([name, v]) => (
                   <tr key={name}>
@@ -280,7 +282,7 @@ function OneDay({
           </div>
         </>
       )}
-      <h3>Is din kya hua (sirf tathya)</h3>
+      <h3>What happened (facts only)</h3>
       <div className="vp__card">
         <ul className="vp__say">
           {readDay(session, p, prev).map((s) => (
@@ -324,18 +326,18 @@ function OneDay({
 function AllDays({ sessions, profiles, row, onPick }: { sessions: VpSession[]; profiles: (Profile | null)[]; row: number; onPick: (i: number) => void }) {
   return (
     <>
-      <h2>Saare din · har din ka apna profile</h2>
+      <h2>All days · each with its own profile</h2>
       <p className="vp__small">
-        Row: {row} point. Open = din ka open kal ke value area ke upar, andar ya neeche. Kisi din par click karein to woh din bada khulega.
+        Rows of {row} points. Open: where the day opened against the previous day's value area. Click a day to open it.
       </p>
       <table className="vp__days">
         <thead>
           <tr>
-            <th>Din</th>
+            <th>Day</th>
             <th>POC</th>
             <th>VAL–VAH</th>
-            <th>Chaudai</th>
-            <th title="Din ka open, kal ke value area ke mukable">Open</th>
+            <th>Width</th>
+            <th title="Where the day opened against the previous day's value area">Open</th>
           </tr>
         </thead>
         <tbody>
@@ -356,11 +358,11 @@ function AllDays({ sessions, profiles, row, onPick }: { sessions: VpSession[]; p
                   {!q || open == null ? (
                     <span className="muted">–</span>
                   ) : open > q.vah ? (
-                    <span className="vp__pill vp__pill--up">upar</span>
+                    <span className="vp__pill vp__pill--up">above</span>
                   ) : open < q.val ? (
-                    <span className="vp__pill vp__pill--down">neeche</span>
+                    <span className="vp__pill vp__pill--down">below</span>
                   ) : (
-                    <span className="vp__pill">andar</span>
+                    <span className="vp__pill">inside</span>
                   )}
                 </td>
               </tr>
@@ -375,27 +377,29 @@ function AllDays({ sessions, profiles, row, onPick }: { sessions: VpSession[]; p
 function HowTo({ asOf }: { asOf: VpSession | undefined }) {
   return (
     <>
-      <h3>Kaise padhein</h3>
+      <h3>How to read it</h3>
       <div className="vp__card">
         <dl className="vp__how">
           <dt>POC</dt>
-          <dd>Jis daam par sabse zyada maal bika. Price aksar yahan wapas khinchta hai.</dd>
+          <dd>The price where the most volume traded. Price often gets pulled back to it.</dd>
           <dt>VAH / VAL</dt>
-          <dd>Din ke 70% volume wali range ke kinare. Andar = market daam ko &quot;theek&quot; maan raha hai.</dd>
-          <dt>Moti row</dt>
-          <dd>Wahan price ruk-ruk kar chalta hai (support / resistance jaisa).</dd>
-          <dt>Patli row</dt>
-          <dd>Wahan se price tezi se nikal jaata hai.</dd>
-          <dt>Kal ke levels</dt>
-          <dd>Aaj ka open kal ke value area ke upar, andar ya neeche, din ka mizaaj batata hai. Yeh aam padhai hai, hamare data par test nahi hui.</dd>
+          <dd>The edges of the range that holds 70% of the day&apos;s volume. Inside it, the market treats the price as fair.</dd>
+          <dt>Thick row</dt>
+          <dd>Price spent time there (acts like support or resistance).</dd>
+          <dt>Thin row</dt>
+          <dd>Price moved through quickly.</dd>
+          <dt>Previous day</dt>
+          <dd>
+            Opening above, inside or below the previous day&apos;s value area hints at the day&apos;s tone. This is the common reading; it has not been tested on our data.
+          </dd>
           <dt>Mouse</dt>
-          <dd>Chart par drag = us samay ka fixed range profile (Esc se hatao). Chart par click ke baad ← → se din badlo.</dd>
+          <dd>Drag across the chart for a fixed-range profile (Esc clears it). After clicking the chart, the left and right arrows change the day. On a phone, tap to see a price.</dd>
         </dl>
       </div>
       <p className="vp__small">
-        Data: desk ke NIFTY near-month future ke 1-minute bars, 09:15–15:29. Har minute ka volume uski high–low ki rows mein barabar baanta gaya hai; asli profile har tick
-        se banta hai, isliye yeh andaaza hai. NIFTY index ka apna volume nahi hota, isliye futures.
-        {asOf && ` Data ${dayLabel(asOf.date)}${asOf.complete ? '' : `, ${clock(asOf.minutes[asOf.minutes.length - 1] ?? 0)}`} tak.`}
+        Data: the desk&apos;s one-minute bars of the NIFTY near-month future, 09:15–15:29. Each minute&apos;s volume is spread evenly over the rows its high–low
+        touches; a true profile is built from every tick, so this is an estimate. The NIFTY index has no volume of its own, hence the future.
+        {asOf && ` Data up to ${dayLabel(asOf.date)}${asOf.complete ? '' : `, ${clock(asOf.minutes[asOf.minutes.length - 1] ?? 0)}`}.`}
       </p>
     </>
   )

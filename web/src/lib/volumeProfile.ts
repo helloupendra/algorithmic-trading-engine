@@ -160,13 +160,13 @@ export function fixedMinutes(r: FixedRange, tf: number): { a: number; b: number;
   return { a, b, m0: a * tf, m1: Math.min((b + 1) * tf, SESSION_MINUTES) }
 }
 
-export type Side = 'upar' | 'andar' | 'neeche'
-export const sideOf = (p: number, pr: Profile): Side => (p > pr.vah ? 'upar' : p < pr.val ? 'neeche' : 'andar')
+export type Side = 'above' | 'inside' | 'below'
+export const sideOf = (p: number, pr: Profile): Side => (p > pr.vah ? 'above' : p < pr.val ? 'below' : 'inside')
 
 /**
- * What happened on a day, against the day before's value
- * area: where it opened, when it came back in, whether it reached the far edge,
- * where the POC moved, and where it closed. Facts only; no rule.
+ * What happened on a day, against the day before's value area: where it
+ * opened, when it came back in, whether it reached the far edge, where the
+ * POC moved, and where it closed. Facts only; no rule.
  */
 export function readDay(today: VpSession, p: Profile, prev: Profile | null): string[] {
   const out: string[] = []
@@ -176,41 +176,41 @@ export function readDay(today: VpSession, p: Profile, prev: Profile | null): str
   const last = today.close[n - 1]
   if (prev) {
     const where = sideOf(open, prev)
-    out.push(`Open ${price2(open)}: kal ke value area (${price0(prev.val)}–${price0(prev.vah)}) ke ${where}.`)
-    if (where !== 'andar') {
-      const back = today.minutes.findIndex((_, j) => (where === 'upar' ? today.low[j] <= prev.vah : today.high[j] >= prev.val))
-      if (back < 0) out.push(`Poore din kal ke value area ke ${where} hi raha (wapas nahi aaya).`)
+    out.push(`Opened at ${price2(open)}, ${where} the previous day's value area (${price0(prev.val)}–${price0(prev.vah)}).`)
+    if (where !== 'inside') {
+      const back = today.minutes.findIndex((_, j) => (where === 'above' ? today.low[j] <= prev.vah : today.high[j] >= prev.val))
+      if (back < 0) out.push(`Stayed ${where} the previous day's value area all day.`)
       else {
-        out.push(`${clock(today.minutes[back])} par wapas kal ke value area mein aaya.`)
+        out.push(`Came back into the previous day's value area at ${clock(today.minutes[back])}.`)
         let far = -1
         for (let j = back; j < n; j++)
-          if (where === 'upar' ? today.low[j] <= prev.val : today.high[j] >= prev.vah) {
+          if (where === 'above' ? today.low[j] <= prev.val : today.high[j] >= prev.vah) {
             far = j
             break
           }
-        const edge = where === 'upar' ? `VAL ${price0(prev.val)}` : `VAH ${price0(prev.vah)}`
-        out.push(far >= 0 ? `Phir doosre kinare (kal ka ${edge}) tak gaya: ${clock(today.minutes[far])}.` : `Doosre kinare (kal ka ${edge}) tak nahi gaya.`)
+        const edge = where === 'above' ? `VAL ${price0(prev.val)}` : `VAH ${price0(prev.vah)}`
+        out.push(far >= 0 ? `Then reached the far edge (previous ${edge}) at ${clock(today.minutes[far])}.` : `Did not reach the far edge (previous ${edge}).`)
       }
     } else {
       const hiOut = Math.max(...today.high) > prev.vah
       const loOut = Math.min(...today.low) < prev.val
       out.push(
         hiOut && loOut
-          ? 'Din mein kal ke VAH ke upar aur VAL ke neeche, dono taraf gaya.'
+          ? "Went both above the previous VAH and below the previous VAL."
           : hiOut
-            ? 'Din mein kal ke VAH ke upar gaya.'
+            ? 'Went above the previous VAH.'
             : loOut
-              ? 'Din mein kal ke VAL ke neeche gaya.'
-              : 'Poora din kal ke value area ke andar raha.',
+              ? 'Went below the previous VAL.'
+              : "Stayed inside the previous day's value area all day.",
       )
     }
     const mv = p.pocPrice - prev.pocPrice
     out.push(
-      `POC kal ${price0(prev.pocPrice)} tha, aaj ${price0(p.pocPrice)}: ${
-        Math.abs(mv) < p.row ? 'wahi' : mv > 0 ? `${price0(mv)} point upar khiska` : `${price0(-mv)} point neeche khiska`
+      `POC ${price0(prev.pocPrice)} the previous day, ${price0(p.pocPrice)} now: ${
+        Math.abs(mv) < p.row ? 'about the same' : mv > 0 ? `${price0(mv)} points higher` : `${price0(-mv)} points lower`
       }.`,
     )
   }
-  out.push(`${today.complete ? 'Close' : `Abhi (${clock(today.minutes[n - 1])})`} ${price2(last)}: aaj ke value area ke ${sideOf(last, p)}.`)
+  out.push(`${today.complete ? 'Closed at' : `Now (${clock(today.minutes[n - 1])})`} ${price2(last)}, ${sideOf(last, p)} the day's value area.`)
   return out
 }
