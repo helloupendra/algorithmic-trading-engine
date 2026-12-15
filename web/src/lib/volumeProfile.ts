@@ -1,0 +1,216 @@
+/**
+ * The volume profile page's arithmetic: candles from a session's one-minute
+ * futures bars, the profile (volume at price) with its POC and value area, and
+ * the plain facts of a day against the one before. Pure, so it is tested.
+ */
+
+/** One session of the near-month future (GET /api/OptionChain/volume-profile). */
+export interface VpSession {
+  date: string
+  futureSymbol: string
+  complete: boolean
+  basis: number | null
+  lastBarUtc: string | null
+  /** Minutes from 09:15 IST, one per recorded bar; the arrays below are parallel. */
+  minutes: number[]
+  open: number[]
+  high: number[]
+  low: number[]
+  close: number[]
+  volume: number[]
+}
+
+export interface VpResponse {
+  underlying: string
+  throughDate: string
+  serverUtc: string
+  live: boolean
+  reason: string | null
+  sessions: VpSession[]
+}
+
+export type VpTimeframe = 1 | 5 | 15
+export const VP_TIMEFRAMES: VpTimeframe[] = [1, 5, 15]
+export type VpRow = 5 | 10 | 20
+export const VP_ROWS: VpRow[] = [5, 10, 20]
+export const SESSION_MINUTES = 375
+/** The share of the day's volume the value area holds. */
+export const VALUE_AREA = 0.7
+
+export interface VpCandle {
+  /** Slot in the session (minute / timeframe). */
+  k: number
+  m0: number
+  o: number
+  h: number
+  l: number
+  c: number
+  v: number
+}
+
+export function candles(s: VpSession, tf: number): VpCandle[] {
+  const out: VpCandle[] = []
+  for (let i = 0; i < s.minutes.length; i++) {
+    const k = Math.floor(s.minutes[i] / tf)
+    let c = out[out.length - 1]
+    if (!c || c.k !== k) {
+      c = { k, m0: k * tf, o: s.open[i], h: s.high[i], l: s.low[i], c: s.close[i], v: 0 }
+      out.push(c)
+    }
+    c.h = Math.max(c.h, s.high[i])
+    c.l = Math.min(c.l, s.low[i])
+    c.c = s.close[i]
+    c.v += s.volume[i]
+  }
+  return out
+}
+
+export interface Profile {
+  row: number
+  /** Volume per row; row k covers prices [k·row, (k+1)·row). */
+  rows: Map<number, number>
+  total: number
+  kmin: number
+  kmax: number
+  poc: number
+  /** The value area runs over rows lo..hi. */
+  lo: number
+  hi: number
+  max: number
+  pocPrice: number
+  vah: number
+  val: number
+}
+
+/**
+ * Each one-minute bar's volume spread evenly over the rows its high–low
+ * touches (an estimate: a true profile is built from ticks). The POC is the
+ * fullest row (on a tie, the one nearer the middle of the range). The value
+ * area grows from the POC, each step taking the next two rows above or the
+ * next two below, whichever pair holds more, until it holds 70% of the volume.
+ */
+export function profile(s: VpSession, row: number, m0 = 0, m1 = Infinity): Profile | null {
+  const rows = new Map<number, number>()
+  let total = 0
+  let kmin = Infinity
+  let kmax = -Infinity
+  for (let i = 0; i < s.minutes.length; i++) {
+    if (s.minutes[i] < m0 || s.minutes[i] >= m1 || s.volume[i] <= 0) continue
+    const a = Math.floor(s.low[i] / row)
+    const b = Math.floor(s.high[i] / row)
+    const n = b - a + 1
+    for (let k = a; k <= b; k++) rows.set(k, (rows.get(k) ?? 0) + s.volume[i] / n)
+    total += s.volume[i]
+    kmin = Math.min(kmin, a)
+    kmax = Math.max(kmax, b)
+  }
+  if (!total) return null
+  const v = (k: number) => rows.get(k) ?? 0
+  const mid = (kmin + kmax) / 2
+  let poc = kmin
+  for (let k = kmin; k <= kmax; k++) if (v(k) > v(poc) || (v(k) === v(poc) && Math.abs(k - mid) < Math.abs(poc - mid))) poc = k
+  let lo = poc
+  let hi = poc
+  let acc = v(poc)
+  while (acc < VALUE_AREA * total && (lo > kmin || hi < kmax)) {
+    const up = hi < kmax ? v(hi + 1) + (hi + 1 < kmax ? v(hi + 2) : 0) : -1
+    const dn = lo > kmin ? v(lo - 1) + (lo - 1 > kmin ? v(lo - 2) : 0) : -1
+    if (up >= dn) for (let j = Math.min(2, kmax - hi); j > 0; j--) acc += v(++hi)
+    else for (let j = Math.min(2, lo - kmin); j > 0; j--) acc += v(--lo)
+  }
+  let max = 0
+  for (const x of rows.values()) max = Math.max(max, x)
+  return { row, rows, total, kmin, kmax, poc, lo, hi, max, pocPrice: (poc + 0.5) * row, vah: (hi + 1) * row, val: lo * row }
+}
+
+// ---- words and numbers ----
+
+export const price0 = (v: number) => Math.round(v).toLocaleString('en-IN')
+export const price2 = (v: number) => v.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+export function volumeText(v: number): string {
+  if (v >= 1e7) return `${(v / 1e7).toFixed(2)} Cr`
+  if (v >= 1e5) return `${(v / 1e5).toFixed(1)} L`
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}K`
+  return String(Math.round(v))
+}
+/** IST clock of a session minute (0 = 09:15). */
+export function clock(minute: number): string {
+  const t = 9 * 60 + 15 + minute
+  return `${String(Math.floor(t / 60)).padStart(2, '0')}:${String(t % 60).padStart(2, '0')}`
+}
+/** "Mon 14 Dec" from "2026-12-14". */
+export function dayLabel(date: string): string {
+  return new Date(`${date}T12:00:00Z`)
+    .toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', timeZone: 'UTC' })
+    .replace(',', '')
+}
+/** "14 Dec" from "2026-12-14". */
+export function shortDay(date: string): string {
+  return new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', timeZone: 'UTC' })
+}
+
+/** A dragged range of candle slots at timeframe tf, as session minutes [m0, m1). */
+export interface FixedRange {
+  a: number
+  b: number
+}
+export function fixedMinutes(r: FixedRange, tf: number): { a: number; b: number; m0: number; m1: number } {
+  const a = Math.min(r.a, r.b)
+  const b = Math.max(r.a, r.b)
+  return { a, b, m0: a * tf, m1: Math.min((b + 1) * tf, SESSION_MINUTES) }
+}
+
+export type Side = 'upar' | 'andar' | 'neeche'
+export const sideOf = (p: number, pr: Profile): Side => (p > pr.vah ? 'upar' : p < pr.val ? 'neeche' : 'andar')
+
+/**
+ * What happened on a day, against the day before's value
+ * area: where it opened, when it came back in, whether it reached the far edge,
+ * where the POC moved, and where it closed. Facts only; no rule.
+ */
+export function readDay(today: VpSession, p: Profile, prev: Profile | null): string[] {
+  const out: string[] = []
+  const n = today.minutes.length
+  if (!n) return out
+  const open = today.open[0]
+  const last = today.close[n - 1]
+  if (prev) {
+    const where = sideOf(open, prev)
+    out.push(`Open ${price2(open)}: kal ke value area (${price0(prev.val)}–${price0(prev.vah)}) ke ${where}.`)
+    if (where !== 'andar') {
+      const back = today.minutes.findIndex((_, j) => (where === 'upar' ? today.low[j] <= prev.vah : today.high[j] >= prev.val))
+      if (back < 0) out.push(`Poore din kal ke value area ke ${where} hi raha (wapas nahi aaya).`)
+      else {
+        out.push(`${clock(today.minutes[back])} par wapas kal ke value area mein aaya.`)
+        let far = -1
+        for (let j = back; j < n; j++)
+          if (where === 'upar' ? today.low[j] <= prev.val : today.high[j] >= prev.vah) {
+            far = j
+            break
+          }
+        const edge = where === 'upar' ? `VAL ${price0(prev.val)}` : `VAH ${price0(prev.vah)}`
+        out.push(far >= 0 ? `Phir doosre kinare (kal ka ${edge}) tak gaya: ${clock(today.minutes[far])}.` : `Doosre kinare (kal ka ${edge}) tak nahi gaya.`)
+      }
+    } else {
+      const hiOut = Math.max(...today.high) > prev.vah
+      const loOut = Math.min(...today.low) < prev.val
+      out.push(
+        hiOut && loOut
+          ? 'Din mein kal ke VAH ke upar aur VAL ke neeche, dono taraf gaya.'
+          : hiOut
+            ? 'Din mein kal ke VAH ke upar gaya.'
+            : loOut
+              ? 'Din mein kal ke VAL ke neeche gaya.'
+              : 'Poora din kal ke value area ke andar raha.',
+      )
+    }
+    const mv = p.pocPrice - prev.pocPrice
+    out.push(
+      `POC kal ${price0(prev.pocPrice)} tha, aaj ${price0(p.pocPrice)}: ${
+        Math.abs(mv) < p.row ? 'wahi' : mv > 0 ? `${price0(mv)} point upar khiska` : `${price0(-mv)} point neeche khiska`
+      }.`,
+    )
+  }
+  out.push(`${today.complete ? 'Close' : `Abhi (${clock(today.minutes[n - 1])})`} ${price2(last)}: aaj ke value area ke ${sideOf(last, p)}.`)
+  return out
+}

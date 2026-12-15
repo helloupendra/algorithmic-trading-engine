@@ -14,6 +14,7 @@
 
 import { keepPreviousData, replaceEqualDeep, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FlowSession, FlowTimeframe } from './optionFlow'
+import type { VpResponse } from './volumeProfile'
 import type { InfiniteData, UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
@@ -2375,6 +2376,21 @@ export function useOptionFlow(underlying: string, day: string | null, tf: FlowTi
     },
     enabled: Boolean(underlying),
     refetchInterval: (query: { state: { data?: FlowSession } }) => (query.state.data?.live ? 15_000 : false),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** The near future's one-minute bars over the last few sessions, for the volume profile page. */
+export function useVolumeProfile(underlying: string, day: string | null, sessions: number) {
+  return useQuery({
+    queryKey: ['volumeProfile', underlying, day ?? 'today', sessions] as const,
+    queryFn: () => {
+      const params = new URLSearchParams({ underlying, sessions: String(sessions) })
+      if (day) params.set('day', day)
+      return api.get<VpResponse>(`/api/OptionChain/volume-profile?${params}`)
+    },
+    enabled: Boolean(underlying),
+    refetchInterval: (query: { state: { data?: VpResponse } }) => (query.state.data?.live ? 15_000 : false),
     placeholderData: keepPreviousData,
   })
 }

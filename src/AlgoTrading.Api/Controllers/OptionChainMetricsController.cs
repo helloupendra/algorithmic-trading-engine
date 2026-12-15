@@ -130,6 +130,31 @@ public class OptionChainMetricsController : ControllerBase
         return Ok(await flow.GetAsync(underlying, day, timeframe, cancellationToken));
     }
 
+    /// <summary>
+    /// The volume profile page's sessions: the busiest near-month future's
+    /// one-minute bars over the last <paramref name="sessions"/> sessions up to
+    /// <paramref name="day"/>, with each day's premium over the index. The page
+    /// builds the profile from them. Admins only while it is a sample.
+    /// </summary>
+    /// <param name="day">The last IST session; omitted, today.</param>
+    /// <param name="sessions">1 to 10 (default 6).</param>
+    [HttpGet("volume-profile")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<ActionResult<VolumeProfileResponse>> GetVolumeProfile(
+        [FromServices] VolumeProfileReader profile,
+        [FromQuery] string underlying,
+        [FromQuery] DateOnly? day,
+        [FromQuery] int? sessions,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(underlying))
+            return BadRequest(new { message = "underlying is required." });
+        if (InFuture(day)) return BadRequest(new { message = "day is in the future; nothing has been recorded for it." });
+        if (sessions is < 1 or > VolumeProfileMath.MaxSessions)
+            return BadRequest(new { message = $"sessions must be 1 to {VolumeProfileMath.MaxSessions}." });
+        return Ok(await profile.GetAsync(underlying, day, sessions, cancellationToken));
+    }
+
     /// <summary>How far the chain-minutes table has been filled, live and by the backfill.</summary>
     [HttpGet("metrics/status")]
     public ActionResult<ChainMetricsStatusResponse> GetStatus([FromServices] OptionChainMetricsState state)
