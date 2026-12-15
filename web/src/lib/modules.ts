@@ -190,6 +190,22 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         ],
       },
       {
+        // NIFTY candle by candle with the option chain and the future under
+        // each candle, a sample four-point score and the delta-0.6 strike.
+        // Admin-only while the score is untested.
+        key: 'flow',
+        label: 'Flow chart',
+        home: '/markets/flow',
+        requires: 'admin',
+        pages: [
+          {
+            label: 'Flow chart',
+            to: '/markets/flow',
+            keywords: ['oi', 'open interest', 'delta', 'walls', 'score', 'strike', 'futures volume', 'nifty'],
+          },
+        ],
+      },
+      {
         key: 'chain',
         label: 'Option chain',
         home: '/markets/chain',

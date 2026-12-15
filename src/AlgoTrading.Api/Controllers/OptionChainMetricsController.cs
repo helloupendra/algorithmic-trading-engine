@@ -104,6 +104,32 @@ public class OptionChainMetricsController : ControllerBase
         return Ok(await _reader.GetGapsAsync(underlying, day, cancellationToken));
     }
 
+    /// <summary>
+    /// The flow chart's session: the index in candles of <paramref name="tf"/> minutes,
+    /// each with the near-month future's volume and its z-score, the chain's open
+    /// interest and volume weighted by delta, the change in its open interest, the
+    /// walls, and the sample four-point score. Admins only while the score is untested.
+    /// </summary>
+    /// <param name="day">The IST session; omitted, today.</param>
+    /// <param name="tf">1, 5 or 15 (default 5).</param>
+    [HttpGet("flow")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<ActionResult<OptionFlowResponse>> GetFlow(
+        [FromServices] OptionFlowReader flow,
+        [FromQuery] string underlying,
+        [FromQuery] DateOnly? day,
+        [FromQuery] int? tf,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(underlying))
+            return BadRequest(new { message = "underlying is required." });
+        if (InFuture(day)) return BadRequest(new { message = "day is in the future; nothing has been recorded for it." });
+        int timeframe = tf ?? 5;
+        if (!OptionFlowMath.Timeframes.Contains(timeframe))
+            return BadRequest(new { message = "tf must be 1, 5 or 15." });
+        return Ok(await flow.GetAsync(underlying, day, timeframe, cancellationToken));
+    }
+
     /// <summary>How far the chain-minutes table has been filled, live and by the backfill.</summary>
     [HttpGet("metrics/status")]
     public ActionResult<ChainMetricsStatusResponse> GetStatus([FromServices] OptionChainMetricsState state)

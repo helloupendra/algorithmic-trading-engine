@@ -13,6 +13,7 @@
  */
 
 import { keepPreviousData, replaceEqualDeep, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { FlowSession, FlowTimeframe } from './optionFlow'
 import type { InfiniteData, UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
@@ -2355,6 +2356,25 @@ export function useOptionChainView(underlying: string, expiry?: string, asOfUtc?
   return useQuery({
     ...chainViewQuery(underlying, expiry, asOfUtc),
     refetchInterval: (query) => (asOfUtc ? false : query.state.data?.header?.marketOpen ? 3_000 : 60_000),
+    placeholderData: keepPreviousData,
+  })
+}
+
+/**
+ * The flow chart's session (admin only): the index in candles with the chain
+ * and the future under each. Polled every 15 s while the session is open; a
+ * finished day is asked once.
+ */
+export function useOptionFlow(underlying: string, day: string | null, tf: FlowTimeframe) {
+  return useQuery({
+    queryKey: ['optionFlow', underlying, day ?? 'today', tf] as const,
+    queryFn: () => {
+      const params = new URLSearchParams({ underlying, tf: String(tf) })
+      if (day) params.set('day', day)
+      return api.get<FlowSession>(`/api/OptionChain/flow?${params}`)
+    },
+    enabled: Boolean(underlying),
+    refetchInterval: (query: { state: { data?: FlowSession } }) => (query.state.data?.live ? 15_000 : false),
     placeholderData: keepPreviousData,
   })
 }

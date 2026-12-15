@@ -260,6 +260,8 @@ public static class DependencyInjection
         // from the recorded days a little at a time outside market hours.
         services.AddScoped<Services.ChainMetrics.OptionChainMinuteWriter>();
         services.AddScoped<Services.ChainMetrics.ChainMetricsReader>();
+        // The flow chart: the index candle by candle with the chain and the future beneath it.
+        services.AddScoped<Services.ChainMetrics.OptionFlowReader>();
         services.AddSingleton<Services.ChainMetrics.OptionChainMetricsState>();
         services.AddHostedService<Services.ChainMetrics.OptionChainMetricsService>();
 
