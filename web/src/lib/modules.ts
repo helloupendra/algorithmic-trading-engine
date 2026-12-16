@@ -206,6 +206,23 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         ],
       },
       {
+        // One chart for any symbol with every indicator we have (moving
+        // averages to SMC, the volume profile and the chain), and a strategy's
+        // buys, exits and the scene behind each. Admin-only: it reads the
+        // admin-only flow and volume-profile endpoints and every user's runs.
+        key: 'workspace',
+        label: 'Chart workspace',
+        home: '/markets/workspace',
+        requires: 'admin',
+        pages: [
+          {
+            label: 'Chart workspace',
+            to: '/markets/workspace',
+            keywords: ['chart', 'indicators', 'smc', 'volume profile', 'vwap', 'ema', 'opener', 'strategy', 'buys', 'exits', 'scene', 'walls', 'pcr'],
+          },
+        ],
+      },
+      {
         // The near-month NIFTY future's volume profile (POC, value area) per
         // day, from its one-minute bars. Admin-only: an estimate, untested.
         key: 'volume-profile',
