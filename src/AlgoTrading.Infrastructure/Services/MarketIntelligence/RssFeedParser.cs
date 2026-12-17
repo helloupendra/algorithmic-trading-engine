@@ -44,11 +44,25 @@ public static partial class RssFeedParser
 
     public static IReadOnlyList<FeedItem> Parse(string xml, TimeSpan zoneIfUnstated)
     {
-        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
-
         // RBI's feed starts with a byte-order mark, which survives decoding as a character.
-        using var reader = XmlReader.Create(new StringReader(xml.TrimStart('\uFEFF', ' ', '\t', '\r', '\n')), settings);
-        var document = XDocument.Load(reader);
+        string text = xml.TrimStart('\uFEFF', ' ', '\t', '\r', '\n');
+
+        XDocument document;
+        try
+        {
+            document = Load(text);
+        }
+        catch (XmlException)
+        {
+            // Business Standard now and then publishes a headline with a bare
+            // "&" ("M&M") outside CDATA, and one such item makes the whole
+            // feed invalid XML: every headline in it was lost until that item
+            // scrolled off. Escape what cannot start an XML entity and read it
+            // once more; a feed broken in any other way still throws.
+            string repaired = StrayAmpersandOutsideCdata().Replace(text, m => m.Groups["cdata"].Success ? m.Value : "&amp;");
+            if (repaired == text) throw;
+            document = Load(repaired);
+        }
 
         var items = new List<FeedItem>();
         foreach (var item in document.Descendants().Where(e => e.Name.LocalName is "item" or "entry"))
@@ -141,6 +155,13 @@ public static partial class RssFeedParser
     public static string Sha256Hex(string text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 
+    private static XDocument Load(string xml)
+    {
+        var settings = new XmlReaderSettings { DtdProcessing = DtdProcessing.Ignore, XmlResolver = null };
+        using var reader = XmlReader.Create(new StringReader(xml), settings);
+        return XDocument.Load(reader);
+    }
+
     /// <summary>Tags removed, entities decoded (twice-encoded ones too), whitespace collapsed.</summary>
     public static string Clean(string? value)
     {
@@ -190,6 +211,13 @@ public static partial class RssFeedParser
 
     [GeneratedRegex("<[^>]+>")]
     private static partial Regex Tag();
+
+    // A CDATA section (kept as it is: "&" is legal there, and a link inside it
+    // must not change), or an "&" that does not start one of XML's five named
+    // entities or a character reference. An HTML name such as &nbsp; counts as
+    // stray: XML does not know it, and Clean decodes it once it is text.
+    [GeneratedRegex(@"(?<cdata><!\[CDATA\[.*?\]\]>)|&(?!(?:amp|lt|gt|quot|apos|#[0-9]+|#x[0-9A-Fa-f]+);)", RegexOptions.Singleline)]
+    private static partial Regex StrayAmpersandOutsideCdata();
 
     [GeneratedRegex(@"\s+")]
     private static partial Regex Whitespace();

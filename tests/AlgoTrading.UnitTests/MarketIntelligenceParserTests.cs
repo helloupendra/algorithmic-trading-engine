@@ -122,6 +122,51 @@ public class MarketIntelligenceParserTests
     }
 
     [Fact]
+    public void A_bare_ampersand_in_one_headline_does_not_cost_the_whole_feed()
+    {
+        // Business Standard's markets feed, Dec 2026: one title with a raw "&"
+        // outside CDATA made the feed invalid XML and every headline was lost.
+        const string feed = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <rss version="2.0"><channel>
+            <item><title>M&M shares jump 4% &nbsp;on SUV sales</title>
+              <link><![CDATA[https://example.com/m-and-m?from=rss&id=7]]></link>
+              <description><![CDATA[Autos & banks lead; <b>Nifty</b> up]]></description>
+              <pubDate>Wed, 16 Dec 2026 14:12:00 +0530</pubDate></item>
+            <item><title>Tata Motors &amp; Ashok Leyland gain</title><link>https://example.com/tata?a=1&amp;b=2</link></item>
+            </channel></rss>
+            """;
+
+        var items = RssFeedParser.Parse(feed, Ist);
+
+        Assert.Equal(2, items.Count);
+        Assert.Equal("M&M shares jump 4% on SUV sales", items[0].Title);
+        Assert.Equal("https://example.com/m-and-m?from=rss&id=7", items[0].Link);
+        Assert.Equal("Autos & banks lead; Nifty up", items[0].Summary);
+        Assert.Equal(new DateTime(2026, 12, 16, 8, 42, 0, DateTimeKind.Utc), items[0].PublishedUtc);
+        Assert.Equal("Tata Motors & Ashok Leyland gain", items[1].Title);
+        Assert.Equal("https://example.com/tata?a=1&b=2", items[1].Link);
+    }
+
+    [Fact]
+    public void An_entity_from_a_doctype_is_still_never_resolved_when_the_feed_is_repaired()
+    {
+        const string hostile = """
+            <?xml version="1.0"?>
+            <!DOCTYPE rss [<!ENTITY secret SYSTEM "file:///etc/passwd">]>
+            <rss version="2.0"><channel><item><title>&secret;</title><link>https://example.com/a</link></item></channel></rss>
+            """;
+
+        var item = Assert.Single(RssFeedParser.Parse(hostile, Ist));
+        Assert.Equal("&secret;", item.Title);
+    }
+
+    [Fact]
+    public void A_feed_broken_in_another_way_is_still_unreadable() =>
+        Assert.ThrowsAny<System.Xml.XmlException>(() =>
+            RssFeedParser.Parse("<rss><channel><item><title>A & B</title></channel></rss>", Ist));
+
+    [Fact]
     public void Click_tracking_on_a_link_does_not_make_a_second_headline()
     {
         var bbc = RssFeedParser.Parse(Fixture("rss_bbc_business.xml"), TimeSpan.Zero);
