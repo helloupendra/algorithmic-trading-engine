@@ -118,19 +118,45 @@ public static class ConsoleSite
     public static bool IsHashedAsset(string path) => HashedAsset.IsMatch(path);
 
     /// <summary>
+    /// The cache header of a file kept under a fixed name: a day fresh, then for a week more the cached copy is used at
+    /// once while the browser fetches the new one behind it, so a change still shows within a day.
+    /// </summary>
+    public const string StableCache = "public, max-age=86400, stale-while-revalidate=604800";
+
+    /// <summary>The one script every page waits on before it paints. It is not built, so its name carries no hash.</summary>
+    public const string ThemeBootScript = "/theme-boot.js";
+
+    private static readonly HashSet<string> StableExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".woff2", ".woff", ".ttf", ".webp", ".png", ".jpg", ".jpeg", ".gif", ".avif", ".svg", ".ico",
+    };
+
+    /// <summary>
+    /// True for a font, a picture or the theme script. A service worker and a manifest are left out: a browser must see
+    /// a new one of those at once.
+    /// </summary>
+    public static bool IsStableFile(string path) =>
+        path == ThemeBootScript || StableExtensions.Contains(Path.GetExtension(path));
+
+    /// <summary>
     /// The static files' cache headers. A hashed build file is immutable: without a header of ours Cloudflare gave it its
     /// default four hours, after which every page load asked again for each of the ~30 bundles a page uses, and on
     /// 12 Dec 2026 the owner's connection reached Cloudflare in Paris, ~190 ms a round trip, so each ask cost that much.
     /// An HTML page is no-cache: it names the bundles, so a browser must check it on every load to see a deploy at once.
+    /// Fonts, pictures and the theme script had the same four hours; on 17 Dec 2026 the first visit after them waited
+    /// about a second on the theme script and the font, as each check went from Paris to the server in India.
     /// </summary>
     public static StaticFileOptions FileOptions() => new()
     {
         OnPrepareResponse = context =>
         {
-            if (IsHashedAsset(context.Context.Request.Path.Value ?? string.Empty))
+            string path = context.Context.Request.Path.Value ?? string.Empty;
+            if (IsHashedAsset(path))
                 context.Context.Response.Headers.CacheControl = ImmutableCache;
             else if (context.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))
                 context.Context.Response.Headers.CacheControl = "no-cache";
+            else if (IsStableFile(path))
+                context.Context.Response.Headers.CacheControl = StableCache;
         },
     };
 

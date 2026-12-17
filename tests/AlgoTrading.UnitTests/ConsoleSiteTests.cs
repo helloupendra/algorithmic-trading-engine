@@ -31,6 +31,8 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
         Directory.CreateDirectory(Path.Combine(_root, "assets"));
         await File.WriteAllTextAsync(Path.Combine(_root, "assets", "main-DWeLwAQk.js"), "console.log(1);");
         await File.WriteAllTextAsync(Path.Combine(_root, "theme-boot.js"), "console.log(2);");
+        await File.WriteAllTextAsync(Path.Combine(_root, "favicon.svg"), "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+        await File.WriteAllTextAsync(Path.Combine(_root, "ira-sw.js"), "self.addEventListener('fetch', () => {});");
 
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { EnvironmentName = "Test", ContentRootPath = _root, WebRootPath = _root });
         builder.WebHost.UseTestServer();
@@ -209,14 +211,20 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
     public async Task A_hashed_build_file_is_cached_for_a_year_and_a_page_is_checked_on_every_load()
     {
         var hashed = await _client.GetAsync("/assets/main-DWeLwAQk.js");
-        var plain = await _client.GetAsync("/theme-boot.js");
+        var theme = await _client.GetAsync("/theme-boot.js");
+        var icon = await _client.GetAsync("/favicon.svg?v=sprout");
+        var worker = await _client.GetAsync("/ira-sw.js");
         var page = await _client.GetAsync("/funds");
         var home = await _client.GetAsync("/");
 
         Assert.Equal(HttpStatusCode.OK, hashed.StatusCode);
         Assert.Equal(ConsoleSite.ImmutableCache, hashed.Headers.CacheControl?.ToString());
-        Assert.Equal(HttpStatusCode.OK, plain.StatusCode);
-        Assert.Null(plain.Headers.CacheControl);
+        Assert.Equal(HttpStatusCode.OK, theme.StatusCode);
+        Assert.Equal(ConsoleSite.StableCache, theme.Headers.CacheControl?.ToString());
+        Assert.Equal(HttpStatusCode.OK, icon.StatusCode);
+        Assert.Equal(ConsoleSite.StableCache, icon.Headers.CacheControl?.ToString());
+        Assert.Equal(HttpStatusCode.OK, worker.StatusCode);
+        Assert.Null(worker.Headers.CacheControl);
         Assert.Equal("no-cache", page.Headers.CacheControl?.ToString());
         Assert.Equal("no-cache", home.Headers.CacheControl?.ToString());
         Assert.Contains("<title>home</title>", await home.Content.ReadAsStringAsync());
@@ -232,4 +240,16 @@ public sealed class ConsoleSiteTests : IAsyncLifetime
     [InlineData("/docs/assets/main-DWeLwAQk.js", false)]
     public void Only_a_build_file_named_by_its_hash_is_immutable(string path, bool immutable) =>
         Assert.Equal(immutable, ConsoleSite.IsHashedAsset(path));
+
+    [Theory]
+    [InlineData("/theme-boot.js", true)]
+    [InlineData("/fonts/geist-latin.woff2", true)]
+    [InlineData("/screens/option-chain-dark.webp", true)]
+    [InlineData("/brand/og-image.png", true)]
+    [InlineData("/favicon.svg", true)]
+    [InlineData("/ira-sw.js", false)]                 // a service worker must update at once
+    [InlineData("/manifest.webmanifest", false)]
+    [InlineData("/docs/theme-boot.js", false)]        // only the root's own copy
+    public void Fonts_pictures_and_the_theme_script_are_kept_a_day(string path, bool stable) =>
+        Assert.Equal(stable, ConsoleSite.IsStableFile(path));
 }
