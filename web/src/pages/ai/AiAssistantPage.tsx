@@ -102,6 +102,7 @@ import { ActionPinCard } from './AssistantActions'
 import type { ActionOutcome } from '../../lib/aiActions'
 import { TurnActions } from './AssistantProposals'
 import { PhonesCard } from './AssistantPhones'
+import { DataTokensCard } from './AssistantDataTokens'
 import { HandsFreeStrip, HandsFreeToggle, MicButton, PlaybackBar, RecordingStrip, SpeakToggle } from './AssistantVoice'
 import { useActionOutcomes, useAssistantSession, useFollowLatest } from './useAssistantSession'
 import { useNow } from './common'
@@ -882,9 +883,10 @@ export function AiAssistantPage() {
       </form>
       <div ref={endRef} className="ai-end" aria-hidden="true" />
       </div>
-      <aside className="ai-assistant__side" aria-label="Telegram, phones, Action PIN and docs search">
+      <aside className="ai-assistant__side" aria-label="Telegram, phones, data tokens, Action PIN and docs search">
         <TelegramCard />
         <PhonesCard />
+        <DataTokensCard />
         <ActionPinCard />
         <DocsSearchCard />
       </aside>

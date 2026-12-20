@@ -37,6 +37,9 @@ public static class IraDataAuthentication
     /// <summary>What the admin called the token.</summary>
     public const string LabelClaim = "ira:data-label";
 
+    /// <summary>What the token may read, one claim per scope (<see cref="DataGatewayScopes"/>).</summary>
+    public const string ScopeClaim = "ira:data-scope";
+
     public const string RefusedText = "This data token was not accepted: it is unknown or revoked, or the admin who made it is no longer an admin. Ask the owner for a new one.";
 
     public const string ExpiredText = "This data token has expired. Ask the owner for a new one.";
@@ -56,6 +59,10 @@ public static class IraDataAuthentication
     /// <summary>The data token a request was authenticated with, from the principal the scheme built; null for any other.</summary>
     public static long? DataTokenId(this ClaimsPrincipal principal) =>
         long.TryParse(principal.FindFirstValue(TokenIdClaim), NumberStyles.None, CultureInfo.InvariantCulture, out long id) ? id : null;
+
+    /// <summary>The scopes of the data token a request was authenticated with; empty for any other caller.</summary>
+    public static IReadOnlyList<string> DataScopes(this ClaimsPrincipal principal) =>
+        DataGatewayScopes.All.Where(s => principal.HasClaim(ScopeClaim, s)).ToList();
 
     internal static void Remember(HttpContext context, IraDataRefusal refusal) => context.Items[RefusalItem] = refusal;
 
@@ -92,6 +99,7 @@ public sealed class IraDataTokenHandler(IOptionsMonitor<AuthenticationSchemeOpti
                 new Claim(ClaimTypes.Name, $"Ira data #{caller.TokenId.ToString(CultureInfo.InvariantCulture)} ({caller.Label})"),
                 new Claim(IraDataAuthentication.TokenIdClaim, caller.TokenId.ToString(CultureInfo.InvariantCulture)),
                 new Claim(IraDataAuthentication.LabelClaim, caller.Label),
+                .. caller.Scopes.Select(s => new Claim(IraDataAuthentication.ScopeClaim, s)),
             ],
             IraDataAuthentication.Scheme);
         return AuthenticateResult.Success(new AuthenticationTicket(new ClaimsPrincipal(identity), IraDataAuthentication.Scheme));

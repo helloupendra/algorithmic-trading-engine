@@ -1530,6 +1530,23 @@ a.ai-subject:hover { text-decoration: underline; }
 .ai-phones__guide > * + * { margin-top: 8px; }
 .ai-phones__steps { margin: 8px 0 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.45; overflow-wrap: anywhere; }
 
+/* --- Data tokens: the scopes a reader is given, and the brief it is handed ------------------- */
+.ai-scopes { border: 0; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ai-scopes__item { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.4; cursor: pointer; }
+.ai-scopes__item input { margin-top: 2px; flex: none; }
+.ai-scopes__brief {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg1);
+  color: var(--text);
+  font-size: 11.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A phone: iOS zooms the page when a focused field's text is under 16px, and
    the composer is the field this page is for. */
 @media (max-width: 760px) {

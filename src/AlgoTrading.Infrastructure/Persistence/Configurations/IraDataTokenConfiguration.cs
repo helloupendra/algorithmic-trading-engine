@@ -14,6 +14,7 @@ public class IraDataTokenConfiguration : IEntityTypeConfiguration<IraDataToken>
         builder.HasKey(x => x.Id);
         builder.Property(x => x.Label).IsRequired().HasMaxLength(60);
         builder.Property(x => x.TokenHash).IsRequired().HasMaxLength(64);
+        builder.Property(x => x.Scopes).IsRequired().HasMaxLength(60);
         builder.Property(x => x.CreatedByUserName).IsRequired().HasMaxLength(100);
         builder.Property(x => x.RevokedBy).HasMaxLength(100);
 

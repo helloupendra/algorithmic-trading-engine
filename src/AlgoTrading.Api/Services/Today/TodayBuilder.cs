@@ -51,7 +51,7 @@ public sealed class TodayBuilder(
         var today = IstTime.DateOf(now);
         var dayStart = IstTime.StartOfDayUtc(today);
 
-        var markets = new[] { Market(now, MarketCloseRules.Nse, "FO"), Market(now, MarketCloseRules.Mcx, "COM") };
+        var markets = Markets(now);
         var trading = await TradingAsync(today, cancellationToken);
         var agents = await AgentsAsync(dayStart, cancellationToken);
         var learning = await LearningAsync(today, dayStart, cancellationToken);
@@ -230,6 +230,9 @@ public sealed class TodayBuilder(
         };
     }
 
+    /// <summary>NSE's F&amp;O and MCX's commodity sessions at <paramref name="now"/>: holiday, pre-open, open or closed.</summary>
+    public IReadOnlyList<TodayMarket> Markets(DateTime now) => [Market(now, MarketCloseRules.Nse, "FO"), Market(now, MarketCloseRules.Mcx, "COM")];
+
     private TodayMarket Market(DateTime now, string exchange, string segment)
     {
         var info = sessions.GetSessionInfo(now, exchange, segment);
@@ -242,9 +245,16 @@ public sealed class TodayBuilder(
     /// Today's runs and carried books (recaps left out), worst full-run net first. Net includes open P&amp;L and
     /// charges; it is not the change since midnight. Ira's close briefing reads the same snapshot.
     /// </summary>
-    public async Task<TodayTrading> TradingAsync(DateOnly today, CancellationToken cancellationToken)
+    public async Task<TodayTrading> TradingAsync(DateOnly today, CancellationToken cancellationToken) =>
+        await TradingAsync(today, await history.ListTradingDayAsync(today, cancellationToken), cancellationToken);
+
+    /// <summary>
+    /// <see cref="TradingAsync(DateOnly, CancellationToken)"/> over runs already read with
+    /// <see cref="LiveRunHistoryBuilder.ListTradingDayAsync"/>, so a caller that also shows the runs' own fields (the
+    /// data gateway's <c>live-runs</c>) shows them from the same list as the figures.
+    /// </summary>
+    public async Task<TodayTrading> TradingAsync(DateOnly today, IReadOnlyList<LiveRunSummaryResponse> runs, CancellationToken cancellationToken)
     {
-        var runs = await history.ListTradingDayAsync(today, cancellationToken);
         var start = IstTime.StartOfDayUtc(today);
         var end = IstTime.StartOfDayUtc(today.AddDays(1));
         var recaps = await db.SimulationRuns.AsNoTracking().OnlyRecaps()

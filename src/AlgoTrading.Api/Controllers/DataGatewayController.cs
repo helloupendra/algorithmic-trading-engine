@@ -7,9 +7,10 @@ using Microsoft.Extensions.Options;
 namespace AlgoTrading.Api.Controllers;
 
 /// <summary>
-/// The read-only data gateway Ira's server asks the desk's data through: news, movers, company info, indicators, the
-/// option chain, prices, the paper runs and the desk server's own health, each a compact JSON answer with its data's
-/// own time and source.
+/// The read-only data gateway Ira's server, and any reader the owner gives a token to (Muse), asks the desk's data
+/// through: news, movers, company info, indicators, the option chain, prices, the desk today, its live runs, open
+/// positions, incidents and risk, the paper runs' history and the desk server's own health, each a compact JSON answer
+/// with its data's own time and source.
 /// docs/modules/ira_data_gateway.md.
 /// </summary>
 /// <remarks>
@@ -18,6 +19,7 @@ namespace AlgoTrading.Api.Controllers;
 /// not open it, and a data token opens nothing else (<see cref="IraDataAuthentication"/>). Every action is a GET, and
 /// its queries run in a READ ONLY transaction with a statement timeout (<see cref="DataGatewayCallFilter"/>), so the
 /// gateway cannot write even by mistake, and cannot hold the database for long. Every call is in the activity log.
+/// A token opens only the endpoints of its scopes (<see cref="DataGatewayScopes"/>): 403 for the rest.
 /// </para>
 /// <para>
 /// Not an <c>[ApiController]</c>: parameters are read as text and checked by <see cref="DataGatewayQuery"/>, so a
@@ -31,10 +33,10 @@ public sealed class DataGatewayController(IOptionsMonitor<DataGatewayOptions> op
 {
     private readonly TimeProvider _time = time ?? TimeProvider.System;
 
-    /// <summary>Every endpoint, what it answers and takes, and the coverage of the data behind it.</summary>
+    /// <summary>Every endpoint the token's scopes open, what it answers and takes, and the coverage of the data behind it.</summary>
     [HttpGet("catalog")]
     public Task<IActionResult> Catalog([FromServices] GatewayCatalog catalog, CancellationToken cancellationToken) =>
-        AnswerAsync(catalog.ReadAsync, cancellationToken);
+        AnswerAsync((query, ct) => catalog.ReadAsync(query, User.DataScopes(), ct), cancellationToken);
 
     /// <summary>Dhan's headlines: <c>q</c> (full-text), <c>symbol</c>, <c>sentiment</c>, <c>from</c>, <c>to</c>, <c>limit</c>.</summary>
     [HttpGet("news")]
@@ -70,6 +72,31 @@ public sealed class DataGatewayController(IOptionsMonitor<DataGatewayOptions> op
     [HttpGet("runs")]
     public Task<IActionResult> Runs([FromServices] GatewayRuns runs, CancellationToken cancellationToken) =>
         AnswerAsync(runs.ReadAsync, cancellationToken);
+
+    /// <summary>The desk today: markets, each account's P&amp;L and the headline, kill switch, feeds' freshness, open incidents. No parameters.</summary>
+    [HttpGet("desk")]
+    public Task<IActionResult> Desk([FromServices] GatewayDesk desk, CancellationToken cancellationToken) =>
+        AnswerAsync(desk.ReadAsync, cancellationToken);
+
+    /// <summary>Today's runs with P&amp;L, lots, open legs and risk rules: <c>state</c>, <c>account</c>, <c>strategy</c>, <c>limit</c>.</summary>
+    [HttpGet("live-runs")]
+    public Task<IActionResult> LiveRuns([FromServices] GatewayLiveRuns liveRuns, CancellationToken cancellationToken) =>
+        AnswerAsync(liveRuns.ReadAsync, cancellationToken);
+
+    /// <summary>The open legs of today's runs: <c>account</c>, <c>strategy</c>, <c>underlying</c>, <c>limit</c>.</summary>
+    [HttpGet("positions")]
+    public Task<IActionResult> Positions([FromServices] GatewayPositions positions, CancellationToken cancellationToken) =>
+        AnswerAsync(positions.ReadAsync, cancellationToken);
+
+    /// <summary>Sentinel's incidents: <c>state</c>, <c>since</c>, <c>severity</c>, <c>limit</c>.</summary>
+    [HttpGet("incidents")]
+    public Task<IActionResult> Incidents([FromServices] GatewayIncidents incidents, CancellationToken cancellationToken) =>
+        AnswerAsync(incidents.ReadAsync, cancellationToken);
+
+    /// <summary>The kill switch, the limits, and each live run's net today against the daily-loss limit: <c>account</c>.</summary>
+    [HttpGet("risk")]
+    public Task<IActionResult> Risk([FromServices] GatewayRisk risk, CancellationToken cancellationToken) =>
+        AnswerAsync(risk.ReadAsync, cancellationToken);
 
     /// <summary>The desk server's health and configuration: host, services, deploy, database, feeds, archive. No parameters.</summary>
     [HttpGet("server")]

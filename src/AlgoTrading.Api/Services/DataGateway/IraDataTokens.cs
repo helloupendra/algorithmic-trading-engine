@@ -18,13 +18,14 @@ public sealed record IraDataTokenView(
     DateTime? LastUsedUtc,
     DateTime? RevokedUtc,
     string? RevokedBy,
-    string State);
+    string State,
+    IReadOnlyList<string> Scopes);
 
 /// <summary>A new data token: its row, and the token itself, which exists only in this answer.</summary>
 public sealed record IraDataTokenMade(IraDataTokenView Token, string Secret);
 
-/// <summary>What a data token opened as: its row id and label. It names no person and holds no role.</summary>
-public sealed record IraDataCaller(long TokenId, string Label);
+/// <summary>What a data token opened as: its row id, label and scopes. It names no person and holds no role.</summary>
+public sealed record IraDataCaller(long TokenId, string Label, IReadOnlyList<string> Scopes);
 
 /// <summary>Why a data token was refused, for the 401's wording; a guesser learns nothing from it.</summary>
 public enum IraDataRefusal
@@ -124,13 +125,14 @@ public sealed class IraDataTokens(
     }
 
     /// <summary>
-    /// Makes a token for Ira's server, labelled as the admin says ("Ira server"), working for
+    /// Makes a token for a reader of the gateway (Ira's server, Muse), labelled as the admin says ("Ira server"),
+    /// opening <paramref name="scopes"/> (all of them when null; <see cref="DataGatewayScopes"/>), working for
     /// <paramref name="expiresInDays"/> days or until revoked when that is null. Refused, with the reason, when the
-    /// gateway is off, the label is missing or too long, the expiry is out of range, or the desk already holds
-    /// <see cref="DataGatewayOptions.MaxTokens"/> working tokens.
+    /// gateway is off, the label is missing or too long, a scope is unknown or none is given, the expiry is out of
+    /// range, or the desk already holds <see cref="DataGatewayOptions.MaxTokens"/> working tokens.
     /// </summary>
     public async Task<(IraDataTokenMade? Made, string? Error)> CreateAsync(
-        long userId, string userName, string? label, int? expiresInDays, CancellationToken cancellationToken)
+        long userId, string userName, string? label, int? expiresInDays, IEnumerable<string?>? scopes, CancellationToken cancellationToken)
     {
         var o = options.CurrentValue;
         if (!o.Enabled) return (null, OffText);
@@ -138,6 +140,8 @@ public sealed class IraDataTokens(
         string name = (label ?? string.Empty).Trim();
         if (name.Length == 0) return (null, "Name the token, for example \"Ira server\".");
         if (name.Length > MaxLabel) return (null, $"A token's name is {MaxLabel} characters at most.");
+        var (opens, scopeError) = DataGatewayScopes.Parse(scopes);
+        if (opens is null) return (null, scopeError);
         if (expiresInDays is < 1 or > MaxExpiryDays) return (null, $"expiresInDays is 1 to {MaxExpiryDays}, or left out for a token that works until it is revoked.");
 
         var now = Now();
@@ -150,6 +154,7 @@ public sealed class IraDataTokens(
         {
             Label = name,
             TokenHash = Hash(secret),
+            Scopes = DataGatewayScopes.Write(opens),
             CreatedByUserId = userId,
             CreatedByUserName = userName.Length > 100 ? userName[..100] : userName,
             CreatedUtc = now,
@@ -158,8 +163,8 @@ public sealed class IraDataTokens(
         db.IraDataTokens.Add(row);
         await db.SaveChangesAsync(cancellationToken);
 
-        logger.LogInformation("Ira data: {User} made data token #{Id} ({Label}), expires {Expires}",
-            row.CreatedByUserName, row.Id, row.Label, row.ExpiresUtc?.ToString("u") ?? "never");
+        logger.LogInformation("Ira data: {User} made data token #{Id} ({Label}), scopes {Scopes}, expires {Expires}",
+            row.CreatedByUserName, row.Id, row.Label, row.Scopes, row.ExpiresUtc?.ToString("u") ?? "never");
         return (new IraDataTokenMade(View(row, now), secret), null);
     }
 
@@ -211,7 +216,7 @@ public sealed class IraDataTokens(
             await db.SaveChangesAsync(cancellationToken);
         }
 
-        return (new IraDataCaller(row.Id, row.Label), IraDataRefusal.None);
+        return (new IraDataCaller(row.Id, row.Label, DataGatewayScopes.Read(row.Scopes)), IraDataRefusal.None);
     }
 
     public const string OffText = "The data gateway is switched off on this desk (DataGateway:Enabled).";
@@ -225,7 +230,8 @@ public sealed class IraDataTokens(
         t.LastUsedUtc is DateTime u ? Utc(u) : null,
         t.RevokedUtc is DateTime r ? Utc(r) : null,
         t.RevokedBy,
-        t.RevokedUtc is not null ? "revoked" : t.ExpiresUtc is DateTime x && x <= now ? "expired" : "active");
+        t.RevokedUtc is not null ? "revoked" : t.ExpiresUtc is DateTime x && x <= now ? "expired" : "active",
+        DataGatewayScopes.Read(t.Scopes));
 
     private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
 

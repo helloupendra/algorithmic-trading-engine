@@ -1921,9 +1921,10 @@ object carries `error` and `spoken`.
 | `MaxTokensPerUser` | 5 | Working phone tokens one admin may hold |
 | `MaxQuestionChars` | 2000 | The longest question a phone may send |
 
-Ira on her own server reads the desk's data (news, movers, the chain, prices, the paper runs, the desk server's health) with a separate
-credential, a data token (`irad_…`) that opens only the read-only `GET /api/data/…`: see
-[Ira's data gateway](ira_data_gateway.md). A phone token does not open it, nor a data token `POST api/Ira/ask`.
+Ira on her own server reads the desk's data (news, movers, the chain, prices, the desk today, the paper runs, the desk server's health)
+with a separate credential, a data token (`irad_…`) that opens only the read-only `GET /api/data/…` of its scopes (`desk`,
+`market`, `server`); an outside reader such as Muse gets one of its own with fewer scopes, made in the Data tokens box here: see
+[Ira's data gateway](ira_data_gateway.md#scopes). A phone token does not open it, nor a data token `POST api/Ira/ask`.
 
 ### The Shortcut, exactly
 

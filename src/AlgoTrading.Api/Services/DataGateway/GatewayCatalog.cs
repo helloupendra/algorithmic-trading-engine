@@ -8,8 +8,9 @@ using static AlgoTrading.Api.Services.DataGateway.DataGatewayFormat;
 namespace AlgoTrading.Api.Services.DataGateway;
 
 /// <summary>
-/// <c>GET api/data/catalog</c>: what the gateway serves: each endpoint, what it answers and takes, and the data behind
-/// it with its first and last date and an estimate of its rows. Ira keeps it as her "data catalog" note.
+/// <c>GET api/data/catalog</c>: what the gateway serves the token that asks: each endpoint its scopes open
+/// (<see cref="DataGatewayScopes"/>), what it answers and takes, and the data behind it with its first and last date and
+/// an estimate of its rows. Ira keeps it as her "data catalog" note.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -35,7 +36,7 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
     private static readonly string[] Tables =
         ["dhan_news_items", "dhan_market_movers", "dhan_company_info", "option_chain_snapshots", "candles", "live_bars", "simulation_runs", "paper_positions"];
 
-    public async Task<DataGatewayAnswer> ReadAsync(DataGatewayQuery query, CancellationToken cancellationToken)
+    public async Task<DataGatewayAnswer> ReadAsync(DataGatewayQuery query, IReadOnlyList<string> scopes, CancellationToken cancellationToken)
     {
         query.Only();
         var minutes = Math.Max(1, options.CurrentValue.CatalogCacheMinutes);
@@ -45,7 +46,7 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
             return await CoverageAsync(query.NowUtc, cancellationToken);
         }) ?? throw new InvalidOperationException("The catalog's coverage was not read.");
 
-        var endpoints = Endpoints(coverage);
+        var endpoints = Endpoints(coverage).Where(e => DataGatewayScopes.Opens(scopes, e.Name)).Select(e => e.Entry).ToList();
         return new DataGatewayAnswer
         {
             Dataset = "catalog",
@@ -53,9 +54,10 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
             Source = $"the desk's database: first and last dates from index ends, rows from PostgreSQL's estimates; read at most every {minutes} minutes",
             Query = new { },
             Rows = endpoints.Count,
-            Note = "Every endpoint is GET under /api/data with Authorization: Bearer irad_…. Every answer has dataset, asOfIst (the data's own time, IST), source, query (the parameters as understood), rows, truncated, and items, data or summary. Times are IST, \"yyyy-MM-dd HH:mm\". A refused question answers {\"error\": \"…\"} with what to change: 400 a parameter, 404 nothing recorded, 429 too many calls (Retry-After), 503 a query too slow.",
+            Note = "Every endpoint is GET under /api/data with Authorization: Bearer irad_…; this list is what this token's scopes open, and any other endpoint answers 403. Every answer has dataset, asOfIst (the data's own time, IST), source, query (the parameters as understood), rows, truncated, and items, data or summary. Times are IST, \"yyyy-MM-dd HH:mm\". A refused question answers {\"error\": \"…\"} with what to change: 400 a parameter, 404 nothing recorded, 429 too many calls (Retry-After), 503 a query too slow.",
             Data = new
             {
+                scopes,
                 limits = new
                 {
                     callsPerMinute = options.CurrentValue.RequestsPerMinute,
@@ -67,9 +69,10 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
         };
     }
 
-    private static List<object> Endpoints(Coverage c) =>
+    /// <summary>Every endpoint by name (the path after <c>/api/data/</c>), in the order the catalog lists them.</summary>
+    private static List<(string Name, object Entry)> Endpoints(Coverage c) =>
     [
-        new
+        ("news", new
         {
             endpoint = "/api/data/news",
             answers = "Dhan's news headlines with Dhan's sentiment, newest first: search words in the headline and summary (English stemming; \"quoted phrases\", or, -word), one stock's news, by sentiment, over days.",
@@ -83,8 +86,8 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 limit = $"1–{GatewayNews.MaxLimit}, default {GatewayNews.DefaultLimit}",
             },
             coverage = c.Datasets["news"],
-        },
-        new
+        }),
+        ("movers", new
         {
             endpoint = "/api/data/movers",
             answers = "Dhan's market movers from one quarter-hour snapshot: price gainers and losers (cash), OI gainers and losers and volume (stock futures), stock-option OI gainers, index options by OI and volume, and index-option strikes by put-call ratio.",
@@ -96,8 +99,8 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 limit = $"rows per ranking, 1–{GatewayMovers.MaxLimit}; default {GatewayMovers.DefaultLimitOne} for one category, {GatewayMovers.DefaultLimitEach} each for all",
             },
             coverage = c.Datasets["movers"],
-        },
-        new
+        }),
+        ("company-info", new
         {
             endpoint = "/api/data/company-info",
             answers = "An F&O stock's fundamentals (market cap, PE, PB, ROE, ROCE, debt, dividend, 52-week range) and shareholding (promoter, FII, DII, public), and the change against the snapshot weeks earlier.",
@@ -107,8 +110,8 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 weeks = $"how far back to compare, 1–{GatewayCompanyInfo.MaxWeeks}; default {GatewayCompanyInfo.DefaultWeeks} (a quarter)",
             },
             coverage = c.Datasets["company-info"],
-        },
-        new
+        }),
+        ("technical", new
         {
             endpoint = "/api/data/technical",
             answers = "Dhan's technical indicators now (SMA/EMA 5–200, RSI 14, MACD, Stochastic, ATR, ADX, Williams %R, ROC, pivots) for an NSE share or an index, with Dhan's reading of each. Asks Dhan (cached per candle).",
@@ -118,8 +121,8 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 interval = "D (default), 1, 5 or 15 (minutes)",
             },
             coverage = (object)new { live = "asked of Dhan when called; nothing is stored" },
-        },
-        new
+        }),
+        ("option-chain", new
         {
             endpoint = "/api/data/option-chain",
             answers = "An index's or F&O stock's option chain at a moment: strikes around the money (LTP, OI, OI change, IV, delta each side) and the whole chain's PCR, max pain, call and put walls and OI totals.",
@@ -131,8 +134,8 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 strikes = $"strikes each side of the ATM, 1–{GatewayOptionChain.MaxStrikes}; default {GatewayOptionChain.DefaultStrikes}",
             },
             coverage = c.Datasets["option-chain"],
-        },
-        new
+        }),
+        ("price-history", new
         {
             endpoint = "/api/data/price-history",
             answers = "A symbol's prices: OHLC per day with each day's change over a range (today too, from the live bars), or one day's 5- or 15-minute bars with each bar's change, each with a summary (open, high, low, last, change).",
@@ -146,8 +149,8 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 limit = $"1–{GatewayPriceHistory.MaxRows}; default {GatewayPriceHistory.DefaultDailyRows} days or {GatewayPriceHistory.DefaultBars} bars (the newest)",
             },
             coverage = c.Datasets["price-history"],
-        },
-        new
+        }),
+        ("runs", new
         {
             endpoint = "/api/data/runs",
             answers = "The desk's live paper runs and their P&L in rupees (net = realized − charges + open legs marked to market): by day, by strategy, the runs themselves, or one day's trades (legs).",
@@ -162,14 +165,67 @@ public sealed class GatewayCatalog(TradingDbContext db, IMemoryCache cache, IOpt
                 limit = $"1–{GatewayRuns.MaxLimit}, default {GatewayRuns.DefaultLimit}",
             },
             coverage = c.Datasets["runs"],
-        },
-        new
+        }),
+        ("desk", new
+        {
+            endpoint = "/api/data/desk",
+            answers = "The desk today in one answer: NSE's and MCX's sessions, each account's P&L (net, realized, unrealized, charges, runs live and stopped, open legs) and the headline, the kill switch, the live feeds' freshness and the open incidents by severity. The console's Today page's own figures.",
+            parameters = new { },
+            coverage = (object)new { live = "read from the desk when called" },
+        }),
+        ("live-runs", new
+        {
+            endpoint = "/api/data/live-runs",
+            answers = "Today's runs and the books carried into today, worst net first: status, lots and lot size, net, realized, unrealized, charges, trades, open legs, capital used, when it started and stopped and why, and its configured risk rules (overall, group, leg).",
+            parameters = new
+            {
+                state = "all (default), live or stopped",
+                account = "only this account (user name)",
+                strategy = "a strategy's id or the owner's name for it (Opener, Breaker, Guard, Sniper) picks that one strategy; other text, every strategy whose id or name contains it",
+                limit = $"1–{GatewayLiveRuns.MaxLimit}, default {GatewayLiveRuns.DefaultLimit}",
+            },
+            coverage = (object)new { live = "today's runs, read when called; earlier days are /api/data/runs" },
+        }),
+        ("positions", new
+        {
+            endpoint = "/api/data/positions",
+            answers = "The open legs of today's runs: contract (underlying, expiry, strike, CE/PE), side, quantity, entry, the last stored mark and when it was stored, unrealized P&L, the leg's stop and target, carry-forward.",
+            parameters = new
+            {
+                account = "only this account (user name)",
+                strategy = "as for live-runs",
+                underlying = "NIFTY, BANKNIFTY, SENSEX, …",
+                limit = $"1–{GatewayPositions.MaxLimit}, default {GatewayPositions.DefaultLimit}",
+            },
+            coverage = (object)new { live = "read from the desk when called" },
+        }),
+        ("incidents", new
+        {
+            endpoint = "/api/data/incidents",
+            answers = "Sentinel's incidents (the desk's watchman): severity, status, rule, title, summary and suggestion with secrets and addresses masked, occurrences, first and last seen.",
+            parameters = new
+            {
+                state = "open (default: open or acknowledged, any age) or all",
+                since = $"state=all only: yyyy-MM-dd, default today; at most {GatewayIncidents.MaxDays} days back",
+                severity = "critical, high, medium or low",
+                limit = $"1–{GatewayIncidents.MaxLimit}, default {GatewayIncidents.DefaultLimit}",
+            },
+            coverage = (object)new { live = "read from the desk when called" },
+        }),
+        ("risk", new
+        {
+            endpoint = "/api/data/risk",
+            answers = "What holds orders back: the kill switch, the risk limits (max daily loss per run, orders a minute, run caps), and each live run's net today against the daily-loss limit with the room left, by the order gate's own reader, and its configured exits.",
+            parameters = new { account = "only this account (user name)" },
+            coverage = (object)new { live = "read from the desk when called" },
+        }),
+        ("server", new
         {
             endpoint = "/api/data/server",
             answers = "The desk server's health and configuration: OS, CPU, memory, disk, uptime and load; the desk, Sentinel, tunnel and pager services; the deployed commit; the database's size and largest tables; the feeds' heartbeats; the last archive to Drive.",
             parameters = new { },
             coverage = (object)new { live = "read from the server when called; nothing is stored" },
-        },
+        }),
     ];
 
     // ------------------------------------------------------------------

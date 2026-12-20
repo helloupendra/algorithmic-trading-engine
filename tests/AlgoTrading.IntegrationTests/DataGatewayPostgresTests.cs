@@ -1,13 +1,22 @@
 using System.Data.Common;
 using System.Text.Json;
+using AlgoTrading.Api.Configuration;
+using AlgoTrading.Api.Services;
 using AlgoTrading.Api.Services.DataGateway;
+using AlgoTrading.Api.Services.Today;
+using AlgoTrading.Application.Interfaces;
+using AlgoTrading.Contracts.Risk;
 using AlgoTrading.Domain.Entities;
+using AlgoTrading.Infrastructure.Ai;
 using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
@@ -19,8 +28,9 @@ namespace AlgoTrading.IntegrationTests;
 /// The data gateway on a real TimescaleDB with the full migration history: the news search is PostgreSQL's full-text
 /// search and the SQL EF writes for it is served by the migration's GIN index; every chain read is a probe of the
 /// (underlying, expiry, time) index and never a scan of the 70-million-row table; the call's transaction refuses a write
-/// and stops a slow statement; the catalog's own SQL (row estimates, the skip scan of underlyings) runs; and the server
-/// answer's sizes are read inside that transaction.
+/// and stops a slow statement; the catalog's own SQL (row estimates, the skip scan of underlyings) runs; the server
+/// answer's sizes are read inside that transaction; a token made before scopes keeps all three; and the desk endpoints'
+/// queries translate to PostgreSQL's SQL and run inside the call's READ ONLY transaction.
 /// </summary>
 /// <remarks>
 /// The tables here are tiny, where PostgreSQL would rightly scan them, so each plan is asked with sequential scans
@@ -44,6 +54,13 @@ public sealed class DataGatewayPostgresTests
             var commands = new CommandLog();
             await using var db = new TradingDbContext(new DbContextOptionsBuilder<TradingDbContext>().UseNpgsql(connection).AddInterceptors(commands).Options);
             await db.Database.ExecuteSqlRawAsync("CREATE EXTENSION IF NOT EXISTS timescaledb");
+
+            // To the migration before scopes, a token made then (Ira server's), and on to the latest.
+            await db.GetService<IMigrator>().MigrateAsync(BeforeScopes);
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO ira_data_tokens ("Label", "TokenHash", "CreatedByUserId", "CreatedByUserName", "CreatedUtc")
+                VALUES ('Ira server', repeat('a', 64), 1, 'admin', now())
+                """);
             await db.Database.MigrateAsync();
             await SeedAsync(db);
 
@@ -52,6 +69,8 @@ public sealed class DataGatewayPostgresTests
             await TheCallsTransactionRefusesAWriteAndStopsASlowStatementAsync(db);
             await TheCatalogsOwnSqlRunsAsync(db);
             await TheServerAnswersSizesAreReadInTheCallsTransactionAsync(db);
+            await ATokenMadeBeforeScopesKeepsAllThreeAndTheColumnHasNoDefaultAsync(db);
+            await TheDeskEndpointsRunInTheCallsTransactionAsync(db);
         }
         finally
         {
@@ -139,7 +158,7 @@ public sealed class DataGatewayPostgresTests
         await db.Database.ExecuteSqlRawAsync("ANALYZE dhan_news_items; ANALYZE option_chain_snapshots");
         using var cache = new MemoryCache(new MemoryCacheOptions());
         var catalog = new GatewayCatalog(db, cache, new Monitor(new DataGatewayOptions()));
-        var answer = await catalog.ReadAsync(Query(), CancellationToken.None);
+        var answer = await catalog.ReadAsync(Query(), DataGatewayScopes.All, CancellationToken.None);
 
         using var json = JsonDocument.Parse(JsonSerializer.Serialize(answer.Items, DataGatewayJson.Options));
         var endpoints = json.RootElement.EnumerateArray().ToDictionary(e => e.GetProperty("endpoint").GetString()!);
@@ -182,6 +201,102 @@ public sealed class DataGatewayPostgresTests
             await db.Database.CloseConnectionAsync();
             db.Database.SetCommandTimeout((int?)null);
             Directory.Delete(state, recursive: true);
+        }
+    }
+
+    /// <summary>The migration before the tokens had scopes.</summary>
+    private const string BeforeScopes = "20261212181722_CandleCoverage";
+
+    private static async Task ATokenMadeBeforeScopesKeepsAllThreeAndTheColumnHasNoDefaultAsync(TradingDbContext db)
+    {
+        Assert.Equal("desk,market,server", (await db.IraDataTokens.AsNoTracking().SingleAsync()).Scopes);
+        var defaults = await db.Database.SqlQueryRaw<string>("""
+            SELECT coalesce(column_default, 'none') AS "Value" FROM information_schema.columns
+            WHERE table_name = 'ira_data_tokens' AND column_name = 'Scopes'
+            """).ToListAsync();
+        Assert.Equal(["none"], defaults);
+    }
+
+    /// <summary>
+    /// A running run with a closed leg and an open one quoted live, an incident and the kill switch; then each desk
+    /// endpoint read inside the call's READ ONLY transaction, as the gateway reads it: every query EF writes for them
+    /// translates, runs, and writes nothing.
+    /// </summary>
+    private static async Task TheDeskEndpointsRunInTheCallsTransactionAsync(TradingDbContext db)
+    {
+        var trader = new AppUser { UserName = "coderforchange", Email = "trader@example.invalid", Role = "Trader", IsActive = true };
+        db.AppUsers.Add(trader);
+        await db.SaveChangesAsync();
+        var run = new SimulationRun
+        {
+            UserId = trader.Id, Mode = StrategyRunControl.LivePaperMode, Status = "Running", StrategyName = "Ghost", Symbol = "NSE:NIFTY50-INDEX",
+            ParametersJson = """{"underlying":"NIFTY","risk":{"overall":{"stopLoss":3000}}}""", CreatedUtc = Ist(Today, 9, 20), StartedUtc = Ist(Today, 9, 20),
+        };
+        db.SimulationRuns.Add(run);
+        await db.SaveChangesAsync();
+        db.PaperPositions.AddRange(
+            new PaperPosition
+            {
+                SimulationRunId = run.Id, StrategyName = "Ghost", GroupId = "G1", Symbol = "NSE:NIFTY26D0826000CE", Direction = "LONG", Quantity = 1,
+                AveragePrice = 100m, LastMarkPrice = 120m, RealizedPnl = 20m, Status = "Closed", OpenedUtc = Ist(Today, 9, 21), ClosedUtc = Ist(Today, 10, 0),
+                UpdatedUtc = Ist(Today, 10, 0),
+            },
+            new PaperPosition
+            {
+                SimulationRunId = run.Id, StrategyName = "Ghost", GroupId = "G2", Symbol = "NSE:NIFTY26D0826000CE", Direction = "LONG", Quantity = 1,
+                AveragePrice = 100m, LastMarkPrice = 90m, UnrealizedPnl = -10m, Status = "Open", OpenedUtc = Ist(Today, 10, 30), UpdatedUtc = Ist(Today, 11, 59),
+            });
+        db.LiveQuotesLatest.Add(new LiveQuoteLatest { Symbol = "NSE:NIFTY26D0826000CE", LastTradedPrice = 95m, UpdatedUtc = Ist(Today, 11, 59) });
+        db.Incidents.Add(new Incident
+        {
+            Fingerprint = "feed-stale:fyers", Agent = "sentinel", Rule = "feed-stale", Severity = IncidentSeverity.High, Status = IncidentStatus.Open,
+            Title = "FYERS feed silent", Summary = "No tick since 11:40", Occurrences = 1, FirstSeenUtc = Ist(Today, 11, 40), LastSeenUtc = Ist(Today, 11, 55),
+        });
+        db.SystemSettings.Add(new SystemSetting { Key = SystemSettingKeys.KillSwitchActive, Value = "false", UpdatedBy = "admin", UpdatedUtc = Ist(Today, 9, 0) });
+        await db.SaveChangesAsync();
+        db.ChangeTracker.Clear();
+
+        var directory = Directory.CreateTempSubdirectory("gateway-desk-");
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(directory.FullName, "strategies"));
+            var registry = new StrategyProcessRegistry(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<StrategyProcessRegistry>.Instance);
+            var lots = new UnitLots();
+            var charges = new RunCharges(db, lots);
+            var pnl = new RunPnl(db, lots, charges);
+            var catalog = new StrategyCatalogService(new PythonEngineLocator(
+                Options.Create(new StrategyRunnerOptions { EngineDirectory = directory.FullName }), null!), NullLogger<StrategyCatalogService>.Instance);
+            var history = new LiveRunHistoryBuilder(db, registry, catalog, lots, charges, pnl);
+            var today = new TodayBuilder(db, history, new MarketSessionService(new OpenEveryDay()), new AiSettingsStore(db), null!, new FixedClock(Now));
+            var risk = new RiskManagementService(db, new Limits(), provider.GetRequiredService<IServiceScopeFactory>(), lots, new FixedClock(Now));
+
+            await db.Database.OpenConnectionAsync();
+            var answers = new Dictionary<string, DataGatewayAnswer>();
+            await using (await DataGatewayReadScope.BeginAsync(db, statementTimeoutMs: 3000, CancellationToken.None))
+            {
+                answers["desk"] = await new GatewayDesk(db, today, risk).ReadAsync(Query(), CancellationToken.None);
+                answers["live-runs"] = await new GatewayLiveRuns(history, today).ReadAsync(Query(), CancellationToken.None);
+                answers["positions"] = await new GatewayPositions(db, history, pnl, lots).ReadAsync(Query(), CancellationToken.None);
+                answers["incidents"] = await new GatewayIncidents(db).ReadAsync(Query(("state", "all"), ("since", "2026-12-01")), CancellationToken.None);
+                answers["risk"] = await new GatewayRisk(db, history, risk, new Limits(), lots).ReadAsync(Query(), CancellationToken.None);
+            }
+
+            Assert.Equal((1, 1, 1, 1, 1), (answers["desk"].Rows, answers["live-runs"].Rows, answers["positions"].Rows, answers["incidents"].Rows, answers["risk"].Rows));
+
+            // The open leg at the live quote, as the Today page values it: (95 − 100) × 1 lot × lot size 1.
+            using var positions = JsonDocument.Parse(JsonSerializer.Serialize(answers["positions"].Items, DataGatewayJson.Options));
+            var leg = positions.RootElement[0];
+            Assert.Equal((95m, -5m, "the latest live quote"), (leg.GetProperty("price").GetDecimal(), leg.GetProperty("unrealizedPnl").GetDecimal(),
+                leg.GetProperty("priceFrom").GetString()));
+            using var desk = JsonDocument.Parse(JsonSerializer.Serialize(answers["desk"].Summary, DataGatewayJson.Options));
+            Assert.Equal(15m, desk.RootElement.GetProperty("netPnl").GetDecimal());
+        }
+        finally
+        {
+            await db.Database.CloseConnectionAsync();
+            db.Database.SetCommandTimeout((int?)null);
+            directory.Delete(recursive: true);
         }
     }
 
@@ -232,6 +347,44 @@ public sealed class DataGatewayPostgresTests
     };
 
     // ---------------------------------------------------------------- plumbing
+
+    private sealed class UnitLots : ILotSizeResolver
+    {
+        public Task<LotSizeInfo> ResolveAsync(string symbol, CancellationToken cancellationToken = default) =>
+            Task.FromResult(new LotSizeInfo(1, "test", symbol));
+
+        public Task<LotSizeInfo> ResolveForUnderlyingAsync(string underlying, CancellationToken cancellationToken = default) =>
+            ResolveAsync(underlying, cancellationToken);
+
+        public Task<IReadOnlyDictionary<string, LotSizeInfo>> ResolveManyAsync(IEnumerable<string> symbols, CancellationToken cancellationToken = default) =>
+            Task.FromResult<IReadOnlyDictionary<string, LotSizeInfo>>(symbols.Distinct().ToDictionary(x => x, x => new LotSizeInfo(1, "test", x)));
+    }
+
+    private sealed class Limits : IRiskLimitsStore
+    {
+        public RiskLimitsDto GetLimits() => new() { MaxDailyLoss = -5000m, MaxOrdersPerMinute = 30 };
+
+        public Task UpdateLimitsAsync(RiskLimitsDto newLimits, string updatedBy, CancellationToken cancellationToken) => Task.CompletedTask;
+    }
+
+    /// <summary>No holiday and no special session: every weekday trades.</summary>
+    private sealed class OpenEveryDay : IMarketCalendar
+    {
+        public bool IsLoaded => true;
+
+        public MarketHoliday? HolidayOn(string exchange, DateOnly date) => null;
+
+        public MarketSpecialSession? SpecialSessionOn(string exchange, DateOnly date) => null;
+
+        public bool HasYear(string exchange, int year) => true;
+
+        public Task RefreshAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    }
+
+    private sealed class FixedClock(DateTime utc) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => new(utc, TimeSpan.Zero);
+    }
 
     private static DateTime Ist(DateOnly day, int hour, int minute) =>
         new DateTime(day.Year, day.Month, day.Day, hour, minute, 0, DateTimeKind.Utc).AddMinutes(-330);

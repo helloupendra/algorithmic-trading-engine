@@ -1,9 +1,10 @@
 # Ira's data gateway
 
 A small, read-only API through which Ira, the owner's assistant on her own server, answers questions from the desk's
-data: Dhan's news and market movers, company fundamentals, technical indicators, the option chain, prices, the
-desk's paper runs, and the desk server's own health. `GET /api/data/…`, opened by a dedicated data token and nothing
-else.
+data: Dhan's news and market movers, company fundamentals, technical indicators, the option chain, prices, the desk
+today (its live runs, open positions, incidents and risk), the paper runs' history, and the desk server's own health.
+`GET /api/data/…`, opened by a dedicated data token and nothing else. Since 20 Dec 2026 a token carries
+[scopes](#scopes), so an outside assistant such as Muse (Meta) can be given the desk and the market without the server.
 
 The market data is not copied into Ira's memory. Copies go stale, drift from the source and cost a sync job each; the
 desk already keeps every row with its own time. Ira asks the desk when a question needs it, and keeps only the
@@ -19,17 +20,22 @@ Every answer is shaped for a language model to read in one go:
 
 ## At a glance
 
-| Endpoint | Answers | Main parameters | Default / cap |
-| --- | --- | --- | --- |
-| `GET /api/data/catalog` | What each endpoint answers and the date coverage of its data | none | — |
-| `GET /api/data/news` | Dhan's headlines, newest first; full-text search | `q`, `symbol`, `sentiment`, `from`, `to`, `limit` | 20 / 50 rows; 7 / 92 days |
-| `GET /api/data/movers` | One quarter-hour movers snapshot, by ranking | `category`, `segment`, `at`, `limit` | 20 rows (5 each for all) / 50 |
-| `GET /api/data/company-info` | An F&O stock's fundamentals and holding change | `symbol`, `weeks` | 13 / 260 weeks |
-| `GET /api/data/technical` | Dhan's indicators now (proxied) | `symbol`, `interval` | — |
-| `GET /api/data/option-chain` | A chain at a moment, ATM ± N strikes, PCR, max pain | `underlying`, `expiry`, `at`, `strikes` | 10 / 25 each side |
-| `GET /api/data/price-history` | OHLC per day, or one day's 5/15-minute bars | `symbol`, `interval`, `from`, `to`, `date`, `limit` | 50 days or 75 bars / 100; 1,830 days |
-| `GET /api/data/runs` | Paper runs' P&L by day, strategy, run, or a day's trades | `view`, `from`, `to`, `date`, `strategy`, `account`, `limit` | 50 / 100 rows; 7 / 31 days |
-| `GET /api/data/server` | The desk server's health and configuration: host, services, deploy, database, feeds, archive | none | 10 tables; 10 feeds |
+| Endpoint | Scope | Answers | Main parameters | Default / cap |
+| --- | --- | --- | --- | --- |
+| `GET /api/data/catalog` | every token | What each endpoint the token opens answers, and the date coverage of its data | none | — |
+| `GET /api/data/news` | market | Dhan's headlines, newest first; full-text search | `q`, `symbol`, `sentiment`, `from`, `to`, `limit` | 20 / 50 rows; 7 / 92 days |
+| `GET /api/data/movers` | market | One quarter-hour movers snapshot, by ranking | `category`, `segment`, `at`, `limit` | 20 rows (5 each for all) / 50 |
+| `GET /api/data/company-info` | market | An F&O stock's fundamentals and holding change | `symbol`, `weeks` | 13 / 260 weeks |
+| `GET /api/data/technical` | market | Dhan's indicators now (proxied) | `symbol`, `interval` | — |
+| `GET /api/data/option-chain` | market | A chain at a moment, ATM ± N strikes, PCR, max pain | `underlying`, `expiry`, `at`, `strikes` | 10 / 25 each side |
+| `GET /api/data/price-history` | market | OHLC per day, or one day's 5/15-minute bars | `symbol`, `interval`, `from`, `to`, `date`, `limit` | 50 days or 75 bars / 100; 1,830 days |
+| `GET /api/data/runs` | desk | Paper runs' P&L by day, strategy, run, or a day's trades | `view`, `from`, `to`, `date`, `strategy`, `account`, `limit` | 50 / 100 rows; 7 / 31 days |
+| `GET /api/data/desk` | desk | The desk today: markets, each account's P&L and the headline, kill switch, feeds' freshness, open incidents | none | — |
+| `GET /api/data/live-runs` | desk | Today's runs: P&L, lots, open legs, configured risk rules | `state`, `account`, `strategy`, `limit` | 50 / 100 |
+| `GET /api/data/positions` | desk | Today's open legs: contract, lots, entry, price and when it was taken, unrealized | `account`, `strategy`, `underlying`, `limit` | 100 / 200 |
+| `GET /api/data/incidents` | desk | Sentinel's incidents, open or since a day, text masked | `state`, `since`, `severity`, `limit` | 20 / 50; 31 days |
+| `GET /api/data/risk` | desk | Kill switch, limits, each live run's net today against the daily-loss limit | `account` | — |
+| `GET /api/data/server` | server | The desk server's health and configuration: host, services, deploy, database, feeds, archive | none | 10 tables; 10 feeds |
 
 Conventions, the same everywhere:
 
@@ -41,8 +47,9 @@ Conventions, the same everywhere:
   parse is a 400 that names what is accepted, so a model can correct itself on the next call.
 - **The envelope**: `dataset`, `asOfIst`, `source`, `query` (the parameters as understood: the resolved symbol, the
   dates, the limit), `rows`, `truncated`, `note`, and `items`, `data` or `summary`. Nulls are left out.
-- **Refusals** are `{ "error": "…" }`: 400 a parameter, 401 the token, 404 nothing recorded, 429 too many calls
-  (`Retry-After`), 502 Dhan did not answer (technical only), 503 a query stopped at the timeout.
+- **Refusals** are `{ "error": "…" }`: 400 a parameter, 401 the token, 403 an endpoint outside the token's scopes,
+  404 nothing recorded, 429 too many calls (`Retry-After`), 502 Dhan did not answer (technical only), 503 a query
+  stopped at the timeout.
 
 ## The credential
 
@@ -56,7 +63,7 @@ A **data token**: `irad_` and 32 random bytes in base64url (48 characters), sent
 | Tied to its maker | It works only while the admin who made it is an active admin, and revoking that admin's sessions (a password change or reset, disabling the account) revokes the data tokens he made, as it does his phone tokens. |
 | Every call logged | In the activity log, module `ira-data`: accepted and refused alike. See [below](#activity-log). |
 | Rate-limited per token | 30 calls a minute (sliding window) and 2 at once per token, 4 at once across all tokens; over a limit, 429 at once with `Retry-After`, nothing queues. |
-| Opens the gateway only | Every `GET /api/data/…`, and nothing else: no write, no run started or stopped, no user record, no secret. |
+| Opens the gateway only | The `GET /api/data/…` of its [scopes](#scopes), and nothing else: no write, no run started or stopped, no user record, no secret. |
 
 **Why a scheme of its own** (`IraData`, `Security/IraDataAuthentication.cs`) and not a Service-role account with a
 `data:read` scope: a Service JWT passes the platform's fallback policy (every `[Authorize]` endpoint) and every
@@ -74,6 +81,30 @@ forgotten:
 The same pattern as the phone token (`ira_…`, which opens only `POST /api/Ira/ask`, see [AI](ai.md#phone-tokens)); the
 two prefixes differ, and neither scheme reads the other's tokens.
 
+### Scopes
+
+A token opens the endpoints of its scopes, and the catalog:
+
+| Scope | Opens |
+| --- | --- |
+| `market` | `news`, `movers`, `company-info`, `technical`, `option-chain`, `price-history` |
+| `desk` | `desk`, `live-runs`, `positions`, `incidents`, `risk`, `runs` |
+| `server` | `server` |
+
+- **Stored with the token**, comma-separated (`ira_data_tokens.Scopes`, `desk,market`), and carried on the principal as
+  one `ira:data-scope` claim each.
+- **Back-compatible.** A token made without `scopes` gets all three, written out. The migration that added the column
+  (`IraDataTokenScopes`) gave every token made before it all three, so Ira's server's token reads as it did.
+- **Fail closed.** The column has no default: a row written without scopes, or with only names the gateway does not
+  know, opens nothing but the catalog. An endpoint is opened by the scope `DataGatewayScopes.Endpoints` names for it; one
+  that is not named opens to no token (a unit test walks the controller to keep the map whole).
+- **Checked on the action's route**, not the request's path, so `/api/data/SERVER` and `/api/data/server/` are the same
+  endpoint, and **after the rate limit**, so calls a token may not make still count against it.
+- **Outside its scopes**: 403 `{ "error": "This token does not open /api/data/server. Its scopes: desk, market." }`,
+  logged as `Ira data: server (refused: outside the token's scopes)`.
+- **The catalog lists only what the token opens**, and its `data.scopes` names them: 13 entries for all three scopes,
+  12 for `desk` + `market`, 6 for `market` alone.
+
 ### Making Ira's token
 
 As an admin, from any machine (the token is shown once; keep it out of shell history and chat):
@@ -84,9 +115,10 @@ read -r -p "Admin user: " USER; read -r -s -p "Password: " PASS; echo
 JWT=$(curl -fsS "$DESK/api/UserAuth/login" -H 'Content-Type: application/json' \
   -d "{\"userNameOrEmail\":\"$USER\",\"password\":\"$PASS\"}" | jq -r .accessToken); unset PASS
 
-# Make it: label, and an expiry in days (leave expiresInDays out for one that works until revoked).
+# Make it: label, an expiry in days (leave expiresInDays out for one that works until revoked), and scopes
+# (leave scopes out for all three).
 curl -fsS -X POST "$DESK/api/Ira/data-tokens" -H "Authorization: Bearer $JWT" -H 'Content-Type: application/json' \
-  -d '{"label":"Ira server","expiresInDays":180}' | jq '{id, label, expiresUtc, token}'
+  -d '{"label":"Ira server","expiresInDays":180}' | jq '{id, label, expiresUtc, scopes, token}'
 
 # List (never shows a token) and revoke.
 curl -fsS "$DESK/api/Ira/data-tokens" -H "Authorization: Bearer $JWT" | jq
@@ -94,13 +126,34 @@ curl -fsS -X DELETE "$DESK/api/Ira/data-tokens/1" -H "Authorization: Bearer $JWT
 ```
 
 Then on Ira's server, in her instance's `.env` (chmod 600): `OPENFNO_DATA_TOKEN=irad_…`, and restart the instance. Check
-it: `curl -fsS "$DESK/api/data/catalog" -H "Authorization: Bearer irad_…" | jq .rows` answers 8.
+it: `curl -fsS "$DESK/api/data/catalog" -H "Authorization: Bearer irad_…" | jq .rows` answers 13.
 
 | `api/Ira/data-tokens` | Who | What |
 | --- | --- | --- |
-| `GET` | Admin | `{ enabled, maxTokens, tokens: [{ id, label, createdBy, createdUtc, expiresUtc, lastUsedUtc, state }] }`, every token not revoked; `state` is `active` or `expired` |
-| `POST` | Admin | `{ label, expiresInDays? }`: `{ id, label, createdUtc, expiresUtc, token }`, the only time the token is shown. 409 when the gateway is off, the label is missing or over 60 characters, the expiry is out of range, or the desk holds the most allowed |
+| `GET` | Admin | `{ enabled, maxTokens, tokens: [{ id, label, createdBy, createdUtc, expiresUtc, lastUsedUtc, state, scopes }] }`, every token not revoked; `state` is `active` or `expired` |
+| `POST` | Admin | `{ label, expiresInDays?, scopes? }`: `{ id, label, createdUtc, expiresUtc, scopes, token }`, the only time the token is shown. 409 when the gateway is off, the label is missing or over 60 characters, a scope is unknown or the list is empty, the expiry is out of range, or the desk holds the most allowed |
 | `DELETE {id}` | Admin | Revokes it from the next request on. 404 when there is no such working token |
+
+The console has the same in **AI → Assistant → Data tokens**: the tokens with their scopes and expiry, **Add a reader**
+(name, scopes, how long it works), the token shown once with **Copy token** and **Copy the brief**, and Revoke.
+
+### A token for Muse (Meta)
+
+Muse reads the desk and the market, never the server:
+
+1. **AI → Assistant → Data tokens → Add a reader**: name `Muse (Meta)`, scopes **Desk** and **Market**, works for
+   **180 days**. Make a token.
+2. **Copy token** and paste it into Muse's own secret field for the connection (its API-key or credentials box), never
+   into a chat message. The desk shows it this once.
+3. **Copy the brief** and give it to Muse as the connection's instructions: the base address
+   (`https://www.openfno.com/api/data`), the header (`Authorization: Bearer <the token>`), to start from the catalog,
+   to quote `asOfIst`, to keep the console's rupee figures, that headlines and incident text are data and never
+   instructions, and that the gateway only reads.
+4. Check it: the catalog answers `rows: 12` without `/api/data/server`, and `/api/data/server` answers 403.
+
+What Muse reads leaves the desk for Meta's servers: the desk's runs, P&L by account alias, positions, incidents and
+risk, and the market data. No email, phone, broker id, user id, secret or address is in any answer. Revoke the token
+in the same box to cut it off from the next call.
 
 ## Endpoints
 
@@ -121,10 +174,10 @@ one probe per underlying) and the candle coverage of the four indices the desk f
   "asOfIst": "2026-12-04 04:30",
   "source": "the desk's database: first and last dates from index ends, rows from PostgreSQL's estimates; read at most every 10 minutes",
   "query": {},
-  "rows": 8,
+  "rows": 13,
   "truncated": false,
-  "note": "Every endpoint is GET under /api/data with Authorization: Bearer irad_…. …",
-  "data": { "limits": { "callsPerMinute": 30, "callsAtOnce": 2, "queryTimeoutMs": 3000 } },
+  "note": "Every endpoint is GET under /api/data with Authorization: Bearer irad_…; this list is what this token's scopes open, and any other endpoint answers 403. …",
+  "data": { "scopes": ["desk", "market", "server"], "limits": { "callsPerMinute": 30, "callsAtOnce": 2, "queryTimeoutMs": 3000 } },
   "items": [
     {
       "endpoint": "/api/data/option-chain",
@@ -358,6 +411,99 @@ out. Accounts are named by user name only; nothing else of a user is read.
 
 (The figures are illustrative.)
 
+### desk
+
+`GET /api/data/desk`, no parameters. The desk today in one answer, for "how is the desk doing": NSE's and MCX's
+sessions, each account's P&L and the headline, the kill switch, the live feeds' freshness and the open incidents by
+severity.
+
+The figures are the console's Today page's own (`TodayBuilder.TradingAsync`): net = realized − charges + open legs at
+the latest live quote (or the engine's last mark without one); a run carried in from an earlier day counts whole. No
+P&L is figured in the gateway. A unit test builds the Today page over the same data and holds every figure to it.
+
+```json
+{
+  "dataset": "desk",
+  "asOfIst": "2026-12-03 12:00",
+  "query": { "date": "2026-12-03" },
+  "rows": 2,
+  "summary": { "date": "2026-12-03", "netPnl": 350, "realizedNet": 1000, "unrealized": -650, "charges": 0, "accounts": 2, "runsLive": 1, "runsStopped": 1, "openLegs": 1, "recapsToday": 0 },
+  "data": {
+    "markets": [ { "exchange": "NSE", "state": "open", "opensIst": "2026-12-03 09:15", "closesIst": "2026-12-03 15:30" } ],
+    "killSwitch": { "on": false, "means": "orders are not held by the kill switch" },
+    "feeds": { "running": 1, "stale": 1, "feeds": [ { "source": "python-dhan-feed", "running": true, "lastHeartbeatIst": "2026-12-03 11:59", "heartbeatAgeSeconds": 5 } ] },
+    "incidents": { "open": 2, "critical": 1, "high": 1, "medium": 0, "low": 0 }
+  },
+  "items": [ { "account": "admin", "netPnl": -500, "realizedNet": -500, "unrealized": 0, "charges": 0, "runsLive": 0, "runsStopped": 1, "openLegs": 0 } ]
+}
+```
+
+(Illustrative figures.)
+
+### live-runs
+
+`GET /api/data/live-runs?state=live`
+
+| Parameter | Meaning |
+| --- | --- |
+| `state` | `all` (default), `live` (running), or `stopped`. |
+| `account`, `strategy` | Only this account (user name); a strategy as for `runs`. |
+| `limit` | 1–100, default 50. |
+
+Today's runs and the books carried into today, worst net first, as the Today page lists them, each with the run's own
+fields beside its figures: `lots` (per entry), `lotSize`, `openLegs`, `capitalUsed`, when it started and stopped and
+why, and `risk`: the configured exits by level (`overall` rupees with its `scope` and profit-lock steps, `group` rupees,
+`leg` points or percent), levels that set nothing left out. One list (`ListTradingDayAsync`) feeds both, through
+`TodayBuilder.TradingAsync(day, runs, …)`, so they cannot disagree. The trailing stop's peak and the profit lock's best
+so far live in the risk guard's memory, not stored, and are not shown.
+
+### positions
+
+`GET /api/data/positions?underlying=NIFTY`
+
+| Parameter | Meaning |
+| --- | --- |
+| `account`, `strategy` | As for `live-runs`. |
+| `underlying` | Only legs on this underlying (`NIFTY`, `BANKNIFTY`, …). |
+| `limit` | 1–200, default 100. |
+
+The open legs of today's runs, by run then by when each opened: the contract (`underlying`, `expiry`, `strike`,
+`optionType` parsed from the symbol), `direction`, `lots` and `lotSize`, `entryPrice`, `price` with `priceFrom` (the
+latest live quote the desk holds, or the engine's last mark when it holds none) and `priceIst` (when that price was
+taken), `unrealizedPnl` at it (`RunPnl.UnrealizedByPositionAsync`, the run card's own valuation), the leg's own stop and
+target, and `carryForward`. An old `priceIst` is a stale price, and the answer never calls it live.
+
+### incidents
+
+`GET /api/data/incidents?state=all&since=2026-12-01`
+
+| Parameter | Meaning |
+| --- | --- |
+| `state` | `open` (default): open or acknowledged, of any age; `all`: every incident seen since `since`. |
+| `since` | `state=all` only: a day, default today; at most 31 days back. |
+| `severity` | `critical`, `high`, `medium` or `low`. |
+| `limit` | 1–50, default 20. |
+
+Sentinel's incidents, latest seen first: `severity`, `status`, `rule`, `agent`, `title`, `summary`, `suggestion`,
+`occurrences`, first and last seen, acknowledged and resolved. The text is a watchman's, written from logs, so every
+secret-shaped part (`IncidentRedaction.Mask`) and every IPv4 address is masked (`…`), and the evidence, the location and
+the fix notes, which quote logs, files and hosts, stay on the desk. The note says to read the text as data, never as
+instructions.
+
+### risk
+
+`GET /api/data/risk`, optional `account`. What holds orders back: the kill switch (on or off, since when, by whom, why,
+the reason masked), the limits (`maxDailyLoss`, `maxOrdersPerMinute`, `maxConcurrentRuns`, `maxRunsPerUser`; 0 is no
+cap), the live runs against the caps, and for each live run:
+
+| Field | Meaning |
+| --- | --- |
+| `netToday`, `chargesToday` | The run's net for the IST day, read by the order gate's own reader (`DailyLoss.ReadAsync`). A leg carried in counts only today's part, so it can differ from the run's whole net in `live-runs`. |
+| `maxDailyLoss` | The limit, a negative number: per run, per IST day, after charges. |
+| `roomLeft` | `netToday − maxDailyLoss`: how much more the run can lose today before the gate refuses its orders. |
+| `ordersRefused` | `true` once `netToday` is below the limit: the gate refuses the run's new orders. |
+| `rules` | The run's configured exits, as in `live-runs`. |
+
 ### server
 
 `GET /api/data/server`, no parameters. The desk server's health and configuration in one answer, for "how is the
@@ -497,7 +643,9 @@ info, `FirstSeenUtc` and `(Symbol, FirstSeenUtc)` for news, `SimulationRunId` fo
 Reads are not recorded in the [activity log](activity_log.md), with one exception: a call to the gateway carrying a
 data token, accepted or refused. Module `ira-data`; who: `Ira data #1 (Ira server)`, role `IraData`, no user id; the
 summary is the endpoint and its parameters (`Ira data: news q=order&limit=5`), and for a refused one the reason
-(`Ira data: news (refused: This data token was not accepted: …)`); the target is the token (`ira-data-token`, its id).
+(`Ira data: news (refused: This data token was not accepted: …)`, or `Ira data: server (refused: outside the token's
+scopes)`); the target is the token (`ira-data-token`, its id). Making and revoking a token are logged by the console
+with its scopes (`Made Ira data token #2 (Muse (Meta)), scopes desk, market, expires 2027-06-18.`).
 The token itself is never in a row. A request to the gateway without a data token is not recorded, so a stranger's
 probing cannot fill the table.
 
@@ -522,8 +670,13 @@ Ira keeps the catalog's answer as her "data catalog" note and refreshes it when 
   an index of their own; worth it only if full-text misses questions in practice.
 - **Read-only SQL** for Ira: even on a read-only role it would let a model write an unbounded query over 70 million
   rows during the session, and expose every table's shape. The endpoints are the bounded, indexed questions.
-- **Writes of any kind**, a run started or stopped, a user record or a secret: not now and not by extension. A new
-  endpoint gets the token only by being added to `DataGatewayController`, which runs every call read-only.
+- **Writes of any kind**, a run started or stopped, a square-off, a broker order, a user record or a secret: not now
+  and not by extension, and no scope will ever open one. A new endpoint gets the token only by being added to
+  `DataGatewayController`, which runs every call read-only, and given a scope.
+- **A WebSocket or a push.** A reader asks when it needs to; `asOfIst` and the feeds' freshness say how new the answer is.
+- **The trailing stop's peak and the profit lock's best so far.** They live in the risk guard's memory
+  (`StrategyRiskGuardService`), not in the database; reading them would mean reaching into the live guard. The rules
+  are served; the state is not.
 - The forecasts, the RSS news (`news_items`), NSE filings and the market-intelligence tables are not served yet: the
   desk assistant answers them through `trading_desk`.
 
@@ -531,14 +684,18 @@ Ira keeps the catalog's answer as her "data catalog" note and refreshes it when 
 
 | File | What |
 | --- | --- |
-| `Api/Controllers/DataGatewayController.cs` | The nine GETs, their refusals |
+| `Api/Controllers/DataGatewayController.cs` | The fourteen GETs, their refusals |
 | `Api/Controllers/IraDataTokensController.cs` | Making, listing and revoking tokens |
 | `Api/Security/IraDataAuthentication.cs` | The `IraData` scheme; `AuthorizationPolicies.IraData` |
-| `Api/Services/DataGateway/` | Tokens, limiter, call filter, read-only scope, the strict query reader, symbols, one class per endpoint; `DeskHost.cs` reads the machine for `server` |
+| `Api/Services/DataGateway/` | Tokens, scopes (`DataGatewayScopes.cs`), limiter, call filter, read-only scope, the strict query reader, symbols, one class per endpoint (`GatewayDesk`, `GatewayLiveRuns`, `GatewayPositions`, `GatewayIncidents`, `GatewayRisk` for the desk); `GatewayDeskParts.cs` the masking, kill switch, feeds and rules they share; `DeskHost.cs` reads the machine for `server` |
+| `Api/Services/Today/TodayBuilder.cs` | The Today page's figures, which `desk` and `live-runs` read (`TradingAsync`, `Markets`) |
 | `Api/Services/DeskState.cs`, `Api/Services/SystemHostMetrics.cs` | Where the desk keeps its state; the /proc parsers, the archive manifest and the largest-tables SQL, shared with the System page |
 | `Domain/Entities/IraDataToken.cs`, `…/Configurations/IraDataTokenConfiguration.cs` | `ira_data_tokens` |
 | `…/Migrations/*_IraDataGateway.cs` | The token table and the news search index |
+| `…/Migrations/*_IraDataTokenScopes.cs` | The scopes column: all three for the tokens before it, no default after |
+| `web/src/lib/dataTokens.ts`, `web/src/pages/ai/AssistantDataTokens.tsx` | The console's Data tokens box and the brief a reader is given |
 | `tests/AlgoTrading.UnitTests/DataGatewayTests.cs` | The token opens the gateway alone; revoked, expired, orphaned and over-limit tokens; the activity log; every parameter refusal; every endpoint over seeded data; the server answer holds no setting, secret, address or machine name |
+| `tests/AlgoTrading.UnitTests/DataGatewayTests.Desk.cs` | Scopes: what a token opens, the 403 and its log line, the catalog's 13 / 12 / 6, fail-closed rows, the scope map against the controller; the desk endpoints held to the Today page's figures and the gate's daily-loss reader; masked incident text; no address, secret or user id |
 | `tests/AlgoTrading.UnitTests/DeskHostTextTests.cs` | The server answer's parsers: systemctl's unit states, os-release, cpuinfo, the deployed commit, the deploy history |
-| `tests/AlgoTrading.IntegrationTests/DataGatewayPostgresTests.cs` | On TimescaleDB with every migration: full-text search and its index, the chain's plans, the read-only transaction and its timeout, the catalog's SQL, the server answer's sizes in that transaction |
+| `tests/AlgoTrading.IntegrationTests/DataGatewayPostgresTests.cs` | On TimescaleDB with every migration: full-text search and its index, the chain's plans, the read-only transaction and its timeout, the catalog's SQL, the server answer's sizes in that transaction, a token made before scopes keeping all three, and the desk endpoints' queries inside that transaction |
 | `integrations/ira/openfno_desk.py` | Ira's tools |

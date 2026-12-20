@@ -144,7 +144,7 @@ public sealed class GatewayServer(TradingDbContext db, DeskHost host, IMemoryCac
         }
     }
 
-    private static int Symbols(string json)
+    internal static int Symbols(string json)
     {
         try
         {

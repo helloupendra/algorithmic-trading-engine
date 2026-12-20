@@ -148,7 +148,7 @@ public sealed class GatewayRuns(TradingDbContext db, LiveRunHistoryBuilder histo
             Query = new { view = "trades", date = Date(day), strategy, account, limit, order = "latest first" },
             Rows = items.Count,
             Truncated = truncated,
-            Note = "Each row is a leg (a paper position): opened or closed on the day, or still open. Rupees; quantity in units (lots × lot size). An open leg's unrealizedPnl is at its last stored mark.",
+            Note = "Each row is a leg (a paper position): opened or closed on the day, or still open. Rupees; quantity in lots. An open leg's unrealizedPnl is at its last stored mark.",
             Summary = new
             {
                 date = Date(day),

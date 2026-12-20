@@ -32,21 +32,23 @@ public sealed class IraDataTokensController(IraDataTokens tokens, IOptionsMonito
     }
 
     /// <summary>
-    /// Makes a token, named as asked, working for <c>expiresInDays</c> (1–366) or until revoked when that is left out.
-    /// The answer holds the token (<c>token</c>), the only time it is ever shown: it is not stored, logged or kept in the
-    /// activity log. 409 when the gateway is off, the name is missing or too long, the expiry is out of range, or the
-    /// desk already holds the most allowed.
+    /// Makes a token, named as asked, opening <c>scopes</c> (<c>desk</c>, <c>market</c>, <c>server</c>; all of them
+    /// when left out), working for <c>expiresInDays</c> (1–366) or until revoked when that is left out. The answer
+    /// holds the token (<c>token</c>), the only time it is ever shown: it is not stored, logged or kept in the activity
+    /// log. 409 when the gateway is off, the name is missing or too long, a scope is unknown or none is given, the
+    /// expiry is out of range, or the desk already holds the most allowed.
     /// </summary>
     [HttpPost]
     public async Task<IActionResult> Create([FromBody] IraDataTokenCreateRequest? body, CancellationToken cancellationToken)
     {
-        var (made, error) = await tokens.CreateAsync(User.GetRequiredUserId(), User.GetUserName() ?? "admin", body?.Label, body?.ExpiresInDays, cancellationToken);
+        var (made, error) = await tokens.CreateAsync(User.GetRequiredUserId(), User.GetUserName() ?? "admin", body?.Label, body?.ExpiresInDays,
+            body?.Scopes, cancellationToken);
         if (made is null) return Conflict(new { error });
 
         string id = made.Token.Id.ToString(CultureInfo.InvariantCulture);
-        HttpContext.Describe($"Made Ira data token #{id} ({made.Token.Label}), expires {made.Token.ExpiresUtc?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "never"}.",
-            "ira-data-token", id);
-        return Ok(new IraDataTokenMadeView(made.Token.Id, made.Token.Label, made.Token.CreatedUtc, made.Token.ExpiresUtc, made.Secret));
+        HttpContext.Describe($"Made Ira data token #{id} ({made.Token.Label}), scopes {string.Join(", ", made.Token.Scopes)}, " +
+            $"expires {made.Token.ExpiresUtc?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) ?? "never"}.", "ira-data-token", id);
+        return Ok(new IraDataTokenMadeView(made.Token.Id, made.Token.Label, made.Token.CreatedUtc, made.Token.ExpiresUtc, made.Token.Scopes, made.Secret));
     }
 
     /// <summary>Revokes a token: refused from the next request on. 404 when there is no such token, or it is revoked already.</summary>
@@ -56,16 +58,17 @@ public sealed class IraDataTokensController(IraDataTokens tokens, IOptionsMonito
         var revoked = await tokens.RevokeAsync(id, User.GetUserName() ?? "admin", cancellationToken);
         if (revoked is null) return NotFound(new { error = $"No working data token #{id}." });
 
-        HttpContext.Describe($"Revoked Ira data token #{id} ({revoked.Label}).", "ira-data-token", id.ToString(CultureInfo.InvariantCulture));
+        HttpContext.Describe($"Revoked Ira data token #{id} ({revoked.Label}, scopes {string.Join(", ", revoked.Scopes)}).", "ira-data-token",
+            id.ToString(CultureInfo.InvariantCulture));
         return Ok(revoked);
     }
 }
 
-/// <summary>A new token's name ("Ira server") and, optionally, the days it works for.</summary>
-public sealed record IraDataTokenCreateRequest(string? Label, int? ExpiresInDays);
+/// <summary>A new token's name ("Ira server") and, optionally, the days it works for and its scopes (all when left out).</summary>
+public sealed record IraDataTokenCreateRequest(string? Label, int? ExpiresInDays, IReadOnlyList<string?>? Scopes = null);
 
 /// <summary>The tokens box: whether the gateway is on, how many working tokens the desk may hold, and the tokens.</summary>
 public sealed record IraDataTokensView(bool Enabled, int MaxTokens, IReadOnlyList<IraDataTokenView> Tokens);
 
 /// <summary>A token just made: its row and, this once, the token itself.</summary>
-public sealed record IraDataTokenMadeView(long Id, string Label, DateTime CreatedUtc, DateTime? ExpiresUtc, string Token);
+public sealed record IraDataTokenMadeView(long Id, string Label, DateTime CreatedUtc, DateTime? ExpiresUtc, IReadOnlyList<string> Scopes, string Token);

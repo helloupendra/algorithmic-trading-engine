@@ -21,6 +21,12 @@ public class IraDataToken
     /// <summary>The token's SHA-256, as 64 lowercase hex digits. Unique.</summary>
     public string TokenHash { get; set; } = string.Empty;
 
+    /// <summary>
+    /// What it may read, comma-separated: <c>desk</c>, <c>market</c>, <c>server</c> (<c>DataGatewayScopes</c>). Empty
+    /// opens nothing but the catalog. Tokens made before scopes (20 Dec 2026) were given all three.
+    /// </summary>
+    public string Scopes { get; set; } = string.Empty;
+
     /// <summary>The admin who made it. The token works only while that account is an active admin.</summary>
     public long CreatedByUserId { get; set; }
 

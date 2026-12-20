@@ -11,8 +11,11 @@ using AlgoTrading.Api.Controllers;
 using AlgoTrading.Api.Security;
 using AlgoTrading.Api.Services;
 using AlgoTrading.Api.Services.DataGateway;
+using AlgoTrading.Api.Services.Today;
+using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Domain.Constants;
 using AlgoTrading.Domain.Entities;
+using AlgoTrading.Infrastructure.Ai;
 using AlgoTrading.Infrastructure.Persistence;
 using AlgoTrading.Infrastructure.Providers.Dhan;
 using AlgoTrading.Infrastructure.Services;
@@ -43,7 +46,7 @@ namespace AlgoTrading.UnitTests;
 /// every endpoint's parameters refused in words, and each endpoint's answer over seeded data. The host is the API's own
 /// policies and schemes over EF's in-memory store; the clock is fixed at Thursday 3 Dec 2026, 12:00 IST.
 /// </summary>
-public sealed class DataGatewayTests : IDisposable
+public sealed partial class DataGatewayTests : IDisposable
 {
     private static readonly DateOnly Today = new(2026, 12, 3);
     private static readonly DateTime Now = Ist(Today, 12, 0);
@@ -115,7 +118,7 @@ public sealed class DataGatewayTests : IDisposable
         Assert.Equal(AuthorizationPolicies.IraData, typeof(DataGatewayController).GetCustomAttribute<AuthorizeAttribute>()!.Policy);
         Assert.Null(typeof(DataGatewayController).GetCustomAttribute<AllowAnonymousAttribute>());
         var actions = typeof(DataGatewayController).GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly);
-        Assert.Equal(9, actions.Length);
+        Assert.Equal(14, actions.Length);
         foreach (var action in actions)
         {
             var verbs = action.GetCustomAttributes<Microsoft.AspNetCore.Mvc.Routing.HttpMethodAttribute>().SelectMany(a => a.HttpMethods).ToList();
@@ -280,6 +283,15 @@ public sealed class DataGatewayTests : IDisposable
     [InlineData("/api/data/runs?from=2026-10-01", "From from to to is at most 31 days; ask for a shorter range.")]
     [InlineData("/api/data/catalog?verbose=true", "'verbose' is not a parameter: this endpoint takes none.")]
     [InlineData("/api/data/server?verbose=true", "'verbose' is not a parameter: this endpoint takes none.")]
+    [InlineData("/api/data/desk?date=2026-12-02", "'date' is not a parameter: this endpoint takes none.")]
+    [InlineData("/api/data/live-runs?state=open", "state is one of: all, live, stopped.")]
+    [InlineData("/api/data/live-runs?limit=101", "limit is a whole number from 1 to 100.")]
+    [InlineData("/api/data/positions?limit=0", "limit is a whole number from 1 to 200.")]
+    [InlineData("/api/data/incidents?state=closed", "state is one of: open, all.")]
+    [InlineData("/api/data/incidents?since=2026-12-01", "since is for state=all; state=open lists every open incident, whatever its age.")]
+    [InlineData("/api/data/incidents?state=all&since=2026-10-01", "since is at most 31 days back: 2026-11-02 or later.")]
+    [InlineData("/api/data/incidents?severity=urgent", "severity is one of: critical, high, medium, low.")]
+    [InlineData("/api/data/risk?view=runs", "'view' is not a parameter of this endpoint. It takes: account.")]
     public async Task A_parameter_out_of_bounds_is_refused_with_what_is_accepted(string path, string error)
     {
         await using var host = await StartAsync();
@@ -544,8 +556,11 @@ public sealed class DataGatewayTests : IDisposable
 
         var catalog = await host.JsonAsync("/api/data/catalog", token);
         var endpoints = catalog["items"]!.AsArray();
-        Assert.Equal(["/api/data/news", "/api/data/movers", "/api/data/company-info", "/api/data/technical", "/api/data/option-chain", "/api/data/price-history", "/api/data/runs", "/api/data/server"],
+        Assert.Equal(["/api/data/news", "/api/data/movers", "/api/data/company-info", "/api/data/technical", "/api/data/option-chain", "/api/data/price-history",
+                "/api/data/runs", "/api/data/desk", "/api/data/live-runs", "/api/data/positions", "/api/data/incidents", "/api/data/risk", "/api/data/server"],
             endpoints.Select(e => e!["endpoint"]!.GetValue<string>()));
+        Assert.Equal(13, catalog["rows"]!.GetValue<int>());
+        Assert.Equal(["desk", "market", "server"], catalog["data"]!["scopes"]!.AsArray().Select(s => s!.GetValue<string>()));
         Assert.Equal("2026-12-03 11:30", endpoints[0]!["coverage"]!["lastSeenIst"]!.GetValue<string>());
         Assert.Equal(["NIFTY"], endpoints[4]!["coverage"]!["underlyings"]!.AsArray().Select(u => u!.GetValue<string>()));
         var nifty = endpoints[5]!["coverage"]!["indices"]!.AsArray().First(i => i!["symbol"]!.GetValue<string>() == "NSE:NIFTY50-INDEX" && i["interval"]!.GetValue<string>() == "day")!;
@@ -1029,6 +1044,19 @@ public sealed class DataGatewayTests : IDisposable
             builder.Services.AddScoped(_ => desk.Db());
             builder.Services.AddScoped(sp => new OptionChainService(sp.GetRequiredService<TradingDbContext>()));
             builder.Services.AddScoped(sp => History(sp.GetRequiredService<TradingDbContext>(), desk));
+            builder.Services.AddScoped(sp =>
+            {
+                var db = sp.GetRequiredService<TradingDbContext>();
+                var lots = new PositionGreeksTests.FixedLots(65);
+                return new RunPnl(db, lots, new RunCharges(db, lots));
+            });
+            builder.Services.AddSingleton<IMarketSessionService>(new MarketSessionService(new MarketIntelligenceTestKit.Calendar()));
+            builder.Services.AddSingleton<ILotSizeResolver>(new PositionGreeksTests.FixedLots(65));
+            builder.Services.AddSingleton<IRiskLimitsStore>(new DeskLimits());
+            builder.Services.AddScoped<IRiskManagementService>(sp => new RiskManagementService(sp.GetRequiredService<TradingDbContext>(),
+                sp.GetRequiredService<IRiskLimitsStore>(), sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<ILotSizeResolver>(), clock));
+            builder.Services.AddScoped(sp => Today(sp.GetRequiredService<TradingDbContext>(), sp.GetRequiredService<LiveRunHistoryBuilder>(),
+                sp.GetRequiredService<IMarketSessionService>(), clock));
             builder.Services.AddSingleton(new DhanTechnicalReader(DhanTestKit.ApiOver(dhan),
                 new DhanTestKit.Mapper(new() { ["NSE:RELIANCE-EQ"] = "NSE_EQ:2885:EQUITY" }), new DhanTechnicalCache(clock), new DhanTestKit.SettingsMonitor(new DhanSettings())));
 
@@ -1041,17 +1069,21 @@ public sealed class DataGatewayTests : IDisposable
             return new GatewayHost(app, logs, dhan);
         }
 
-        private static LiveRunHistoryBuilder History(TradingDbContext db, RunnerDesk desk)
+        /// <summary>The console's Today page over the same store, history and clock: what the desk endpoints must agree with.</summary>
+        public static TodayBuilder Today(TradingDbContext db, LiveRunHistoryBuilder history, IMarketSessionService sessions, TimeProvider clock) =>
+            new(db, history, sessions, new AiSettingsStore(db), RecapClockTests.Inert<IWebHostEnvironment>.Create(), clock);
+
+        public static LiveRunHistoryBuilder History(TradingDbContext db, RunnerDesk desk)
         {
             var lots = new PositionGreeksTests.FixedLots(65);
             var charges = new RunCharges(db, lots);
             return new LiveRunHistoryBuilder(db, desk.Registry, desk.Catalog, lots, charges, new RunPnl(db, lots, charges));
         }
 
-        /// <summary>A data token made through the console's endpoint, by the admin.</summary>
-        public async Task<string> MakeTokenAsync(int? expiresInDays = null)
+        /// <summary>A data token made through the console's endpoint, by the admin; all scopes unless <paramref name="scopes"/> are given.</summary>
+        public async Task<string> MakeTokenAsync(int? expiresInDays = null, string[]? scopes = null, string label = "Ira server")
         {
-            var made = await SendAsync(HttpMethod.Post, "/api/Ira/data-tokens", Admin, new { label = "Ira server", expiresInDays });
+            var made = await SendAsync(HttpMethod.Post, "/api/Ira/data-tokens", Admin, new { label, expiresInDays, scopes });
             Assert.Equal(HttpStatusCode.OK, made.Status);
             return JsonNode.Parse(made.Body)!["token"]!.GetValue<string>();
         }
