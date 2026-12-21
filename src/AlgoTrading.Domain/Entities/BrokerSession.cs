@@ -98,25 +98,35 @@ namespace AlgoTrading.Domain.Entities
 
         /// <summary>
         /// FYERS access tokens are valid until 06:00 IST following their issue,
-        /// however late in the day they were issued. Dhan tokens last 24 hours
-        /// from issue. Other brokers: unknown.
+        /// however late in the day they were issued. Upstox's end at the next
+        /// 03:30 IST the same way. Dhan tokens last 24 hours from issue. Other
+        /// brokers: unknown.
         /// </summary>
         public static DateTime? TokenExpiryUtc(string? providerKey, string? brokerName, DateTime issuedUtc)
         {
             if (string.Equals(providerKey, "dhan", StringComparison.OrdinalIgnoreCase))
                 return DateTime.SpecifyKind(issuedUtc, DateTimeKind.Utc).AddHours(24);
 
+            if (string.Equals(providerKey, "upstox", StringComparison.OrdinalIgnoreCase))
+                return NextIstTime(issuedUtc, new TimeSpan(3, 30, 0));
+
             var isFyers = string.Equals(providerKey, "fyers", StringComparison.OrdinalIgnoreCase)
                           || (string.IsNullOrWhiteSpace(providerKey)
                               && string.Equals(brokerName, "FYERS", StringComparison.OrdinalIgnoreCase));
             if (!isFyers) return null;
 
+            return NextIstTime(issuedUtc, TimeSpan.FromHours(6));
+        }
+
+        /// <summary>The first moment after <paramref name="issuedUtc"/> at which the IST clock reads <paramref name="timeOfDay"/>.</summary>
+        private static DateTime NextIstTime(DateTime issuedUtc, TimeSpan timeOfDay)
+        {
             // India Standard Time is a fixed +05:30 with no daylight saving, so
             // the arithmetic needs no zone database (the Domain has none).
             var ist = DateTime.SpecifyKind(issuedUtc, DateTimeKind.Utc) + IstOffset;
-            var sixAm = ist.Date.AddHours(6);
-            if (ist >= sixAm) sixAm = sixAm.AddDays(1);
-            return DateTime.SpecifyKind(sixAm - IstOffset, DateTimeKind.Utc);
+            var end = ist.Date + timeOfDay;
+            if (ist >= end) end = end.AddDays(1);
+            return DateTime.SpecifyKind(end - IstOffset, DateTimeKind.Utc);
         }
 
         private static readonly TimeSpan IstOffset = TimeSpan.FromMinutes(330);

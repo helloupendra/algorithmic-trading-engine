@@ -1782,6 +1782,23 @@ export function useAngelTest() {
   })
 }
 
+/** Upstox's sign-in, checked against Upstox's own profile. Off until the connector has a session. */
+export function useUpstoxStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['upstox', 'status'],
+    queryFn: () => api.get<import('./upstox').UpstoxStatus>('/api/Upstox/status'),
+    enabled,
+    refetchInterval: 60_000,
+  })
+}
+
+/** Funds, positions and holdings, read from Upstox when asked: four calls, never polled. */
+export function useUpstoxAccount() {
+  return useMutation({
+    mutationFn: () => api.get<import('./upstox').UpstoxAccount>('/api/Upstox/account'),
+  })
+}
+
 /** Dhan's automatic PIN + TOTP sign-in: set up or not, and what it last did. */
 export function useDhanAutoSignIn(enabled = true) {
   return useQuery({

@@ -207,4 +207,20 @@ check "Ira's actions can be switched off"           '{"Enabled": false}'        
 check "and on, whatever the case"                   '{"Enabled": true}'                           "$(actions AI_ACTIONS_ENABLED=TRUE)"
 check "anything else for the switch is ignored"     "null"                                        "$(actions AI_ACTIONS_ENABLED=yes)"
 
+upstox() {  # key=value ... -> the Upstox section as sorted JSON
+  python3 - "$@" <<'PY'
+import json, sys
+sys.path.insert(0, "scripts")
+from _gen_local_settings import build_api_settings
+env = dict(arg.split("=", 1) for arg in sys.argv[1:])
+print(json.dumps(build_api_settings(env).get("Upstox"), sort_keys=True))
+PY
+}
+
+echo "Upstox section"
+check "key, secret, redirect and user are written"  '{"ApiKey": "k", "ApiSecret": "s", "RedirectUri": "https://x/api/upstox/callback", "UserId": "AB1234"}' \
+  "$(upstox UPSTOX_API_KEY=k UPSTOX_API_SECRET=s UPSTOX_REDIRECT_URI=https://x/api/upstox/callback UPSTOX_USER_ID=AB1234)"
+check "unset keys are left out, not written empty"  '{}'                                          "$(upstox UPSTOX_API_KEY= UPSTOX_USER_ID=)"
+check "no token is ever written"                    '{"ApiKey": "k"}'                             "$(upstox UPSTOX_API_KEY=k UPSTOX_ACCESS_TOKEN=eyJdead)"
+
 [ "$FAILS" -eq 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }
