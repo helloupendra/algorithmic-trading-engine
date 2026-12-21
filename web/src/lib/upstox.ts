@@ -121,6 +121,58 @@ export function positionsPnl(positions: UpstoxPosition[]): number | null {
   return known.reduce((sum, p) => sum + (p.pnl ?? 0), 0)
 }
 
+// ---------------------------------------------------------------- Test API
+
+/** The profile in full, as the Test API shows it. The API masks the id and the email. */
+export interface UpstoxProfileCard {
+  userId: string
+  userName: string
+  email: string
+  broker: string
+  userType: string
+  isActive: boolean
+  poa: boolean
+  /** Null when Upstox did not say. */
+  ddpi: boolean | null
+  exchanges: string[]
+  products: string[]
+  orderTypes: string[]
+}
+
+export interface UpstoxTestStep {
+  step: string
+  ok: boolean
+  detail: string
+}
+
+export interface UpstoxTestReport {
+  ok: boolean
+  steps: UpstoxTestStep[]
+  profile: UpstoxProfileCard | null
+  expiresUtc: string | null
+  milliseconds: number | null
+  checkedUtc: string
+}
+
+export type UpstoxTokenResult =
+  | { ok: true; expiresUtc: string; profile: UpstoxProfileCard }
+  | { ok: false; errorCode: string | null; error: string }
+
+/**
+ * Whether pasted text can be an access token: the same rule the API applies
+ * (a leading "Bearer " is dropped; 20 to 4096 characters; no spaces or line breaks).
+ */
+export function looksLikeToken(text: string): boolean {
+  let t = text.trim()
+  if (/^bearer /i.test(t)) t = t.slice(7).trim()
+  return t.length >= 20 && t.length <= 4096 && /^[\x21-\x7e]+$/.test(t)
+}
+
+/** "Yes" / "No" / "Not given", for the profile's flags. */
+export function yesNo(value: boolean | null | undefined): string {
+  return value == null ? 'Not given' : value ? 'Yes' : 'No'
+}
+
 // ---------------------------------------------------------------- orders
 
 export interface UpstoxOrderReadiness {

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using AlgoTrading.Application.Interfaces;
@@ -16,6 +17,31 @@ public sealed record UpstoxProfile(
     IReadOnlyList<string> Exchanges,
     IReadOnlyList<string> Products,
     IReadOnlyList<string> OrderTypes);
+
+/// <summary>
+/// The account's profile in full, for the Test API section: the name and a
+/// masked email let the operator see it is the right account.
+/// </summary>
+/// <param name="UserId">Masked ("••••34").</param>
+/// <param name="Email">Masked ("so•••@example.com").</param>
+/// <param name="Ddpi">Null when Upstox did not say.</param>
+public sealed record UpstoxProfileCard(
+    string UserId,
+    string UserName,
+    string Email,
+    string Broker,
+    string UserType,
+    bool IsActive,
+    bool Poa,
+    bool? Ddpi,
+    IReadOnlyList<string> Exchanges,
+    IReadOnlyList<string> Products,
+    IReadOnlyList<string> OrderTypes);
+
+/// <summary>A token Upstox accepted, and whose it is.</summary>
+/// <param name="UserId">The real user id, for the account pin: kept on the server, never answered.</param>
+/// <param name="Milliseconds">How long Upstox took to answer.</param>
+public sealed record UpstoxTokenCheck(UpstoxProfileCard Profile, string UserId, long Milliseconds);
 
 /// <summary>The account's money (Upstox's <c>equity</c> block, which carries every segment since 19 Jul 2025).</summary>
 public sealed record UpstoxFunds(
@@ -154,6 +180,31 @@ public sealed class UpstoxApiClient
         return Profile(Data(doc.RootElement));
     }
 
+    /// <summary>The profile in full, read with the saved token: the Test API section.</summary>
+    public async Task<UpstoxTokenCheck> TestProfileAsync(CancellationToken cancellationToken)
+    {
+        var (token, _) = await ResolveTokenAsync(cancellationToken);
+        return await ProfileCheckAsync(token, savedToken: true, cancellationToken);
+    }
+
+    /// <summary>
+    /// Asks Upstox whose <paramref name="token"/> is, without saving it and without
+    /// touching the saved session, even when Upstox refuses it.
+    /// </summary>
+    public Task<UpstoxTokenCheck> CheckTokenAsync(string token, CancellationToken cancellationToken) =>
+        ProfileCheckAsync(token, savedToken: false, cancellationToken);
+
+    private async Task<UpstoxTokenCheck> ProfileCheckAsync(string token, bool savedToken, CancellationToken cancellationToken)
+    {
+        long started = Stopwatch.GetTimestamp();
+        using var doc = await GetAsync(ProfilePath, token, "the profile", cancellationToken, savedToken);
+        long ms = (long)Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+        var data = Data(doc.RootElement);
+        string userId = Str(data, "user_id");
+        if (userId.Length == 0) throw new UpstoxApiException("Upstox's profile named no account.");
+        return new UpstoxTokenCheck(ProfileCard(data), userId, ms);
+    }
+
     /// <summary>The day's positions alone: what a SELL is checked against.</summary>
     public async Task<IReadOnlyList<UpstoxPosition>> PositionsAsync(CancellationToken cancellationToken)
     {
@@ -215,6 +266,28 @@ public sealed class UpstoxApiClient
             Strings(data, "exchanges"),
             Strings(data, "products"),
             Strings(data, "order_types"));
+    }
+
+    public static UpstoxProfileCard ProfileCard(JsonElement data) => new(
+        UpstoxLoginFlow.Mask(Str(data, "user_id")),
+        Str(data, "user_name"),
+        MaskEmail(Str(data, "email")),
+        Str(data, "broker"),
+        Str(data, "user_type"),
+        Bool(data, "is_active"),
+        Bool(data, "poa"),
+        BoolOrNull(data, "ddpi"),
+        Strings(data, "exchanges"),
+        Strings(data, "products"),
+        Strings(data, "order_types"));
+
+    /// <summary>"someone@example.com" → "so•••@example.com": enough to recognise, too little to copy.</summary>
+    public static string MaskEmail(string? email)
+    {
+        string e = (email ?? string.Empty).Trim();
+        if (e.Length == 0) return string.Empty;
+        int at = e.IndexOf('@');
+        return at < 1 ? "•••" : e[..Math.Min(2, at)] + "•••" + e[at..];
     }
 
     /// <summary>The <c>equity</c> block; null when Upstox sent none.</summary>
@@ -294,7 +367,11 @@ public sealed class UpstoxApiClient
 
     // --------------------------------------------------------------- plumbing
 
-    private async Task<JsonDocument> GetAsync(string path, string token, string what, CancellationToken cancellationToken)
+    /// <param name="savedToken">
+    /// The token is the saved session's: a refusal blanks the session. False for a
+    /// token being checked before it is saved, which leaves the session alone.
+    /// </param>
+    private async Task<JsonDocument> GetAsync(string path, string token, string what, CancellationToken cancellationToken, bool savedToken = true)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"{_settings.CurrentValue.ApiBaseUrl.TrimEnd('/')}{path}");
         request.Headers.TryAddWithoutValidation("Authorization", $"Bearer {token}");
@@ -320,6 +397,13 @@ public sealed class UpstoxApiClient
 
         var error = doc is null ? null : ErrorOf(doc.RootElement);
         doc?.Dispose();
+
+        if ((status == 401 || error?.Code == InvalidTokenCode) && !savedToken)
+        {
+            throw new UpstoxApiException(
+                "Upstox does not accept this token. It may be cut short, from another app, or past 03:30 IST, when every Upstox token ends.",
+                error?.Code, isAuthFailure: true);
+        }
 
         if (status == 401 || error?.Code == InvalidTokenCode)
         {
@@ -379,6 +463,11 @@ public sealed class UpstoxApiClient
 
     private static bool Bool(JsonElement obj, string name) =>
         obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
+
+    private static bool? BoolOrNull(JsonElement obj, string name) =>
+        obj.ValueKind == JsonValueKind.Object && obj.TryGetProperty(name, out var v) && v.ValueKind is JsonValueKind.True or JsonValueKind.False
+            ? v.ValueKind == JsonValueKind.True
+            : null;
 
     private static IReadOnlyList<string> Strings(JsonElement obj, string name)
     {

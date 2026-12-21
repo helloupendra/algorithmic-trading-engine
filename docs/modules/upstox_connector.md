@@ -24,6 +24,8 @@ Every Upstox fact below comes from Upstox's API documentation, read on
 | Daily sign-in (Connect → Upstox login → callback), bound to the administrator's browser | **Built** 2026-12-21 |
 | Token end at 03:30 IST, with a "connect again" prompt from then on | **Built** |
 | Read-only account: profile, funds, positions, holdings | **Built**: `GET /api/Upstox/status`, `GET /api/Upstox/account`, and a panel on the connector's page |
+| Test API: app set up, today's token, and the profile from Upstox | **Built**: `GET /api/Upstox/test`, the "Test API" section |
+| Connect with a pasted access token, checked with Upstox first | **Built**: `POST /api/Upstox/token` |
 | Instrument list: the day's index options, read from Upstox's public files | **Built** (part 2) |
 | Limit orders: place, cancel, order book, trades, find by tag | **Built** (part 2), off unless `UPSTOX_ORDERS_ENABLED=true` |
 | A supervised test order from the console | **Built** (part 2) |
@@ -42,7 +44,10 @@ Every Upstox fact below comes from Upstox's API documentation, read on
 4. Optional: set `UPSTOX_USER_ID` to the account's Upstox user id. A sign-in
    to any other account is then refused and nothing is saved.
 5. Press **Connect**, sign in on Upstox, and you land back on the connector's
-   page with "connected".
+   page with "connected". If you made today's access token another way, paste
+   it under **Connect with a token** instead.
+6. Press **Test API**. It shows whether the key and secret are saved, whether
+   there is a token for today, and the account's profile as Upstox answers it.
 
 `UPSTOX_REDIRECT_URI` is needed only when the redirect is not
 `https://openfno.com/api/upstox/callback`. `scripts/_gen_local_settings.py`
@@ -73,6 +78,16 @@ The broker registry resolves a single broker, and the FYERS sign-in depends on
 that, so a second registered broker would break it. Part 2 adds Upstox's orders
 through an interface of its own and leaves that registry alone.
 
+**Connect with a token.** An access token made outside Connect can be pasted
+in the Test API section. The API first asks Upstox whose it is
+(`GET /v2/user/profile` with that token), and saves it as the day's session only
+if Upstox accepts it and it belongs to the pinned account (`UPSTOX_USER_ID`),
+when one is pinned. A token Upstox refuses is not saved and leaves the current
+session alone. The token is never shown again, never logged, and never part of
+an answer. The page takes it in a password field. A leading `Bearer ` is
+dropped. Text with spaces or line breaks inside, or under 20 characters, is
+refused before any call.
+
 **Token life.** Upstox issues no refresh token. A token works until **03:30 IST
 the next morning**, whatever time it was issued. One issued at 02:00 ends at
 03:30 the same night. From 03:30 the connector reads "not connected", and an
@@ -98,9 +113,13 @@ All admin only. Nothing on these routes can send an order.
 | GET | `/api/upstox/callback` | Upstox's redirect (open to the browser, checked by state + cookie) |
 | GET | `/api/Upstox/status` | whether Upstox accepts the token, until when, and what the account may trade (exchanges, products, order types) |
 | GET | `/api/Upstox/account` | funds, positions and holdings, read now |
+| GET | `/api/Upstox/test` | the Test API: app set up, today's token, and the full profile, read now |
+| POST | `/api/Upstox/token` | connects with a pasted access token, after Upstox accepts it |
 
-The answers mask the user id ("••••34") and never include the account's name or
-email. Both routes answer `200` with `ok: false` and the reason when Upstox
+The answers mask the user id ("••••34"). Only the Test API and a pasted token's
+answer carry the account holder's name and a masked email ("so•••@example.com"),
+so the operator can see it is the right account. No answer carries the full
+email. These routes answer `200` with `ok: false` and the reason when Upstox
 refuses or cannot be reached: the problem is the answer. `authFailure: true`
 means press Connect.
 

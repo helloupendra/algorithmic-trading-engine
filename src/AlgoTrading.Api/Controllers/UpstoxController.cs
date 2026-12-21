@@ -12,8 +12,9 @@ namespace AlgoTrading.Api.Controllers;
 /// and Disconnect go through the shared connector paths like every vendor's.
 /// </summary>
 /// <remarks>
-/// Nothing here can place, change or cancel an order. Authorization is per
-/// action: the callback is open to the browser, everything else is admin only.
+/// Orders go only through the routes under <c>orders/</c>, each admin only, and
+/// are refused unless switched on. Authorization is per action: the callback is
+/// open to the browser, everything else is admin only.
 /// </remarks>
 [Authorize]
 [ApiController]
@@ -101,6 +102,47 @@ public class UpstoxController : ControllerBase
         catch (UpstoxApiException ex)
         {
             return Ok(new { ok = false, authFailure = ex.IsAuthFailure, errorCode = ex.ErrorCode, error = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// The Test API section: is the app set up, is there a token for today, and
+    /// the account's profile as Upstox answers it now. One call to Upstox.
+    /// </summary>
+    [HttpGet("test")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> Test(CancellationToken cancellationToken) =>
+        Ok(await UpstoxSelfTest.RunAsync(_login, _api, TimeProvider.System, cancellationToken));
+
+    /// <summary>The body of <see cref="SaveToken"/>.</summary>
+    public sealed record TokenBody(string? AccessToken);
+
+    /// <summary>
+    /// Connects with an access token made outside Connect, pasted on the page.
+    /// Upstox is asked whose it is first; nothing is saved if Upstox refuses it or
+    /// it is another account than the one pinned. The token is never answered back.
+    /// </summary>
+    [HttpPost("token")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<IActionResult> SaveToken([FromBody] TokenBody? body, CancellationToken cancellationToken)
+    {
+        string? token = UpstoxLoginFlow.CleanToken(body?.AccessToken);
+        if (token is null)
+            return BadRequest(new { message = "That is not an Upstox access token. Paste the whole token and nothing else." });
+
+        try
+        {
+            var check = await _api.CheckTokenAsync(token, cancellationToken);
+            var signIn = await _login.SaveCheckedTokenAsync(token, check.UserId, cancellationToken);
+            return Ok(new { ok = true, expiresUtc = signIn.ExpiresUtc, profile = check.Profile });
+        }
+        catch (UpstoxApiException ex)
+        {
+            return Ok(new { ok = false, errorCode = ex.ErrorCode, error = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return Ok(new { ok = false, errorCode = (string?)null, error = ex.Message });
         }
     }
 

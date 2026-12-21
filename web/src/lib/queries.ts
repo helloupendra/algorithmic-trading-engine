@@ -1799,6 +1799,26 @@ export function useUpstoxAccount() {
   })
 }
 
+/** The Test API: app set up, today's token, and the profile from Upstox. One call to Upstox, when pressed. */
+export function useUpstoxTest() {
+  return useMutation({
+    mutationFn: () => api.get<import('./upstox').UpstoxTestReport>('/api/Upstox/test'),
+  })
+}
+
+/** Connects with a pasted access token, once Upstox has said whose it is. */
+export function useUpstoxSaveToken() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (accessToken: string) =>
+      api.post<import('./upstox').UpstoxTokenResult>('/api/Upstox/token', { accessToken }),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: ['upstox'] })
+      qc.invalidateQueries({ queryKey: ['providers'] })
+    },
+  })
+}
+
 /** Whether Upstox orders could be sent now, and under which rules. Makes no call to Upstox. */
 export function useUpstoxOrderReadiness(enabled = true) {
   return useQuery({

@@ -1,7 +1,7 @@
 /**
- * The Upstox connector's own section: is the day's sign-in accepted by Upstox,
- * and what the account holds. Read only: there is no order button here, and the
- * API has no order call for Upstox yet.
+ * The Upstox connector's own sections: the Test API (and a pasted token), the
+ * account read only, and the orders, which stay off unless switched on in the
+ * server's .env and send nothing without a person's typed confirmation.
  */
 
 import { useState } from 'react'
@@ -11,12 +11,15 @@ import {
   useUpstoxCancelOrder,
   useUpstoxOrderBook,
   useUpstoxOrderReadiness,
+  useUpstoxSaveToken,
   useUpstoxStatus,
+  useUpstoxTest,
   useUpstoxTestOrder,
 } from '../../lib/queries'
 import { formatDateTime, formatInr, formatInrSigned, formatNumber, formatPrice } from '../../lib/format'
 import { Badge, EmptyState, InlineError, Panel } from '../../components/ui'
-import { canSendTestOrder, positionsPnl, upstoxStatusView } from '../../lib/upstox'
+import { canSendTestOrder, looksLikeToken, positionsPnl, upstoxStatusView, yesNo } from '../../lib/upstox'
+import type { UpstoxProfileCard } from '../../lib/upstox'
 
 export function UpstoxPanel({ provider }: { provider: Provider }) {
   const connected = provider.session.isConnected
@@ -367,6 +370,132 @@ export function UpstoxOrdersPanel({ provider }: { provider: Provider }) {
             ))}
           </ol>
         </div>
+      )}
+    </Panel>
+  )
+}
+
+/** The profile Upstox answered with, as label/value rows. */
+export function UpstoxProfileRows({ profile }: { profile: UpstoxProfileCard }) {
+  const rows: Array<[string, string]> = [
+    ['Name', profile.userName || '—'],
+    ['User id', profile.userId || '—'],
+    ['Email', profile.email || '—'],
+    ['Broker', profile.broker || '—'],
+    ['Account type', profile.userType || '—'],
+    ['Active', yesNo(profile.isActive)],
+    ['POA', yesNo(profile.poa)],
+    ['DDPI', yesNo(profile.ddpi)],
+    ['Exchanges', profile.exchanges.join(', ') || '—'],
+    ['Products', profile.products.join(', ') || '—'],
+    ['Order types', profile.orderTypes.join(', ') || '—'],
+  ]
+  return (
+    <div className="kv-grid" style={{ marginTop: 12 }}>
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <span>{label}</span>
+          <span>{value}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Test API: checks the app's key and secret and today's token, then reads the
+ * account's profile from Upstox. Also takes an access token made outside
+ * Connect: the API asks Upstox whose it is before saving it.
+ */
+export function UpstoxTestPanel() {
+  const test = useUpstoxTest()
+  const saveToken = useUpstoxSaveToken()
+  const [token, setToken] = useState('')
+  const report = test.data
+  const saved = saveToken.data
+
+  return (
+    <Panel title="Test API">
+      <p className="muted small">
+        Checks that the Upstox app's key and secret are saved and that there is a token for today, then asks Upstox for
+        the account's profile. It reads only: nothing is changed and no order is sent.
+      </p>
+      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        <button className="btn btn--primary" onClick={() => test.mutate()} disabled={test.isPending}>
+          {test.isPending ? 'Testing…' : 'Test API'}
+        </button>
+      </div>
+      {test.isError && <InlineError error={test.error} />}
+
+      {report && (
+        <>
+          <ul className="small" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }}>
+            {report.steps.map((s) => (
+              <li key={s.step} style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 6 }}>
+                <Badge tone={s.ok ? 'pos' : 'neg'}>{s.ok ? 'OK' : 'Problem'}</Badge>
+                <span>
+                  <strong>{s.step}</strong>: {s.detail}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {report.profile && (
+            <>
+              <p className="small-note muted" style={{ marginTop: 8 }}>
+                Profile read {formatDateTime(report.checkedUtc)}. Token valid until {formatDateTime(report.expiresUtc)}.
+              </p>
+              <UpstoxProfileRows profile={report.profile} />
+            </>
+          )}
+        </>
+      )}
+
+      <h3 className="section-title" style={{ marginTop: 16 }}>
+        Connect with a token
+      </h3>
+      <p className="muted small">
+        Made today's access token yourself, outside Connect? Paste it here. The desk asks Upstox whose it is and saves it
+        only if Upstox accepts it. Every Upstox token ends at 03:30 IST.
+      </p>
+      <form
+        className="form-row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (looksLikeToken(token)) saveToken.mutate(token.trim(), { onSuccess: (r) => r.ok && setToken('') })
+        }}
+      >
+        <div className="field">
+          <label className="field__label" htmlFor="upx-token">
+            Access token
+          </label>
+          <input
+            id="upx-token"
+            className="field__input mono"
+            type="password"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+        <button className="btn" disabled={saveToken.isPending || !looksLikeToken(token)}>
+          {saveToken.isPending ? 'Checking…' : 'Check and save'}
+        </button>
+      </form>
+      {saveToken.isError && <InlineError error={saveToken.error} />}
+      {saved && !saved.ok && (
+        <div className="alert alert--error" role="alert" style={{ marginTop: 12 }}>
+          {saved.error}
+        </div>
+      )}
+      {saved?.ok && (
+        <>
+          <div className="alert alert--success" role="status" style={{ marginTop: 12 }}>
+            Saved. Upstox accepted the token for {saved.profile.userName || saved.profile.userId}; it is valid until{' '}
+            {formatDateTime(saved.expiresUtc)}.
+          </div>
+          <UpstoxProfileRows profile={saved.profile} />
+        </>
       )}
     </Panel>
   )

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { canSendTestOrder, positionsPnl, upstoxStatusView } from './upstox'
+import { canSendTestOrder, looksLikeToken, positionsPnl, upstoxStatusView, yesNo } from './upstox'
 import type { UpstoxOrderReadiness, UpstoxPosition, UpstoxProfile, UpstoxStatus } from './upstox'
 
 const profile: UpstoxProfile = {
@@ -101,5 +101,28 @@ describe('canSendTestOrder', () => {
     expect(canSendTestOrder(ready, 'X', '0', words)).toBe(false)
     expect(canSendTestOrder(ready, 'X', 'abc', words)).toBe(false)
     expect(canSendTestOrder(undefined, 'X', '5', words)).toBe(false)
+  })
+})
+
+describe('looksLikeToken', () => {
+  it('takes a whole token, with or without "Bearer " and spaces around it', () => {
+    expect(looksLikeToken('eyJpasted.fixture-token.0001')).toBe(true)
+    expect(looksLikeToken('  Bearer eyJpasted.fixture-token.0001\n')).toBe(true)
+  })
+
+  it('refuses text that cannot be a token', () => {
+    expect(looksLikeToken('')).toBe(false)
+    expect(looksLikeToken('short')).toBe(false)
+    expect(looksLikeToken('eyJpasted fixture-token.0001')).toBe(false)
+    expect(looksLikeToken('eyJpasted.fixture-\ntoken.0001')).toBe(false)
+    expect(looksLikeToken('x'.repeat(4097))).toBe(false)
+  })
+})
+
+describe('yesNo', () => {
+  it('says when Upstox did not say', () => {
+    expect(yesNo(true)).toBe('Yes')
+    expect(yesNo(false)).toBe('No')
+    expect(yesNo(null)).toBe('Not given')
   })
 })
