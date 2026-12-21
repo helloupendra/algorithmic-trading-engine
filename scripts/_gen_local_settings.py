@@ -230,12 +230,26 @@ def build_upstox_settings(env: dict[str, str]) -> dict:
     registration's environment fallback still applies. No token is ever
     written: the daily sign-in owns it, encrypted in the database.
     """
-    return only_set({
+    upstox: dict = only_set({
         "ApiKey": env.get("UPSTOX_API_KEY", ""),
         "ApiSecret": env.get("UPSTOX_API_SECRET", ""),
         "RedirectUri": env.get("UPSTOX_REDIRECT_URI", ""),
         "UserId": env.get("UPSTOX_USER_ID", ""),
     })
+    # Orders stay off unless .env says true, exactly; anything else is left out.
+    orders: dict = only_set({
+        "Product": env.get("UPSTOX_ORDER_PRODUCT", "").strip().upper(),
+        "AlgoName": env.get("UPSTOX_ALGO_NAME", "").strip(),
+    })
+    enabled = env.get("UPSTOX_ORDERS_ENABLED", "").strip().lower()
+    if enabled in ("true", "false"):
+        orders["Enabled"] = enabled == "true"
+    lots = env.get("UPSTOX_ORDER_MAX_LOTS", "").strip()
+    if lots.isdigit() and int(lots) > 0:
+        orders["MaxLots"] = int(lots)
+    if orders:
+        upstox["Orders"] = orders
+    return upstox
 
 
 def build_portfolio_settings(env: dict[str, str]) -> dict:

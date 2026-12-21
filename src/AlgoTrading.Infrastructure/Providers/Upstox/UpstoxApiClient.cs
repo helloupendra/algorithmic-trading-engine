@@ -91,8 +91,8 @@ public sealed class UpstoxApiException(string message, string? errorCode = null,
 /// </summary>
 /// <remarks>
 /// Read only: the four paths below are the only ones this class calls, all with
-/// GET (<c>UpstoxConnectorTests</c> checks the source). The order path is a
-/// separate piece of work and will live in a file of its own.
+/// GET (<c>UpstoxConnectorTests</c> checks the source). Orders live in
+/// <see cref="UpstoxOrderClient"/>, a file of their own.
 /// </remarks>
 public sealed class UpstoxApiClient
 {
@@ -152,6 +152,14 @@ public sealed class UpstoxApiClient
         var (token, _) = await ResolveTokenAsync(cancellationToken);
         using var doc = await GetAsync(ProfilePath, token, "the profile", cancellationToken);
         return Profile(Data(doc.RootElement));
+    }
+
+    /// <summary>The day's positions alone: what a SELL is checked against.</summary>
+    public async Task<IReadOnlyList<UpstoxPosition>> PositionsAsync(CancellationToken cancellationToken)
+    {
+        var (token, _) = await ResolveTokenAsync(cancellationToken);
+        using var doc = await GetAsync(PositionsPath, token, "the positions", cancellationToken);
+        return Positions(Data(doc.RootElement));
     }
 
     /// <summary>Profile, funds, positions and holdings, read now. Funds may be missing (<see cref="UpstoxAccount.FundsNote"/>).</summary>

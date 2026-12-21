@@ -1799,6 +1799,41 @@ export function useUpstoxAccount() {
   })
 }
 
+/** Whether Upstox orders could be sent now, and under which rules. Makes no call to Upstox. */
+export function useUpstoxOrderReadiness(enabled = true) {
+  return useQuery({
+    queryKey: ['upstox', 'orders', 'readiness'],
+    queryFn: () => api.get<import('./upstox').UpstoxOrderReadiness>('/api/Upstox/orders/readiness'),
+    enabled,
+    refetchInterval: 60_000,
+  })
+}
+
+/** Today's Upstox orders and trades, read when asked. */
+export function useUpstoxOrderBook() {
+  return useMutation({
+    mutationFn: () => api.get<import('./upstox').UpstoxOrderBook>('/api/Upstox/orders'),
+  })
+}
+
+/** One real limit BUY of one lot, cancelled at once: the proof the order path works. */
+export function useUpstoxTestOrder() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { symbol: string; limitPrice: number; confirm: string }) =>
+      api.post<import('./upstox').UpstoxTestOrderResult>('/api/Upstox/orders/test', body),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['upstox', 'orders', 'readiness'] }),
+  })
+}
+
+/** Cancels one open Upstox order. */
+export function useUpstoxCancelOrder() {
+  return useMutation({
+    mutationFn: (orderId: string) =>
+      api.post<{ ok: boolean; message?: string; error?: string }>(`/api/Upstox/orders/${encodeURIComponent(orderId)}/cancel`, {}),
+  })
+}
+
 /** Dhan's automatic PIN + TOTP sign-in: set up or not, and what it last did. */
 export function useDhanAutoSignIn(enabled = true) {
   return useQuery({

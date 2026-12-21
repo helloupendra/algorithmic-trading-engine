@@ -25,6 +25,12 @@ public static class UpstoxRegistration
             // appsettings.Local.json has no Upstox section.
             if (string.IsNullOrWhiteSpace(section["UserId"])) s.UserId = configuration["UPSTOX_USER_ID"] ?? s.UserId;
             if (string.IsNullOrWhiteSpace(section["RedirectUri"]) && Set(configuration["UPSTOX_REDIRECT_URI"]) is { } redirect) s.RedirectUri = redirect;
+
+            var orders = section.GetSection("Orders");
+            if (orders["Enabled"] is null && bool.TryParse(configuration["UPSTOX_ORDERS_ENABLED"], out bool enabled)) s.Orders.Enabled = enabled;
+            if (orders["Product"] is null && Set(configuration["UPSTOX_ORDER_PRODUCT"]) is { } product) s.Orders.Product = product;
+            if (orders["MaxLots"] is null && int.TryParse(configuration["UPSTOX_ORDER_MAX_LOTS"], out int lots) && lots > 0) s.Orders.MaxLots = lots;
+            if (orders["AlgoName"] is null && Set(configuration["UPSTOX_ALGO_NAME"]) is { } algo) s.Orders.AlgoName = algo;
         });
 
         catalog.Add(UpstoxProvider.Descriptor);
@@ -51,6 +57,13 @@ public static class UpstoxRegistration
 
         // The account, read only.
         services.AddScoped<UpstoxApiClient>();
+
+        // Orders: the day's instrument list (public files, kept in memory for
+        // the day), the per-day count, and the client every order goes through.
+        services.AddHttpClient(UpstoxInstruments.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(2));
+        services.AddSingleton<UpstoxInstruments>();
+        services.AddSingleton<UpstoxOrderCounter>();
+        services.AddScoped<UpstoxOrderClient>();
 
         return services;
     }

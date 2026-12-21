@@ -120,3 +120,73 @@ export function positionsPnl(positions: UpstoxPosition[]): number | null {
   if (known.length === 0) return null
   return known.reduce((sum, p) => sum + (p.pnl ?? 0), 0)
 }
+
+// ---------------------------------------------------------------- orders
+
+export interface UpstoxOrderReadiness {
+  enabled: boolean
+  signedIn: boolean
+  product: string
+  maxLots: number
+  maxOrdersPerDay: number
+  placedToday: number
+  algoNameSet: boolean
+  instrumentsReadUtc: string | null
+  instrumentCount: number | null
+  /** The words a person types to send the test order. */
+  testConfirmation: string
+}
+
+export interface UpstoxOrder {
+  orderId: string
+  exchangeOrderId: string
+  instrumentToken: string
+  tradingSymbol: string
+  transactionType: string
+  orderType: string
+  product: string
+  quantity: number
+  price: number | null
+  averagePrice: number | null
+  filledQuantity: number | null
+  pendingQuantity: number | null
+  status: string
+  statusMessage: string
+  tag: string
+  orderTimestamp: string
+  isFinal: boolean
+}
+
+export interface UpstoxTrade {
+  tradeId: string
+  orderId: string
+  instrumentToken: string
+  tradingSymbol: string
+  transactionType: string
+  quantity: number
+  averagePrice: number | null
+  exchangeTimestamp: string
+}
+
+export type UpstoxOrderBook = { ok: true; orders: UpstoxOrder[]; trades: UpstoxTrade[] } | UpstoxFailure
+
+export interface UpstoxTestOrderResult {
+  ok: boolean
+  filled?: boolean
+  tag?: string
+  finalStatus?: string | null
+  error?: string
+  steps: string[]
+}
+
+/** Whether the test order may be sent: orders on, signed in, a symbol, a price, and the words typed exactly. */
+export function canSendTestOrder(
+  readiness: UpstoxOrderReadiness | undefined,
+  symbol: string,
+  price: string,
+  confirm: string,
+): boolean {
+  if (!readiness || !readiness.enabled || !readiness.signedIn) return false
+  const value = Number(price)
+  return symbol.trim().length > 0 && Number.isFinite(value) && value > 0 && confirm.trim() === readiness.testConfirmation
+}

@@ -329,11 +329,12 @@ public class UpstoxConnectorTests
     }
 
     [Fact]
-    public void No_file_of_the_connector_places_an_order_yet()
+    public void Only_the_order_client_names_an_order_path()
     {
         var dir = Path.Combine(RepoRoot(), "src", "AlgoTrading.Infrastructure", "Providers", "Upstox");
         var words = new Regex(@"/v\d/order|place[-_]?order|PlaceOrder|order/place", RegexOptions.IgnoreCase);
         var offenders = Directory.GetFiles(dir, "*.cs")
+            .Where(f => Path.GetFileName(f) != "UpstoxOrderClient.cs")
             .SelectMany(f => File.ReadLines(f).Select((l, i) => (f, l, i)))
             .Where(x => words.IsMatch(x.l))
             .Select(x => $"{Path.GetFileName(x.f)}:{x.i + 1}")
