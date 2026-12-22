@@ -122,6 +122,7 @@ export function popoverLeft(triggerLeft: number | null, viewportWidth: number, w
 
 const CONNECTOR_TONE: Record<ConnectorState, Tone> = {
   ready: 'pos',
+  unchecked: 'idle',
   'sign-in': 'neg',
   expired: 'neg',
   'not-set-up': 'idle',
@@ -158,7 +159,7 @@ function HealthItem({ backend, nse, mcx, heartbeats }: {
   const backendState = backendPulse({ isDown: down, restartedAt: backend.restartedAt, status: backend.data })
   // With the API down every other answer is stale, so only the backend speaks.
   // A missing sign-in is an alarm only on a day NSE trades.
-  const summary = down ? null : connectorsSummary(providers.data, feeds.data, nse?.isTradingDay !== false, now)
+  const summary = down ? null : connectorsSummary(providers.data, feeds.data, nse?.isTradingDay !== false, now, heartbeats)
   const feedList = down ? [] : feedPulses(feeds.data, heartbeats, nse?.isMarketOpen === true, now)
   const calendar = down ? null : calendarPulse(nse, mcx)
   const headline = headlinePulse([calendar, summary?.pulse, ...feedList, backendState].filter((p): p is Pulse => !!p))

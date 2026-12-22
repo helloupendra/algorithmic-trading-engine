@@ -509,7 +509,7 @@ export function HealthOverview() {
 
   // Every connector and every feed, not one vendor's: with FYERS, Dhan and
   // TrueData a "FYERS session" tile answered a third of the question.
-  const connectors = connectorsSummary(providers.data, feedList.data, session.data?.isTradingDay !== false, Date.now())
+  const connectors = connectorsSummary(providers.data, feedList.data, session.data?.isTradingDay !== false, Date.now(), ingestors.data)
   const running = feedDiagnostics(feedList.data, ingestors.data, Date.now()).rows.filter((r) => r.processTone === 'pos')
   const feedsBeating = running.length > 0 && running.every((r) => r.heartbeatTone === 'pos')
 
@@ -546,7 +546,7 @@ export function HealthOverview() {
           value={connectors ? connectors.pulse.label.replace(/^Connectors /, '') : '…'}
           tone={connectors ? (connectors.pulse.tone === 'idle' || connectors.pulse.tone === 'live' ? undefined : connectors.pulse.tone) : undefined}
           to="/system/connectors"
-          sub={connectors ? connectors.lines.filter((l) => l.state !== 'not-set-up').map((l) => `${l.name} ${l.state === 'ready' ? '✓' : '✗'}`).join(' · ') : undefined}
+          sub={connectors ? connectors.lines.filter((l) => l.state !== 'not-set-up').map((l) => `${l.name} ${l.state === 'ready' ? '✓' : l.state === 'unchecked' ? 'not checked' : '✗'}`).join(' · ') : undefined}
         />
         <StatTile
           label="Live data"

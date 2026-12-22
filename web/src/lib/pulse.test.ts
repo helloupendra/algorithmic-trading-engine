@@ -213,14 +213,52 @@ describe('connectorsSummary', () => {
   const replayP = provider('replay', 'Replay', { auth: 'None', isConfigured: false })
   const feed = (key: string, running: boolean): LiveFeed => ({ key, displayName: key, isRunning: running, managed: running, processId: running ? 1 : null, source: running ? 'managed' : 'none' })
 
+  const beat = (sourceName: string, at: string, extra: Partial<IngestorStatus> = {}): IngestorStatus => ({
+    sourceName,
+    status: 'Running',
+    lastHeartbeatUtc: at,
+    lastWatchlistRefreshUtc: null,
+    currentSubscribedSymbols: [],
+    lastError: null,
+    updatedUtc: at,
+    isHealthy: false,
+    ...extra,
+  })
+
   it('is one quiet pill when every connector that is set up is ready', () => {
-    const s = connectorsSummary([fyersP, dhanP, truedataP, replayP], [feed('fyers', false), feed('dhan', true)], true, at)!
+    const fed = [beat('python-truedata-feed', '2026-09-15T02:29:58Z', { isHealthy: true })]
+    const s = connectorsSummary([fyersP, dhanP, truedataP, replayP], [feed('fyers', false), feed('dhan', true)], true, at, fed)!
     expect(s.pulse).toMatchObject({ label: 'Connectors 3/3 ready', tone: 'pos' })
     expect(s.lines.map((l) => l.key)).toEqual(['fyers', 'dhan', 'truedata'])
     expect(s.lines[0]).toMatchObject({ role: 'Broker + data', feed: 'feed off' })
     expect(s.lines[1].session).toContain('valid until')
-    expect(s.lines[2].session).toBe('signs in automatically')
+    expect(s.lines[2]).toMatchObject({ state: 'ready', session: 'signs in automatically · feeding now' })
     expect(s.liveFeeds).toEqual(['Dhan'])
+  })
+
+  it('calls an API-key connector ready only when its own feed shows the key works', () => {
+    const angelP = provider('angel', 'Angel One', { auth: 'ApiKey', session: { isConnected: false, connectedUtc: null, ageSeconds: null, needsReconnect: false } })
+    const line = (beats?: IngestorStatus[]) => connectorsSummary([dhanP, angelP], [feed('dhan', true)], true, at, beats)!.lines[1]
+
+    // A saved key and no heartbeat: nobody knows. Not ready, not a fault.
+    expect(line(undefined)).toMatchObject({ state: 'unchecked', session: 'set up, not checked · it has never fed' })
+    // Fed yesterday evening, within a day, no refusal: its sign-in worked.
+    expect(line([beat('python-angel-feed', '2026-09-14T10:00:00Z')])).toMatchObject({ state: 'ready' })
+    expect(line([beat('python-angel-feed', '2026-09-14T10:00:00Z')]).session).toContain('last fed')
+    // Its last heartbeat is three weeks old (Angel One, 2 Dec → 22 Dec 2026): not checked, whatever it last said.
+    const old = line([beat('python-angel-feed', '2026-08-25T05:08:00Z')])
+    expect(old.state).toBe('unchecked')
+    expect(old.session).toContain('set up, not checked · last heartbeat')
+    expect(old.session).toContain('(Running)')
+    // Refused within the day: still not checked.
+    expect(line([beat('python-angel-feed', '2026-09-15T02:00:00Z', { status: 'Refused', lastError: 'connection dropped' })]).state).toBe('unchecked')
+  })
+
+  it('counts an unchecked connector without calling it ready or raising the alarm', () => {
+    const s = connectorsSummary([fyersP, dhanP, truedataP], [feed('fyers', false), feed('dhan', true)], true, at)!
+    expect(s.lines[2].state).toBe('unchecked')
+    expect(s.pulse).toMatchObject({ label: 'Connectors 2/3 ready', short: '2/3 ready', tone: 'idle' })
+    expect(s.dataOn?.key).toBe('dhan')
   })
 
   it('names the one connector that needs a sign-in, and is calm on a holiday', () => {

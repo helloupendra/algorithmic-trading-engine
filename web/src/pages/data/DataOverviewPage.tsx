@@ -27,6 +27,7 @@ import { formatAge, formatDateTime, formatNumber, shortSymbol } from '../../lib/
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { SymbolMastersPanel } from './SymbolMastersPanel'
 import { meaningfulError } from '../../lib/pulse'
+import { feedsOverview, heartbeatView, recordingListCount } from '../../lib/feeds'
 import { IconArrowRight, IconDatabase, IconPulse, IconWarning } from '../../components/icons'
 import {
   CATEGORY_ORDER,
@@ -283,6 +284,7 @@ function LivePipelinePanel() {
 
   const healthy = (ingestors.data ?? []).filter((f) => f.isHealthy).length
   const isRunning = process.data?.isRunning || healthy > 0
+  const now = Date.now()
 
   return (
     <Panel
@@ -318,8 +320,8 @@ function LivePipelinePanel() {
                     ages (1024) or wrapped every pair onto two lines. */}
                 <div className="ingestor__head">
                   <b className="mono">{s.sourceName}</b>
-                  <Badge tone={s.isHealthy ? 'pos' : 'warn'}>
-                    {s.isHealthy ? s.status : `${s.status} · stale`}
+                  <Badge tone={heartbeatView(s, now).tone}>
+                    {heartbeatView(s, now).label}
                   </Badge>
                   <span className="muted" style={{ fontSize: 12.5 }}>
                     {formatNumber(s.currentSubscribedSymbols.length)} symbols subscribed
@@ -356,24 +358,17 @@ export function DataOverviewPage() {
   const session = useMarketSession()
 
   const feeds = ingestors.data ?? []
-  const healthy = feeds.filter((f) => f.isHealthy).length
-  const isRunning = process.data?.isRunning || healthy > 0
+  // One live feed is a healthy desk; the others are backups (feedsOverview).
+  const overview = feedsOverview(ingestors.data, Date.now())
+  const isRunning = process.data?.isRunning || overview.live.length > 0
   const marketOpen = session.data?.isMarketOpen ?? false
-  // The newest heartbeat of any source, not the first source the API lists.
-  const latestBeat = feeds
-    .map((f) => f.lastHeartbeatUtc)
-    .filter((t): t is string => !!t)
-    .sort((a, b) => Date.parse(b) - Date.parse(a))[0]
+  const recording = recordingListCount(watchlist.data, watchlist.error)
 
   const covRows = coverage.data ?? []
   const totalBars = covRows.reduce((sum, r) => sum + r.barCount, 0)
   const coveredSymbols = new Set(covRows.map((r) => r.symbol)).size
 
-  const feedTone = !isRunning
-    ? undefined
-    : healthy === feeds.length && feeds.length > 0
-      ? 'pos'
-      : 'warn'
+  const feedTone = !isRunning ? undefined : overview.live.length > 0 ? 'pos' : 'warn'
 
   return (
     <div className="page data-page">
@@ -395,16 +390,19 @@ export function DataOverviewPage() {
           value={process.isPending ? '…' : isRunning ? 'Running' : 'Stopped'}
           tone={feedTone as 'pos' | 'warn' | undefined}
           sub={
-            feeds.length > 0
-              ? `${healthy}/${feeds.length} sources healthy · beat ${formatAge(latestBeat)}`
-              : 'no heartbeat recorded yet'
+            feeds.length === 0
+              ? 'no heartbeat recorded yet'
+              : overview.live.length > 0
+                ? `${overview.live.join(' + ')} live${overview.idle > 0 ? ` · ${overview.idle} backup${overview.idle === 1 ? '' : 's'} idle` : ''} · beat ${formatAge(overview.newestUtc)}`
+                : `no feed live · last beat ${formatAge(overview.newestUtc)}`
           }
           to="/data/feeds"
         />
         <StatTile
           label="Recording list"
-          value={formatNumber(watchlist.data?.length ?? 0)}
-          sub={`${formatNumber(quotes.data?.length ?? 0)} symbols with a latest quote`}
+          value={recording.value}
+          tone={recording.note ? 'warn' : undefined}
+          sub={recording.note ?? `${formatNumber(quotes.data?.length ?? 0)} symbols with a latest quote`}
           to="/data/feeds"
         />
         <StatTile
