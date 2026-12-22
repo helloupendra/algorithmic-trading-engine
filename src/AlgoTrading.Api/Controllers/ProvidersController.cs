@@ -208,6 +208,16 @@ public class ProvidersController : ControllerBase
             // A data connector with a daily browser sign-in brings its own flow;
             // brokers answer through the broker registry as before.
             var flow = _loginFlows.FirstOrDefault(f => string.Equals(f.ProviderKey, descriptor.Key, StringComparison.OrdinalIgnoreCase));
+            if (flow is IStatefulProviderLoginFlow stateful)
+            {
+                // A vendor that returns a state gets the brokers' binding: the
+                // callback is accepted only from this administrator's browser.
+                return Ok(new
+                {
+                    authUrl = await _oauth.BeginAsync(
+                        HttpContext, descriptor.Key, state => stateful.GetLoginUrlAsync(state, cancellationToken), cancellationToken),
+                });
+            }
             if (flow is not null)
             {
                 return Ok(new { authUrl = await flow.GetLoginUrlAsync(cancellationToken) });

@@ -282,6 +282,12 @@ export interface ConnectorLine {
   feedRunning: boolean
   /** Needs a person, or the desk, to sign it in each day (not an API key that signs itself in). */
   signsInDaily: boolean
+  /**
+   * Gives the desk nothing yet: no data and no orders (Upstox while only its
+   * sign-in and account view are built). Listed, but never counted in the
+   * headline or raised as a sign-in to make: signing it in feeds nothing.
+   */
+  deliversNothing: boolean
 }
 
 export interface ConnectorsSummary {
@@ -311,7 +317,7 @@ function dateTimeIst(iso: string): string {
  * once — and the full list opens under it.
  *
  * Connectors nobody set up are listed but never raise the alarm: a vendor not
- * added is a choice, not a fault.
+ * added is a choice, not a fault. Nor do connectors that deliver nothing yet.
  */
 export function connectorsSummary(
   providers: Provider[] | undefined,
@@ -357,10 +363,11 @@ export function connectorsSummary(
         feed: feed ? (feed.isRunning ? 'feed running' : 'feed off') : null,
         feedRunning: feed?.isRunning === true,
         signsInDaily: p.auth !== 'ApiKey',
+        deliversNothing: deliversNothing(p),
       }
     })
 
-  const configured = lines.filter((l) => l.state !== 'not-set-up')
+  const configured = lines.filter((l) => l.state !== 'not-set-up' && !l.deliversNothing)
   const needHand = configured.filter((l) => l.state === 'sign-in' || l.state === 'expired')
   const liveFeeds = lines.filter((l) => l.feedRunning).map((l) => l.name)
   const detail = lines.map((l) => `${l.name}: ${l.session}${l.feed ? ` · ${l.feed}` : ''}`).join('\n')
@@ -416,6 +423,12 @@ export function connectorsSummary(
   }
 
   return { pulse, lines, liveFeeds, dataOn, backupsDown }
+}
+
+/** No data and no orders: true only when the connector says so (an older API sends no capabilities). */
+function deliversNothing(p: Provider): boolean {
+  const c = p.capabilities
+  return c != null && !c.history && !c.liveTicks && !c.quotes && !c.optionChain && !c.orders
 }
 
 // --- backend and the one-line summary -------------------------------------------
