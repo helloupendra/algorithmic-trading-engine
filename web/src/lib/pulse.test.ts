@@ -258,6 +258,22 @@ describe('connectorsSummary', () => {
     expect(connectorsSummary([fyersP, notSetUp], [], true, at)!.pulse).toMatchObject({ label: 'Connectors 1/1 ready', tone: 'pos' })
   })
 
+  it('never asks for a sign-in on a connector that delivers nothing yet', () => {
+    // Upstox while only its sign-in and read-only account are built: no data, no orders.
+    const nothing = { history: false, liveTicks: false, quotes: false, optionChain: false, orders: false } as Provider['capabilities']
+    const upstoxOut = provider('upstox', 'Upstox', {
+      kind: 'Execution',
+      capabilities: nothing,
+      session: { isConnected: false, connectedUtc: null, ageSeconds: null, needsReconnect: true },
+    })
+    const s = connectorsSummary([fyersP, dhanP, upstoxOut], [feed('dhan', true)], true, at)!
+    expect(s.pulse).toMatchObject({ label: 'Connectors 2/2 ready', tone: 'pos' })
+    expect(s.lines.map((l) => l.key)).toContain('upstox')
+    expect(s.pulse.title).toContain('Upstox: not signed in')
+    const trading = provider('upstox', 'Upstox', { kind: 'Execution', capabilities: { ...nothing, orders: true }, session: upstoxOut.session })
+    expect(connectorsSummary([fyersP, dhanP, trading], [], true, at)!.pulse).toMatchObject({ label: 'Upstox sign-in needed', tone: 'neg' })
+  })
+
   it('gives each headline a short form for a narrow bar', () => {
     const expired = provider('dhan', 'Dhan', { session: { isConnected: true, connectedUtc: '2026-09-14T02:15:00Z', ageSeconds: 90000, needsReconnect: true, expiresUtc: '2026-09-15T02:15:00Z' } })
     const fyersOut = provider('fyers', 'FYERS', { kind: 'Both', isBroker: true, session: { isConnected: false, connectedUtc: null, ageSeconds: null, needsReconnect: true } })
