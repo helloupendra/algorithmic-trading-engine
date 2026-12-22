@@ -481,6 +481,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
             VenueState state = new(0, null, false, false, "sent");
             var waited = TimeSpan.Zero;
+            bool killed = false;
             while (waited < wait)
             {
                 await _delay(poll, cancellationToken);
@@ -496,6 +497,13 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                 }
 
                 if (state.Final) break;
+
+                // The kill switch cancels a resting entry at once, not when its wait is up.
+                if (!isExit && await _market.KillSwitchOnAsync(cancellationToken))
+                {
+                    killed = true;
+                    break;
+                }
             }
 
             if (!state.Final)
@@ -549,6 +557,16 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             }
 
             if (remaining <= 0) break;
+
+            if (killed)
+            {
+                await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Cancel, LiveTradeSeverity.Warn,
+                    $"The kill switch came on: the entry order was cancelled at once"
+                    + (got > 0 ? $"; {got} units had filled and are kept (the paper close sends their exit)." : "; nothing filled."),
+                    attempt: attempt, tag: order.Tag, positionId: positionId));
+                exhausted = false;
+                break;
+            }
 
             if (got > 0 && !isExit)
             {

@@ -247,6 +247,9 @@ def build_upstox_settings(env: dict[str, str]) -> dict:
     lots = env.get("UPSTOX_ORDER_MAX_LOTS", "").strip()
     if lots.isdigit() and int(lots) > 0:
         orders["MaxLots"] = int(lots)
+    per_day = env.get("UPSTOX_ORDERS_PER_DAY", "").strip()
+    if per_day.isdigit() and int(per_day) > 0:
+        orders["MaxOrdersPerDay"] = int(per_day)
     if orders:
         upstox["Orders"] = orders
     return upstox

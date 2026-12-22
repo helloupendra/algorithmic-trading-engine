@@ -168,8 +168,9 @@ public sealed class LiveTradingDesk(
             await broker.WhyNotReadyAsync(cancellationToken),
             await market.KillSwitchOnAsync(cancellationToken),
             "The kill switch stops every run and closes its paper positions; each paper close sends the live exit too, "
-            + "at the bid with the same three tries. No new entry goes while it is on: an entry order already resting at the broker "
-            + "is cancelled when its 10 s are up and not tried again. \"Close all\" on this page closes the live positions without stopping the runs.",
+            + "at the bid with the same three tries. No new entry goes while it is on, and an entry order resting at the broker "
+            + "is cancelled at once. It is written in this log with who pulled it. \"Close all\" on this page closes the routed "
+            + "positions without stopping the runs.",
             new
             {
                 price = "BUY at the ask, SELL at the bid (a limit that fills at once)",

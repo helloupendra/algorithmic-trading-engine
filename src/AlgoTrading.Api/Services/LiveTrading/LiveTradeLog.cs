@@ -83,6 +83,23 @@ public sealed partial class LiveTradeLog(
     }
 
     /// <summary>
+    /// The kill switch pulled or released, as an owner's action in the live
+    /// log, with what it does to the routed scripts.
+    /// </summary>
+    public Task<LiveTradeEvent?> KillSwitchAsync(bool on, string? by, string? reason) =>
+        WriteAsync(new LiveTradeEvent
+        {
+            Kind = LiveTradeEventKinds.OwnerAction,
+            Severity = on ? LiveTradeSeverity.Error : LiveTradeSeverity.Warn,
+            Message = on
+                ? $"Kill switch PULLED by {by ?? "admin"}{(string.IsNullOrWhiteSpace(reason) ? "" : $" ({reason.Trim()})")}. "
+                  + "No new live or shadow entry; an entry order resting at the broker is cancelled at once; "
+                  + "each paper close sends its exit at the bid, three tries."
+                : $"Kill switch released by {by ?? "admin"}{(string.IsNullOrWhiteSpace(reason) ? "" : $" ({reason.Trim()})")}. "
+                  + "Entries can go again once runs are started.",
+        });
+
+    /// <summary>
     /// Masks what looks like a credential: a JWT, a long opaque token, an IP
     /// address. Order ids, prices and tags survive: the log is useless without
     /// them, and none of them opens anything.

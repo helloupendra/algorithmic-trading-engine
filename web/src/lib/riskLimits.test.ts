@@ -124,6 +124,8 @@ describe('the kill switch panel', () => {
     expect(text.startsWith('Pull the kill switch?')).toBe(true)
     expect(text).toContain('every open position in every account')
     expect(text).toContain('squared off')
+    expect(text).toContain('Trade → Live')
+    expect(text).toContain('cancelled at once')
   })
 
   it('asks before releasing too', () => {

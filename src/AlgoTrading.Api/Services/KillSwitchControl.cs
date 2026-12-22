@@ -11,7 +11,8 @@ public sealed class KillSwitchControl(
     IPaperTradingService paper,
     StrategyRunControl runs,
     StrategyProcessRegistry registry,
-    TradingDbContext db)
+    TradingDbContext db,
+    LiveTrading.LiveTradeLog? liveLog = null)
 {
     public sealed record Result(int StoppedRuns, long[] RemainingRuns, int OpenPositions)
     {
@@ -24,6 +25,8 @@ public sealed class KillSwitchControl(
         try
         {
             await risk.ActivateKillSwitchAsync(actor, reason, cancellationToken);
+            // The live log says it first: the closes it causes follow in the same log.
+            if (liveLog is not null) await liveLog.KillSwitchAsync(true, actor, reason);
             // Once persisted, finishing the stop must outlive a disconnected browser.
             return await StopAsync(actor ?? "admin");
         }
@@ -33,7 +36,11 @@ public sealed class KillSwitchControl(
     public async Task DeactivateAsync(string? actor, string? reason, CancellationToken cancellationToken)
     {
         await registry.StartGate.WaitAsync(cancellationToken);
-        try { await risk.DeactivateKillSwitchAsync(actor, reason, cancellationToken); }
+        try
+        {
+            await risk.DeactivateKillSwitchAsync(actor, reason, cancellationToken);
+            if (liveLog is not null) await liveLog.KillSwitchAsync(false, actor, reason);
+        }
         finally { registry.StartGate.Release(); }
     }
 

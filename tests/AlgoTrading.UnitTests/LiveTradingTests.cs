@@ -245,6 +245,57 @@ public class LiveTradingTests
     }
 
     [Fact]
+    public async Task The_kill_switch_cancels_a_resting_entry_at_once_and_tries_no_more()
+    {
+        using var desk = new LiveDesk();
+        desk.Route(LiveRouteModes.Live, lots: 1);
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Live.Script(Rest(), Rest(), Rest());
+        desk.Live.OnRead = () => desk.Market.KillSwitch = true;    // pulled while the order rests
+
+        await desk.Router.ProcessAsync(desk.Buy(), CancellationToken.None);
+
+        Assert.Equal(1, desk.Live.Placed);
+        Assert.Equal(1, desk.Live.Cancelled);
+        Assert.Contains(desk.Lines(), x => x.Kind == "Cancel" && x.Message.Contains("cancelled at once; nothing filled"));
+        Assert.DoesNotContain(desk.Lines(), x => x.Kind == "Miss");
+        Assert.Empty(desk.Positions());
+    }
+
+    [Fact]
+    public async Task The_kill_switch_does_not_stop_an_exit_that_rests()
+    {
+        using var desk = new LiveDesk();
+        desk.Route(LiveRouteModes.Live, lots: 1);
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Buy(), CancellationToken.None);
+
+        desk.Market.KillSwitch = true;
+        desk.Live.Script(Rest(), Fill());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+
+        Assert.Equal(3, desk.Live.Placed);                         // the exit tried again and sold
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+    }
+
+    [Fact]
+    public async Task Pulling_and_releasing_the_kill_switch_are_owner_lines_in_the_log()
+    {
+        using var desk = new LiveDesk();
+        var log = desk.Services.GetRequiredService<LiveTradeLog>();
+
+        await log.KillSwitchAsync(true, "admin", " market crashed ");
+        await log.KillSwitchAsync(false, "admin", null);
+
+        var lines = desk.Lines();
+        Assert.All(lines, x => Assert.Equal("OwnerAction", x.Kind));
+        Assert.Equal("error", lines[0].Severity);
+        Assert.StartsWith("Kill switch PULLED by admin (market crashed). No new live or shadow entry", lines[0].Message);
+        Assert.Equal("Kill switch released by admin. Entries can go again once runs are started.", lines[1].Message);
+    }
+
+    [Fact]
     public async Task A_stale_quote_sends_no_order_and_alerts()
     {
         using var desk = new LiveDesk();
@@ -728,6 +779,9 @@ public class LiveTradingTests
 
         public bool UnknownNext { get; set; }
 
+        /// <summary>Runs on every read: something that happens while an order rests.</summary>
+        public Action? OnRead { get; set; }
+
         public void Script(params Step[] steps)
         {
             foreach (var s in steps) _steps.Enqueue(s);
@@ -757,6 +811,7 @@ public class LiveTradingTests
 
         public Task<VenueState> ReadAsync(VenueOrder order, CancellationToken cancellationToken)
         {
+            OnRead?.Invoke();
             var (step, quantity) = _orders[order.Tag];
             int filled = step.Filled < 0 ? quantity : step.Filled;
             return Task.FromResult(new VenueState(filled, filled > 0 ? order.Limit : null, step.Final, false, step.Final ? "complete" : "open"));

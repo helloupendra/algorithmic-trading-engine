@@ -115,7 +115,9 @@ export function killSwitchConfirmText(activate: boolean): string {
   return activate
     ? 'Pull the kill switch?\n\n' +
         'Every strategy is stopped and every open position in every account, traders’ included, is squared off at the last mark. ' +
-        'New strategy starts and positions are blocked until it is released. It is announced to Telegram.'
+        'New strategy starts and positions are blocked until it is released. It is announced to Telegram.\n\n' +
+        'Scripts routed to the broker (Trade → Live): no new entry, an entry order resting at the broker is cancelled at once, ' +
+        'and each open position is sold at the bid, three tries.'
     : 'Release the kill switch?\n\n' +
         'Every account can open new positions again. Stopped strategies must be started again explicitly. It is announced to Telegram.'
 }

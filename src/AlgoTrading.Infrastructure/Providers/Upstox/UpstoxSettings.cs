@@ -58,12 +58,17 @@ public sealed class UpstoxOrderSettings
     /// </summary>
     public string Product { get; set; } = "I";
 
-    /// <summary>The most lots one order may carry. The owner trades two lots and does not change size.</summary>
+    /// <summary>
+    /// The most lots one order may carry (UPSTOX_ORDER_MAX_LOTS). Kept small
+    /// here; the desk sets it high, as the owner chooses the size on Trade → Live.
+    /// The exchange's freeze quantity is checked on its own whatever this is.
+    /// </summary>
     public int MaxLots { get; set; } = 2;
 
     /// <summary>
     /// The most orders the desk may place on Upstox in one IST day, counted
-    /// in this process. A runaway loop stops here instead of at Upstox's rate limit.
+    /// in this process (UPSTOX_ORDERS_PER_DAY). A runaway loop stops here
+    /// instead of at Upstox's rate limit.
     /// </summary>
     public int MaxOrdersPerDay { get; set; } = 40;
 

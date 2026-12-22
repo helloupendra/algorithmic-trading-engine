@@ -6,6 +6,7 @@ using AlgoTrading.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using System.Reflection;
 
 namespace AlgoTrading.UnitTests;
@@ -73,6 +74,36 @@ public sealed class KillSwitchControlTests
         await control.DeactivateAsync("admin", "Resolved", CancellationToken.None);
         Assert.Empty(desk.Registry.List()); // Releasing allows a new start; it never resumes old runs.
         Assert.IsType<OkObjectResult>(await desk.Start("NIFTY"));
+    }
+
+    [Fact]
+    public async Task Pulling_and_releasing_it_are_written_in_the_live_log()
+    {
+        using var desk = new RunnerDesk();
+        await using var db = desk.Db();
+        var (_, risk, paper) = Services(desk, db);
+        using var services = new Microsoft.Extensions.DependencyInjection.ServiceCollection()
+            .AddSingleton(db)
+            .BuildServiceProvider();
+        var liveLog = new AlgoTrading.Api.Services.LiveTrading.LiveTradeLog(
+            services.GetRequiredService<Microsoft.Extensions.DependencyInjection.IServiceScopeFactory>(),
+            new LiveOptions(), TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<AlgoTrading.Api.Services.LiveTrading.LiveTradeLog>.Instance);
+        var control = new KillSwitchControl(risk, paper, desk.RunControl(db), desk.Registry, db, liveLog);
+
+        await control.ActivateAsync("admin", "Emergency stop", CancellationToken.None);
+        await control.DeactivateAsync("admin", null, CancellationToken.None);
+
+        var lines = await db.LiveTradeEvents.AsNoTracking().OrderBy(x => x.Id).Select(x => x.Message).ToListAsync();
+        Assert.Equal(2, lines.Count);
+        Assert.StartsWith("Kill switch PULLED by admin (Emergency stop).", lines[0]);
+        Assert.StartsWith("Kill switch released by admin.", lines[1]);
+    }
+
+    private sealed class LiveOptions : Microsoft.Extensions.Options.IOptionsMonitor<AlgoTrading.Api.Services.LiveTrading.LiveTradingOptions>
+    {
+        public AlgoTrading.Api.Services.LiveTrading.LiveTradingOptions CurrentValue { get; } = new();
+        public AlgoTrading.Api.Services.LiveTrading.LiveTradingOptions Get(string? name) => CurrentValue;
+        public IDisposable? OnChange(Action<AlgoTrading.Api.Services.LiveTrading.LiveTradingOptions, string?> listener) => null;
     }
 
     [Fact]

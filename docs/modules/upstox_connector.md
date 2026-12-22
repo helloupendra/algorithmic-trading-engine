@@ -198,7 +198,7 @@ looks in `BSE_FO`.
 | `UPSTOX_ORDER_PRODUCT` | `Product` | `I` | `I` intraday (Upstox squares it off near the close if the desk has not) or `D` delivery. |
 | `UPSTOX_ORDER_MAX_LOTS` | `MaxLots` | `2` | The most lots in one order. |
 | `UPSTOX_ALGO_NAME` | `AlgoName` | empty | Sent as `X-Algo-Name` only when set. See below. |
-| (none) | `MaxOrdersPerDay` | `40` | The most orders in an IST day. |
+| `UPSTOX_ORDERS_PER_DAY` | `MaxOrdersPerDay` | `40` | The most orders in an IST day. |
 
 ### Routes
 
@@ -321,9 +321,13 @@ broker gets 1.
   the desk cancels its own orders (`ofno-` tags) still open at Upstox. Nothing
   is sent blind: an order in flight at the restart shows up in the match.
 * **The kill switch** stops every run and closes its paper positions; each
-  paper close sends the live exit too. No new entry goes while it is on. The
-  page also has **Close all** per mode (type `CLOSE ALL`), which closes the
-  routed positions without stopping the runs.
+  paper close sends the live exit too (at the bid, three tries). No new entry
+  goes while it is on, and an entry order resting at the broker is cancelled at
+  once (at its next read, within 2 s), not when its 10 s are up; whatever part
+  of it filled is kept and closed by the paper close. Pulling and releasing it
+  are owner lines in the live log, with who and why. The Risk page says this
+  beside the switch. Trade → Live also has **Close all** per mode (type
+  `CLOSE ALL`), which closes the routed positions without stopping the runs.
 
 ### The log
 
@@ -385,10 +389,12 @@ All admin only.
 * **The strategy's own day stop** (−₹4,000 per run) stays as on paper. The
   owner's design has no daily loss cap of its own; the owner presses the kill
   switch.
-* **The guard's caps still apply in live**: `UPSTOX_ORDER_MAX_LOTS` (2) per
-  order and 40 orders a day. A route with more lots is refused by the desk's
-  rule and logged. Three tries per order across several scripts can reach 40;
-  raise both in the server's settings before trading more.
+* **The guard's caps are set high on the desk** (22 Dec 2026, as the design
+  says, so they never stop a size the owner chose): `UPSTOX_ORDER_MAX_LOTS=100`
+  and `UPSTOX_ORDERS_PER_DAY=1000` in the server's `.env`. The guard's code and
+  its other rules are unchanged, and the exchange's freeze quantity (from
+  Upstox's instrument list) still caps one order. The code's defaults stay 2 and 40 for any other
+  install.
 * **Upstox setup**: redirect `https://openfno.com/api/upstox/callback`, the
   static IP registered, F&O enabled, the daily sign-in (the token ends 03:30
   IST), `UPSTOX_ORDER_PRODUCT=I`, `UPSTOX_ALGO_NAME` empty.
