@@ -100,14 +100,20 @@ public sealed class LiveTradingDesk(
 {
     public const int MaxLogLines = 5000;
 
+    /// <summary>How far back a script's last run still lists it.</summary>
+    public const int RecentDays = 14;
+
     public async Task<LiveOverview> OverviewAsync(CancellationToken cancellationToken)
     {
         var today = log.TodayIst;
         var dayStartUtc = IstTime.StartOfDayUtc(today);
 
+        // Scripts that ran in the last two weeks are listed, so a script can be
+        // switched before the morning's runs start; a route holds across days.
+        var listedFromUtc = IstTime.StartOfDayUtc(today.AddDays(-RecentDays));
         var runs = await db.SimulationRuns.AsNoTracking()
-            .Where(x => x.Mode == PaperTradingService.LivePaperMode && x.CreatedUtc >= dayStartUtc)
-            .Select(x => new { x.Id, x.UserId, x.StrategyName, x.ParametersJson })
+            .Where(x => x.Mode == PaperTradingService.LivePaperMode && x.CreatedUtc >= listedFromUtc)
+            .Select(x => new { x.Id, x.UserId, x.StrategyName, x.ParametersJson, x.CreatedUtc })
             .ToListAsync(cancellationToken);
         runs = runs.Where(x => !RecapClock.IsRecap(x.ParametersJson) && !string.IsNullOrWhiteSpace(x.StrategyName)).ToList();
 
@@ -133,7 +139,7 @@ public sealed class LiveTradingDesk(
                     route?.Lots ?? 1,
                     route?.HaltReason,
                     route?.HaltedUtc,
-                    runs.Where(r => r.UserId == k.UserId && r.StrategyName == k.StrategyName).Select(r => r.Id).OrderBy(id => id).ToList(),
+                    runs.Where(r => r.UserId == k.UserId && r.StrategyName == k.StrategyName && r.CreatedUtc >= dayStartUtc).Select(r => r.Id).OrderBy(id => id).ToList(),
                     route?.UpdatedUtc,
                     route?.UpdatedBy);
             })

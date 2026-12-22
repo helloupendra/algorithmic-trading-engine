@@ -294,11 +294,12 @@ export function LiveTradingPage() {
           <div className="tr-acct__head">
             <h2>Scripts</h2>
             <span className="dk-t3">
-              Off = paper only · Shadow = worked and logged, nothing sent · Live = real orders at Upstox. Paper runs the same in every mode.
+              Off = paper only · Shadow = worked and logged, nothing sent · Live = real orders at Upstox. Paper runs the same in every mode. A
+              setting holds from day to day until changed.
             </span>
           </div>
           {o.scripts.length === 0 ? (
-            <p className="tr-empty">No script has a run today yet. Scripts appear here once the runner starts them.</p>
+            <p className="tr-empty">No script has run on paper in the last two weeks. A script appears here once the runner has started it.</p>
           ) : (
             <div className="tr-scroll">
               <table className="dk-t lt-scripts">

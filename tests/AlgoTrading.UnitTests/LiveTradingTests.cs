@@ -461,6 +461,24 @@ public class LiveTradingTests
     }
 
     [Fact]
+    public async Task A_script_is_listed_before_its_morning_run_starts()
+    {
+        // The desk's run is from the day before: the morning's run has not started yet.
+        using var desk = new LiveDesk(IstTime.FromIst(new DateTime(2026, 12, 24, 8, 50, 0)));
+        await using var scope = desk.Services.CreateAsyncScope();
+        var console = scope.ServiceProvider.GetRequiredService<LiveTradingDesk>();
+
+        var overview = await console.OverviewAsync(CancellationToken.None);
+
+        var script = Assert.Single(overview.Scripts);
+        Assert.Equal("Opener", script.Display);
+        Assert.Equal(LiveRouteModes.Off, script.Mode);
+        Assert.Empty(script.RunsToday);
+        Assert.False(overview.OrdersEnabled);
+        Assert.Contains("kill switch", overview.KillSwitchEffect);
+    }
+
+    [Fact]
     public async Task The_download_is_a_csv_a_spreadsheet_cannot_run()
     {
         using var desk = new LiveDesk();
