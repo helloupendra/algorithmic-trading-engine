@@ -47,6 +47,7 @@ import {
   attentionLevel,
   attentionTone,
   dayTotals,
+  splitCarried,
   decisionStatus,
   examText,
   istWhen,
@@ -207,22 +208,41 @@ function Kpis({ d, now, go }: { d: Today; now: number; go: (t: TodayTab) => void
   const sentinel = s ? sentinelState(s.sentinelLastUtc, now) : null
   const verdict = s?.checkup ? verdictBadge({ status: 'done', verdict: s.checkup.verdict }) : null
   const total = totals ? totals.live + totals.stopped : 0
+  // The headline is today's runs; a book carried from an earlier day is named
+  // beside it, never summed into "today" (it made a winning day read as a loss).
+  const split = t ? splitCarried(t.runs, d.date || istDay(now)) : null
+  const head = split && split.carried.runs > 0 ? split.today : null
   return (
     <section className="tdy-kpis" aria-label="The day in figures">
       <Kpi
-        label="Run net P&L"
-        value={totals ? formatInrSigned(totals.net) : '—'}
-        tone={totals ? moneyTone(totals.net) : undefined}
+        label={head ? "Today's runs · net P&L" : 'Run net P&L'}
+        value={totals ? formatInrSigned(head ? head.net : totals.net) : '—'}
+        tone={totals ? moneyTone(head ? head.net : totals.net) : undefined}
         open={() => go('trading')}
-        hint="Full-run realized + open P&L − charges, including carried books. This is not the change since midnight. Opens Trading."
+        hint={
+          head
+            ? 'All accounts. Runs started today: realized + open P&L − charges. Books carried from earlier days are shown apart, under the figure. Opens Trading.'
+            : 'All accounts. Full-run realized + open P&L − charges. This is not the change since midnight. Opens Trading.'
+        }
         sub={
-          !totals ? (
+          !totals || !split ? (
             <span className="warn">not known: trading did not come back</span>
           ) : totals.accounts === 0 ? (
             'no live run today'
+          ) : head ? (
+            <>
+              all accounts · realized net <Rupees value={head.realizedNet} /> · open <Rupees value={head.unrealized} /> · charges{' '}
+              <span className="tdy-n">{formatInrWhole(head.charges)}</span>
+              <br />
+              carried {split.carried.runs === 1 ? 'book' : `books (${split.carried.runs})`}
+              {split.carried.since && <> since {shortDate(split.carried.since)}</>}, not in this figure: <Rupees value={split.carried.net} /> · with them{' '}
+              <Rupees value={totals.net} />
+              {(head.partial || split.carried.partial || totals.partial) && <span className="warn"> · some runs not known</span>}
+            </>
           ) : (
             <>
-              realized net <Rupees value={totals.realizedNet} /> · open <Rupees value={totals.unrealized} /> · charges <span className="tdy-n">{formatInrWhole(totals.charges)}</span>
+              all accounts · realized net <Rupees value={totals.realizedNet} /> · open <Rupees value={totals.unrealized} /> · charges{' '}
+              <span className="tdy-n">{formatInrWhole(totals.charges)}</span>
               {totals.partial && <span className="warn"> · some accounts not known</span>}
             </>
           )

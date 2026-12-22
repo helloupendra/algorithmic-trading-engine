@@ -767,6 +767,53 @@ export function dayTotals(t: TodayTrading): DayTotals {
   }
 }
 
+/** Runs summed: net, realized net, open P&L, charges; null parts are left out and flagged. */
+export interface RunSums {
+  runs: number
+  net: number | null
+  realizedNet: number | null
+  unrealized: number | null
+  charges: number | null
+  partial: boolean
+  /** The IST day (yyyy-MM-dd) the earliest of them started, or null. */
+  since: string | null
+}
+
+function sumRuns(runs: readonly TodayRun[]): RunSums {
+  const net = sumKnown(runs.map((r) => r.net))
+  const starts = runs.map((r) => r.startedUtc).filter((s): s is string => !!s).sort()
+  return {
+    runs: runs.length,
+    net: net.sum,
+    realizedNet: sumKnown(runs.map((r) => r.realizedNet)).sum,
+    unrealized: sumKnown(runs.map((r) => r.unrealized)).sum,
+    charges: sumKnown(runs.map((r) => r.charges)).sum,
+    partial: net.partial,
+    since: starts[0] ? istDayOf(starts[0]) : null,
+  }
+}
+
+/** The IST day (yyyy-MM-dd) a UTC time falls on. */
+function istDayOf(utc: string): string | null {
+  const ms = Date.parse(utc)
+  return Number.isNaN(ms) ? null : new Date(ms + 330 * 60_000).toISOString().slice(0, 10)
+}
+
+/**
+ * Today's runs apart from the carried books: a run started before today (IST)
+ * is a carried book, such as a Manual book kept open for weeks. Its whole-run
+ * P&L would otherwise sit inside "today" and make the day read as a loss or a
+ * win it was not. A run with no start time counts as today's.
+ */
+export function splitCarried(runs: readonly TodayRun[], today: string): { today: RunSums; carried: RunSums } {
+  const carried = runs.filter((r) => {
+    const day = r.startedUtc ? istDayOf(r.startedUtc) : null
+    return day != null && day < today
+  })
+  const fresh = runs.filter((r) => !carried.includes(r))
+  return { today: sumRuns(fresh), carried: sumRuns(carried) }
+}
+
 /** How many items need a look at each level, most serious first: [["High", 2], ["Medium", 4]]; levels with none left out. */
 export function attentionCounts(items: readonly AttentionItem[]): { label: string; tone: Tone; n: number }[] {
   const by = new Map<string, { label: string; tone: Tone; rank: number; n: number }>()

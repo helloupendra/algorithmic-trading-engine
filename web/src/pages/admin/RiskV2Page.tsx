@@ -251,6 +251,13 @@ function LimitsPanel() {
   )
 }
 
+/**
+ * What the two exposure figures cover, said on the tile: only the runs running
+ * now, before charges. Today's figures cover every run of the day after
+ * charges, so the two pages differ by design, not by error.
+ */
+const RISK_SCOPE = 'running runs only · before charges'
+
 function ExposurePanel() {
   const exposure = useLiveRiskExposure()
 
@@ -265,11 +272,13 @@ function ExposurePanel() {
                 label="Unrealised P&L"
                 value={formatInr(data.totalUnrealizedPnL)}
                 tone={data.totalUnrealizedPnL >= 0 ? 'pos' : 'neg'}
+                sub={RISK_SCOPE}
               />
               <StatTile
                 label="Realised P&L"
                 value={formatInr(data.totalRealizedPnL)}
                 tone={data.totalRealizedPnL >= 0 ? 'pos' : 'neg'}
+                sub={RISK_SCOPE}
               />
             </div>
 
