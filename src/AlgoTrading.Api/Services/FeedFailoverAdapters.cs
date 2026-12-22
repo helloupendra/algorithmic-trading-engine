@@ -7,6 +7,7 @@ using System.Text.Json;
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Application.Providers;
 using AlgoTrading.Infrastructure.Persistence;
+using AlgoTrading.Infrastructure.Providers.Angel;
 using AlgoTrading.Infrastructure.Providers.Dhan;
 using AlgoTrading.Infrastructure.Providers.Fyers;
 using AlgoTrading.Infrastructure.Services;
@@ -202,20 +203,56 @@ public sealed class RedisFeedTickSource : IFeedTickSource
 
 /// <summary>
 /// The feeds through the same supervisors the console and the morning job use:
-/// the Dhan feed from <see cref="FeedSupervisorRegistry"/>, FYERS as the
-/// <see cref="IngestorSupervisor"/> and its <see cref="ChainPollerSupervisor"/>.
+/// the Dhan and Angel One feeds from <see cref="FeedSupervisorRegistry"/>, FYERS
+/// as the <see cref="IngestorSupervisor"/> and its <see cref="ChainPollerSupervisor"/>.
 /// </summary>
 public sealed class SupervisedFeedFailoverFeeds : IFeedFailoverFeeds
 {
     private readonly FeedSupervisorRegistry _feeds;
     private readonly IngestorSupervisor _fyers;
     private readonly ChainPollerSupervisor _fyersChain;
+    private readonly IServiceScopeFactory _scopes;
 
-    public SupervisedFeedFailoverFeeds(FeedSupervisorRegistry feeds, IngestorSupervisor fyers, ChainPollerSupervisor fyersChain)
+    public SupervisedFeedFailoverFeeds(FeedSupervisorRegistry feeds, IngestorSupervisor fyers, ChainPollerSupervisor fyersChain, IServiceScopeFactory scopes)
     {
         _feeds = feeds;
         _fyers = fyers;
         _fyersChain = fyersChain;
+        _scopes = scopes;
+    }
+
+    public async Task<bool> AngelReadyAsync(CancellationToken cancellationToken)
+    {
+        if (_feeds.Get(AngelProvider.Key) is null) return false;
+        await using var scope = _scopes.CreateAsyncScope();
+        var credentials = await scope.ServiceProvider.GetRequiredService<IBrokerCredentialsProvider>()
+            .GetAsync(AngelProvider.Key, cancellationToken: cancellationToken);
+        return !string.IsNullOrWhiteSpace(credentials.ClientId);
+    }
+
+    public async Task<bool> AngelRunningAsync(CancellationToken cancellationToken)
+        => _feeds.Get(AngelProvider.Key) is { } angel && (await angel.GetStatusAsync(cancellationToken)).IsRunning;
+
+    public async Task<FeedStartOutcome> StartAngelAsync(CancellationToken cancellationToken)
+    {
+        if (_feeds.Get(AngelProvider.Key) is not { } angel) return new FeedStartOutcome(false, "Angel One feed: none registered");
+        var outcome = await angel.StartAsync(cancellationToken);
+        // 400 is "already running", which is as good as started.
+        return new FeedStartOutcome(outcome.Started || outcome.StatusCode == StatusCodes.Status400BadRequest, $"Angel One feed: {outcome.Message}");
+    }
+
+    public async Task<string> StopAngelAsync(string reason, CancellationToken cancellationToken)
+    {
+        if (_feeds.Get(AngelProvider.Key) is not { } angel) return "Angel One feed: none registered";
+        var outcome = await angel.StopAsync(reason, cancellationToken);
+        return $"Angel One feed: {outcome.Message}" + (outcome.ExitConfirmed ? string.Empty : " (its exit is not confirmed)");
+    }
+
+    public async Task<string> StartDhanAsync(CancellationToken cancellationToken)
+    {
+        if (_feeds.Get(DhanProvider.Key) is not { } dhan) return "Dhan feed: none registered";
+        var outcome = await dhan.StartAsync(cancellationToken);
+        return $"Dhan feed: {outcome.Message}";
     }
 
     public async Task<DhanFeedProcess> DhanAsync(CancellationToken cancellationToken)

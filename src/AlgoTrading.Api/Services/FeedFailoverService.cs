@@ -10,8 +10,8 @@ using Microsoft.Extensions.Options;
 namespace AlgoTrading.Api.Services;
 
 /// <summary>
-/// Switches the desk from a silent Dhan feed to FYERS during the NSE session —
-/// or, in a dry run (the default), says that it would and why.
+/// Switches the desk from a silent Dhan feed to Angel One, or FYERS, during the
+/// NSE session — or, in a dry run (the default), says that it would and why.
 /// </summary>
 /// <remarks>
 /// On 24 Sep 2026 the last Dhan tick was 11:27:36 and the first FYERS tick
@@ -35,11 +35,16 @@ namespace AlgoTrading.Api.Services;
 /// reported, never acted on: this watches the NSE session only.
 /// </para>
 /// <para>
-/// <b>What it does.</b> Only while Dhan is the feed (the Dhan feed runs and the
-/// FYERS feed does not), from 09:20 IST while NSE is open. FYERS is checked
-/// with a real call first. Signed in: stop the Dhan feed, start the FYERS feed
-/// and its chain poller — the sequence of market-open.sh's own fallback, Dhan's
-/// option chain recorder left running — and confirm fresh FYERS ticks within
+/// <b>What it does.</b> Only while Dhan is the feed (the Dhan feed runs and
+/// neither the FYERS nor the Angel One feed does), from 09:20 IST while NSE is
+/// open. The order is the morning job's (owner, 2 Dec 2026): Angel One first,
+/// because it signs itself in, then FYERS. With Angel One set up: stop the Dhan
+/// feed, start Angel One, and confirm fresh ticks within <see cref="VerifyWithin"/>.
+/// If none come, stop Angel One and go on to FYERS when it is signed in, or
+/// start the Dhan feed again when it is not, rather than leave nothing running.
+/// Without Angel One, FYERS is checked with a real call first. Signed in: stop
+/// the Dhan feed, start the FYERS feed and its chain poller — Dhan's option
+/// chain recorder left running — and confirm fresh FYERS ticks within
 /// <see cref="VerifyWithin"/>, then one critical alert with the cause. Not
 /// signed in: a reminder every <see cref="SignInReminderEvery"/>, and the
 /// switch as soon as the sign-in lands. At most one switch a day, recorded
@@ -139,7 +144,12 @@ public sealed class FeedFailoverService : BackgroundService
         public bool StoreUnreadableLogged { get; set; }
     }
 
-    private sealed record Verification(DateTime SwitchedUtc, Incident Incident, string Actions);
+    private enum Backup { Angel, Fyers }
+
+    private static string Name(Backup backup) => backup == Backup.Angel ? "Angel One" : "FYERS";
+
+    /// <param name="AngelFailed">FYERS was started because Angel One sent nothing: said in the alert.</param>
+    private sealed record Verification(DateTime SwitchedUtc, Incident Incident, string Actions, Backup Backup, string? AngelFailed = null);
 
     private enum Verdict { Fresh, Stale, Unknown }
 
@@ -153,7 +163,7 @@ public sealed class FeedFailoverService : BackgroundService
             "FEED FAILOVER: {State} — checks every {Every:0} s from {From} IST while NSE is open; acts on NSE/BSE ticks older than {Stale:0} s on {Checks} checks in a row.",
             !options.Enabled ? "switched off (FeedFailover:Enabled=false)"
                 : options.DryRun ? "dry run (logs and one message per incident; switches nothing)"
-                : "live (switches Dhan to FYERS at most once a day)",
+                : "live (switches Dhan to Angel One, or FYERS, at most once a day)",
             CheckEvery.TotalSeconds, WatchFromIst.ToString(@"hh\:mm", CultureInfo.InvariantCulture), StaleAfter.TotalSeconds, StaleChecksToAct);
 
         using var timer = new PeriodicTimer(CheckEvery, _time);
@@ -318,33 +328,45 @@ public sealed class FeedFailoverService : BackgroundService
         // A dry run has said all it has to say about this incident.
         if (dryRun && incident.WouldSwitchSent) return;
 
+        // Angel One first: it signs itself in, so the switch never waits for a person.
+        bool angel = await _feeds.AngelReadyAsync(cancellationToken);
         var fyers = await _checks.CheckFyersAsync(cancellationToken);
-        if (fyers.State != FyersSignInState.SignedIn)
+        if (!angel && fyers.State != FyersSignInState.SignedIn)
         {
             await RemindSignInAsync(incident, fyers, dryRun, now, cancellationToken);
             return;
         }
 
         incident.DhanStatus ??= await _checks.DescribeDhanAsync(cancellationToken);
+        var backup = angel ? Backup.Angel : Backup.Fyers;
 
         if (dryRun)
         {
             incident.WouldSwitchSent = true;
-            _logger.LogWarning("FEED FAILOVER (dry run) would switch: {Cause}", Cause(incident, fyers, now));
+            _logger.LogWarning("FEED FAILOVER (dry run) would switch: Dhan → {Backup}; {Cause}", Name(backup), Cause(incident, fyers, now));
             _logger.LogInformation("FEED FAILOVER: Dhan says: {Dhan}", incident.DhanStatus);
+            string plan = angel
+                ? $"Would do: stop the Dhan feed, start the Angel One feed, and expect fresh ticks within {VerifyWithin.TotalSeconds:0} s; "
+                  + (fyers.State == FyersSignInState.SignedIn
+                      ? "if none come, stop it and start the FYERS feed and its chain poller."
+                      : "if none come, stop it and start the Dhan feed again (FYERS is not signed in).")
+                  + " Dhan's option chain recorder would keep running.\n"
+                  + "Dry run: nothing was changed. To switch now: Data → Feeds, stop dhan, start angel. To let the desk switch by itself: FeedFailover:DryRun=false."
+                : $"Would do: stop the Dhan feed, start the FYERS feed and its chain poller, and expect fresh FYERS ticks within {VerifyWithin.TotalSeconds:0} s. Dhan's option chain recorder would keep running.\n"
+                  + "Dry run: nothing was changed. To switch now: Data → Feeds, stop dhan, start fyers. To let the desk switch by itself: FeedFailover:DryRun=false.";
             await NotifyAsync(
                 NotificationCategory.Process,
                 NotificationSeverity.Warning,
-                "Feed failover (dry run): would switch Dhan → FYERS",
+                $"Feed failover (dry run): would switch Dhan → {Name(backup)}",
                 $"Dhan has sent no tick for over {StaleAfter.TotalSeconds:0} s on {StaleChecksToAct} checks in a row: {incident.Ages}. {incident.DhanProcess}.\n"
                 + $"Dhan says: {incident.DhanStatus}.\n"
+                + (angel ? "Angel One: set up (it signs itself in).\n" : string.Empty)
                 + $"FYERS: {fyers.Detail}.\n"
-                + $"Would do: stop the Dhan feed, start the FYERS feed and its chain poller, and expect fresh FYERS ticks within {VerifyWithin.TotalSeconds:0} s. Dhan's option chain recorder would keep running.\n"
-                + "Dry run: nothing was changed. To switch now: Data → Feeds, stop dhan, start fyers. To let the desk switch by itself: FeedFailover:DryRun=false.");
+                + plan);
             return;
         }
 
-        await SwitchAsync(incident, fyers, today, now, cancellationToken);
+        await SwitchAsync(incident, backup, fyers, today, now, cancellationToken);
     }
 
     private async Task RemindSignInAsync(Incident incident, FyersSignIn fyers, bool dryRun, DateTime now, CancellationToken cancellationToken)
@@ -368,11 +390,11 @@ public sealed class FeedFailoverService : BackgroundService
             + $" Repeated every {SignInReminderEvery.TotalMinutes:0} minutes while Dhan stays silent.");
     }
 
-    private async Task SwitchAsync(Incident incident, FyersSignIn fyers, DateOnly today, DateTime now, CancellationToken cancellationToken)
+    private async Task SwitchAsync(Incident incident, Backup backup, FyersSignIn fyers, DateOnly today, DateTime now, CancellationToken cancellationToken)
     {
         // Recorded before anything is stopped: whatever happens next, a restart
         // must find today's switch made and not try again.
-        string record = Clean($"{IstClock(now)} IST: switched Dhan → FYERS — {incident.Ages}", 500);
+        string record = Clean($"{IstClock(now)} IST: switched Dhan → {Name(backup)} — {incident.Ages}", 500);
         try
         {
             await using var scope = _scopes.CreateAsyncScope();
@@ -386,12 +408,20 @@ public sealed class FeedFailoverService : BackgroundService
         }
 
         string actions;
-        FyersStartOutcome started;
+        bool running;
         try
         {
             var stopped = await _feeds.StopDhanAsync($"Feed failover: {Clean(incident.Ages, 160)}", CancellationToken.None);
-            started = await _feeds.StartFyersAsync(CancellationToken.None);
-            actions = $"{stopped}; {started.Summary}";
+            if (backup == Backup.Angel)
+            {
+                var angel = await _feeds.StartAngelAsync(CancellationToken.None);
+                (running, actions) = (angel.FeedRunning, $"{stopped}; {angel.Summary}");
+            }
+            else
+            {
+                var started = await _feeds.StartFyersAsync(CancellationToken.None);
+                (running, actions) = (started.FeedRunning, $"{stopped}; {started.Summary}");
+            }
         }
         catch (Exception ex)
         {
@@ -399,14 +429,21 @@ public sealed class FeedFailoverService : BackgroundService
             await NotifyAsync(NotificationCategory.Process, NotificationSeverity.Error,
                 "Feed failover did not complete — check the feeds",
                 $"Dhan was silent: {incident.Ages}. {incident.DhanProcess}.\nDhan says: {incident.DhanStatus}.\n"
-                + $"Stopping Dhan and starting FYERS stopped part-way ({ex.GetType().Name}). Look at Data → Feeds now; today's automatic switch is used.");
+                + $"Stopping Dhan and starting {Name(backup)} stopped part-way ({ex.GetType().Name}). Look at Data → Feeds now; today's automatic switch is used.");
             Finish();
             return;
         }
 
         _logger.LogWarning("FEED FAILOVER switched: {Actions}. Cause: {Cause}", actions, Cause(incident, fyers, now));
 
-        if (!started.FeedRunning)
+        if (!running && backup == Backup.Angel)
+        {
+            // Angel One would not even start: on to FYERS, as if it had sent nothing.
+            await FallBackFromAngelAsync(new Verification(now, incident, actions, Backup.Angel), "its feed did not start", now, cancellationToken);
+            return;
+        }
+
+        if (!running)
         {
             await NotifyAsync(NotificationCategory.Process, NotificationSeverity.Error,
                 "Feed failover stopped Dhan, but the FYERS feed did not start",
@@ -417,7 +454,78 @@ public sealed class FeedFailoverService : BackgroundService
             return;
         }
 
-        _verifying = new Verification(now, incident, actions);
+        _verifying = new Verification(now, incident, actions, backup);
+    }
+
+    /// <summary>
+    /// Angel One sent nothing: stop it, then FYERS when it is signed in, or the
+    /// Dhan feed again when it is not (owner, 2 Dec 2026: better Dhan's feed back
+    /// on than nothing running).
+    /// </summary>
+    private async Task FallBackFromAngelAsync(Verification failed, string why, DateTime now, CancellationToken cancellationToken)
+    {
+        var incident = failed.Incident;
+        string angelFailed = $"Angel One {why} ({failed.Actions})";
+        _logger.LogWarning("FEED FAILOVER: Angel One {Why}; stopping it and trying FYERS.", why);
+
+        string stoppedAngel;
+        try
+        {
+            stoppedAngel = await _feeds.StopAngelAsync($"Feed failover: Angel One {why}", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            stoppedAngel = $"Angel One feed: stop failed ({ex.GetType().Name})";
+        }
+
+        var fyers = await _checks.CheckFyersAsync(cancellationToken);
+        if (fyers.State == FyersSignInState.SignedIn)
+        {
+            try
+            {
+                var started = await _feeds.StartFyersAsync(CancellationToken.None);
+                string actions = $"{stoppedAngel}; {started.Summary}";
+                _logger.LogWarning("FEED FAILOVER switched on to FYERS: {Actions}.", actions);
+                if (started.FeedRunning)
+                {
+                    _verifying = new Verification(now, incident, actions, Backup.Fyers, angelFailed);
+                    return;
+                }
+                await NotifyAsync(NotificationCategory.Process, NotificationSeverity.Error,
+                    "Feed failover: Angel One sent nothing, and the FYERS feed did not start",
+                    $"Dhan was silent: {incident.Ages}. {incident.DhanProcess}.\nDhan says: {incident.DhanStatus}.\n"
+                    + $"{angelFailed}.\nThen at {IstClock(now)} IST: {actions}.\n"
+                    + "Nothing is feeding the strategies. Start a feed on Data → Feeds; today's automatic switch is used.");
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "FEED FAILOVER: starting FYERS after Angel One did not complete.");
+                await NotifyAsync(NotificationCategory.Process, NotificationSeverity.Error,
+                    "Feed failover did not complete — check the feeds",
+                    $"Dhan was silent: {incident.Ages}.\n{angelFailed}.\nStarting FYERS stopped part-way ({ex.GetType().Name}). Look at Data → Feeds now; today's automatic switch is used.");
+            }
+            Finish();
+            return;
+        }
+
+        // No FYERS: the Dhan feed again, on the chance its reconnect works, rather than nothing.
+        string dhan;
+        try
+        {
+            dhan = await _feeds.StartDhanAsync(CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            dhan = $"Dhan feed: start failed ({ex.GetType().Name})";
+        }
+        _logger.LogWarning("FEED FAILOVER: Angel One {Why} and FYERS is not signed in ({Fyers}); {Dhan}.", why, fyers.Detail, dhan);
+        await NotifyAsync(NotificationCategory.Connector, NotificationSeverity.Error,
+            "Dhan silent, Angel One sent nothing, FYERS not signed in — Dhan restarted",
+            $"Dhan was silent: {incident.Ages}. {incident.DhanProcess}.\nDhan says: {incident.DhanStatus}.\n"
+            + $"{angelFailed}. Then: {stoppedAngel}; {dhan}.\n"
+            + $"FYERS: {fyers.Detail}.\n"
+            + "Sign in to FYERS and switch by hand on Data → Feeds (stop dhan, start fyers) if Dhan stays silent; today's automatic switch is used.");
+        Finish();
     }
 
     private async Task VerifyAsync(Verification verification, DateTime now, CancellationToken cancellationToken)
@@ -444,14 +552,16 @@ public sealed class FeedFailoverService : BackgroundService
             int after = Seconds(arrived.Tick.AtUtc - verification.SwitchedUtc);
             _logger.LogInformation("FEED FAILOVER verified: fresh {Group} tick {After}s after the switch ({Symbol} via {Source}).",
                 arrived.Group, after, arrived.Tick.Symbol, arrived.Tick.Source);
-            _logger.LogInformation("FEED FAILOVER: recovered after {Seconds}s (silent since {Since} IST) — on FYERS.",
-                Seconds(now - incident.SilentSinceUtc), IstClock(incident.SilentSinceUtc));
+            string name = Name(verification.Backup);
+            _logger.LogInformation("FEED FAILOVER: recovered after {Seconds}s (silent since {Since} IST) — on {Backup}.",
+                Seconds(now - incident.SilentSinceUtc), IstClock(incident.SilentSinceUtc), name);
             await NotifyAsync(NotificationCategory.Process, NotificationSeverity.Error,
-                "Feed switched from Dhan to FYERS",
+                $"Feed switched from Dhan to {name}",
                 $"Dhan was silent: {incident.Ages}. {incident.DhanProcess}.\n"
                 + $"Dhan says: {incident.DhanStatus}.\n"
+                + (verification.AngelFailed is { } first ? $"First: {first}.\n" : string.Empty)
                 + $"Done at {IstClock(verification.SwitchedUtc)} IST: {verification.Actions}.\n"
-                + $"FYERS ticks arriving {after} s after the switch ({Clean(arrived.Tick.Symbol, 60)}). Dhan's option chain recorder keeps running.\n"
+                + $"{name} ticks arriving {after} s after the switch ({Clean(arrived.Tick.Symbol, 60)}). Dhan's option chain recorder keeps running.\n"
                 + "That was today's one automatic switch, and nothing switches back: return to Dhan by hand on Data → Feeds if you want it.");
             Finish();
             return;
@@ -459,11 +569,19 @@ public sealed class FeedFailoverService : BackgroundService
 
         if (now - verification.SwitchedUtc < VerifyWithin) return;
 
+        if (verification.Backup == Backup.Angel)
+        {
+            _verifying = null;
+            await FallBackFromAngelAsync(verification, $"sent no tick within {VerifyWithin.TotalSeconds:0} s", now, cancellationToken);
+            return;
+        }
+
         _logger.LogWarning("FEED FAILOVER: FYERS started but no fresh tick within {Seconds:0}s of the switch.", VerifyWithin.TotalSeconds);
         await NotifyAsync(NotificationCategory.Process, NotificationSeverity.Error,
             $"Feed switched from Dhan to FYERS, but no FYERS tick within {VerifyWithin.TotalSeconds:0} s",
             $"Dhan was silent: {incident.Ages}. {incident.DhanProcess}.\n"
             + $"Dhan says: {incident.DhanStatus}.\n"
+            + (verification.AngelFailed is { } before ? $"First: {before}.\n" : string.Empty)
             + $"Done at {IstClock(verification.SwitchedUtc)} IST: {verification.Actions}.\n"
             + "Nothing is feeding the strategies. Check the FYERS feed's log on Data → Feeds (fyers) and the sign-in on Connectors → FYERS; today's automatic switch is used.");
         Finish();
@@ -501,6 +619,11 @@ public sealed class FeedFailoverService : BackgroundService
         if (await _feeds.FyersRunningAsync(cancellationToken))
         {
             return ("the FYERS feed is running", string.Empty);
+        }
+
+        if (await _feeds.AngelRunningAsync(cancellationToken))
+        {
+            return ("the Angel One feed is running", string.Empty);
         }
 
         // The process's own start time; failing that, when this service first
