@@ -31,6 +31,7 @@ import { CAPABILITY_LABELS, kindLabel, signsInItself as signsInAutomatically } f
 import { usageView } from '../../lib/usage'
 import { angelFailureHint, angelReadiness } from '../../lib/angel'
 import { dhanAutoSignInView } from '../../lib/dhanSignIn'
+import { UpstoxPanel } from './UpstoxPanel'
 
 /**
  * Angel One keeps its credentials in .env, not in the console: a SmartAPI
@@ -641,6 +642,7 @@ export function ConnectorDetailPage() {
 
               <SessionPanel provider={provider} />
               {provider.key === 'dhan' && <DhanAutoSignInPanel />}
+              {provider.key === 'upstox' && <UpstoxPanel provider={provider} />}
             </>
           )}
 

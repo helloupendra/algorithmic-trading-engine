@@ -62,6 +62,7 @@ timed out may already have accepted the order.
 | `fyers` | Data + Broker | daily OAuth | history, live ticks, quotes, option chain, depth, greeks | 0 |
 | *(your vendors)* | Data vendor | none | history from files on disk | 50 |
 | `replay` | Data vendor | none | history from this platform's own `candles` table | 100 |
+| `upstox` | Broker | daily OAuth | sign-in and a read-only account; no orders yet ([upstox_connector.md](upstox_connector.md)) | 800 |
 | `simbroker` | Broker | daily TOTP | orders, against play money (nothing is routed to it) | 900 |
 
 ## The simulated broker
@@ -175,6 +176,13 @@ broker sign-in after the restart. In development, credentialed CORS must allow t
 console origin, and the configured broker callback must use the API host that set
 the cookie. HTTPS cookies are Secure; local HTTP development uses a non-Secure
 cookie. Portfolio linking and Dhan's separate login flow retain their own paths.
+
+A connector that signs in through its own login flow rather than the broker
+registry can still use this binding. To do so it implements
+`IStatefulProviderLoginFlow`: the Connect endpoint issues the state for it, and
+its own callback calls `BrokerOAuthFlow.ConsumeAsync` with its key before it
+exchanges a code. Upstox does this. A state started for one connector is refused
+by another connector's callback.
 
 ## API
 
