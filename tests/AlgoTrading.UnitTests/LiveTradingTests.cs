@@ -502,8 +502,8 @@ public class LiveTradingTests
     [Fact]
     public void The_log_masks_anything_that_looks_like_a_secret()
     {
-        string cleaned = LiveTradeLog.Clean(
-            "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.abcDEF123_-x from 203.0.113.9, order 250923000123456", 1000);
+        const string jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjMifQ.abcDEF123_-x"; // pragma: allowlist secret
+        string cleaned = LiveTradeLog.Clean($"token {jwt} from 203.0.113.9, order 250923000123456", 1000);
 
         Assert.DoesNotContain("eyJ", cleaned);
         Assert.DoesNotContain("203.0.113.9", cleaned);
