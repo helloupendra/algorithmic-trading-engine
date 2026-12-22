@@ -12,6 +12,7 @@ import {
   attentionTone,
   consoleLink,
   dayTotals,
+  splitCarried,
   decisionStatus,
   examText,
   istWhen,
@@ -699,5 +700,47 @@ describe('the overview', () => {
       failedCalls: 1,
       badReports: 3,
     })
+  })
+})
+
+describe('splitCarried', () => {
+  const run = (runId: number, startedUtc: string | null, net: number | null, realizedNet: number, unrealized: number, charges: number): TodayRun => ({
+    runId,
+    userName: 'admin',
+    strategy: 'X',
+    underlying: 'NIFTY',
+    status: 'Running',
+    net,
+    realizedNet,
+    unrealized,
+    charges,
+    trades: 0,
+    startedUtc,
+    stoppedUtc: null,
+    stopReason: null,
+  })
+
+  it('keeps a book carried from an earlier day out of today', () => {
+    // 22 Dec: a Manual book open since 30 Oct, and two runs started this morning.
+    const runs = [
+      run(1, '2026-10-30T04:00:00Z', -87_947, -87_947, 0, 137),
+      run(2, '2026-12-22T03:50:00Z', 34_500, 0, 34_600, 100),
+      run(3, '2026-12-22T03:51:00Z', 34_506, 0, 34_600, 94),
+    ]
+    const { today, carried } = splitCarried(runs, '2026-12-22')
+    expect(today).toMatchObject({ runs: 2, net: 69_006, realizedNet: 0, unrealized: 69_200, charges: 194, partial: false, since: '2026-12-22' })
+    expect(carried).toMatchObject({ runs: 1, net: -87_947, since: '2026-10-30' })
+  })
+
+  it('reads the start in IST: 21 Dec 23:00 UTC is 22 Dec', () => {
+    const { today, carried } = splitCarried([run(1, '2026-12-21T23:00:00Z', 10, 0, 10, 0)], '2026-12-22')
+    expect(today.runs).toBe(1)
+    expect(carried.runs).toBe(0)
+  })
+
+  it('counts a run with no start time as today, and flags a net not known', () => {
+    const { today, carried } = splitCarried([run(1, null, null, 0, 0, 0), run(2, '2026-12-22T04:00:00Z', 50, 50, 0, 0)], '2026-12-22')
+    expect(today).toMatchObject({ runs: 2, net: 50, partial: true })
+    expect(carried).toMatchObject({ runs: 0, net: null, since: null })
   })
 })

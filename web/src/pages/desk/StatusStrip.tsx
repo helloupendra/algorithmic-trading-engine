@@ -87,7 +87,7 @@ function NetLead({ view }: { view: DeskView }) {
       lead
       label={label}
       value={f ? <Money value={f.net} /> : null}
-      sub={f ? `after ${formatInrWhole(f.charges)} charges` : undefined}
+      sub={f ? `${view.isAdmin ? `${whose ?? 'this account'} · ` : ''}today's runs · after ${formatInrWhole(f.charges)} charges` : undefined}
     />
   )
 }
