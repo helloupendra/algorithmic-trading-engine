@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { describeFeedState, feedDiagnostics, feedsView, readinessFeedState } from './feeds'
+import { ApiError } from './api'
+import { describeFeedState, feedDiagnostics, feedsOverview, feedsView, heartbeatView, readinessFeedState, recordingListCount } from './feeds'
 import { meaningfulError } from './pulse'
 import type { IngestorStatus, LiveFeed } from './types'
 
@@ -144,5 +145,79 @@ describe('readinessFeedState', () => {
 
   it('says nothing until an answer arrives', () => {
     expect(readinessFeedState(undefined, undefined, false)).toBeNull()
+  })
+})
+
+describe('heartbeatView', () => {
+  const now = Date.parse('2026-12-22T07:00:00Z') // 12:30 IST
+  const row = (at: string, extra: Partial<IngestorStatus> = {}): IngestorStatus => ({
+    sourceName: 'python-angel-feed',
+    status: 'Running',
+    lastHeartbeatUtc: at,
+    lastWatchlistRefreshUtc: null,
+    currentSubscribedSymbols: [],
+    lastError: null,
+    updatedUtc: at,
+    isHealthy: false,
+    ...extra,
+  })
+
+  it('says a row that stopped beating long ago is stopped, in grey, whatever it last wrote', () => {
+    // Angel One's row still said "Running" three weeks after its last beat.
+    const v = heartbeatView(row('2026-12-02T05:08:00Z'), now)
+    expect(v).toMatchObject({ tone: 'neutral', stopped: true })
+    expect(v.label).toMatch(/^Stopped · last seen /)
+    expect(v.label).not.toContain('(Running)')
+    expect(heartbeatView(row('2026-10-14T06:42:00Z', { status: 'Refused' }), now).label).toContain('(Refused)')
+  })
+
+  it('keeps a live row green and a row that just went quiet amber', () => {
+    expect(heartbeatView(row('2026-12-22T06:59:58Z', { isHealthy: true }), now)).toEqual({ label: 'Running', tone: 'pos', stopped: false })
+    expect(heartbeatView(row('2026-12-22T06:55:00Z'), now)).toEqual({ label: 'Running · quiet', tone: 'warn', stopped: false })
+    expect(heartbeatView(row('2026-12-22T06:55:00Z', { status: 'Refused' }), now).tone).toBe('neg')
+  })
+})
+
+describe('feedsOverview', () => {
+  const now = Date.parse('2026-12-22T07:00:00Z')
+  const row = (sourceName: string, at: string, isHealthy = false): IngestorStatus => ({
+    sourceName,
+    status: 'Running',
+    lastHeartbeatUtc: at,
+    lastWatchlistRefreshUtc: null,
+    currentSubscribedSymbols: [],
+    lastError: null,
+    updatedUtc: at,
+    isHealthy,
+  })
+
+  it('reads one live feed as healthy and the rest as idle backups, newest row per feed only', () => {
+    // 22 Dec 2026: "1/5 sources healthy" on a good Dhan day.
+    const o = feedsOverview(
+      [
+        row('python-dhan-feed', '2026-12-22T06:59:59Z', true),
+        row('python-live-ingestor', '2026-12-01T18:25:00Z'),
+        row('python-angel-feed', '2026-12-02T05:08:00Z'),
+        row('python-truedata-feed', '2026-10-14T06:42:00Z'),
+        row('python-truedata-recap', '2026-09-14T13:00:00Z'),
+      ],
+      now,
+    )
+    expect(o).toEqual({ live: ['Dhan'], idle: 3, newestUtc: '2026-12-22T06:59:59Z' })
+  })
+
+  it('has nothing live when no row is beating', () => {
+    expect(feedsOverview([row('python-angel-feed', '2026-12-02T05:08:00Z')], now)).toMatchObject({ live: [], idle: 1 })
+    expect(feedsOverview(undefined, now)).toEqual({ live: [], idle: 0, newestUtc: null })
+  })
+})
+
+describe('recordingListCount', () => {
+  it('counts a list that came back, and never calls a missing one empty', () => {
+    expect(recordingListCount(new Array(48).fill({}), null)).toEqual({ value: '48', note: null })
+    expect(recordingListCount([], null)).toEqual({ value: '0', note: null })
+    expect(recordingListCount(undefined, null)).toEqual({ value: '…', note: null })
+    expect(recordingListCount(undefined, new ApiError(403, 'Forbidden'))).toEqual({ value: 'not known', note: 'your role cannot read the recording list' })
+    expect(recordingListCount(undefined, new Error('network'))).toEqual({ value: 'not known', note: 'the recording list did not come back' })
   })
 })

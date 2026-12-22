@@ -79,7 +79,7 @@ export function heartbeatFeed(sourceName: string): { key: string; mode: FeedMode
   return { key: match[1], mode: match[2] === 'recap' ? 'recap' : 'live' }
 }
 
-interface Beat {
+export interface Beat {
   row: IngestorStatus
   mode: FeedMode
 }
@@ -89,7 +89,7 @@ interface Beat {
  * "python-truedata-feed" still sits beside the evening's "-recap"; only the
  * latest one speaks for the feed.
  */
-function latestBeats(heartbeats: IngestorStatus[]): Map<string, Beat> {
+export function latestBeats(heartbeats: IngestorStatus[]): Map<string, Beat> {
   const beats = new Map<string, Beat>()
   for (const row of heartbeats) {
     const owner = heartbeatFeed(row.sourceName)
@@ -267,7 +267,12 @@ export function feedPulses(
 
 // --- connectors ---------------------------------------------------------------
 
-export type ConnectorState = 'ready' | 'sign-in' | 'expired' | 'not-set-up'
+/**
+ * `unchecked`: an API-key connector whose key is saved but whose own feed has
+ * not shown that it works (no heartbeat in the last day, or a refusal). Not a
+ * fault and not ready: nobody knows.
+ */
+export type ConnectorState = 'ready' | 'unchecked' | 'sign-in' | 'expired' | 'not-set-up'
 
 export interface ConnectorLine {
   key: string
@@ -302,6 +307,9 @@ function dateTimeIst(iso: string): string {
   return new Date(iso).toLocaleString('en-IN', { ...IST, day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
+/** How recent an API-key connector's own heartbeat must be to count as a sign-in that worked. */
+export const API_KEY_PROOF_MS = 24 * 60 * 60 * 1000
+
 /**
  * One pill for every broker and data vendor, instead of one vendor's name.
  *
@@ -318,8 +326,10 @@ export function connectorsSummary(
   feeds: LiveFeed[] | undefined,
   tradingDay: boolean,
   nowMs: number,
+  heartbeats?: IngestorStatus[],
 ): ConnectorsSummary | null {
   if (!providers) return null
+  const beats = latestBeats(heartbeats ?? [])
   const lines: ConnectorLine[] = providers
     .filter((p) => p.isInstalled && p.auth !== 'None')
     .map((p) => {
@@ -331,8 +341,25 @@ export function connectorsSummary(
         state = 'not-set-up'
         session = 'not set up'
       } else if (p.auth === 'ApiKey') {
-        state = 'ready'
-        session = 'signs in automatically'
+        // A saved key says nothing about whether it works: Angel One's key read
+        // "ready" with a green tick for weeks while Angel refused the desk's new
+        // IP (Dec 2026). Only the connector's own feed can say so: a fresh
+        // heartbeat, or one from the last day that was not a refusal.
+        const beat = beats.get(p.key)
+        const seenMs = beat ? Date.parse(beat.row.lastHeartbeatUtc) : NaN
+        const refused = beat ? beat.row.status === 'Refused' || meaningfulError(beat.row.lastError) != null : false
+        if (beat?.row.isHealthy) {
+          state = 'ready'
+          session = 'signs in automatically · feeding now'
+        } else if (beat && !refused && nowMs - seenMs <= API_KEY_PROOF_MS) {
+          state = 'ready'
+          session = `signs in automatically · last fed ${dateTimeIst(beat.row.lastHeartbeatUtc)} IST`
+        } else {
+          state = 'unchecked'
+          session = beat
+            ? `set up, not checked · last heartbeat ${dateTimeIst(beat.row.lastHeartbeatUtc)} IST (${beat.row.status})`
+            : 'set up, not checked · it has never fed'
+        }
       } else {
         const expires = p.session.expiresUtc ? Date.parse(p.session.expiresUtc) : null
         if (!p.session.isConnected) {
@@ -406,11 +433,14 @@ export function connectorsSummary(
       title: `${liveFeeds.join(' and ')} are both feeding live data; keep one running.\n${detail}`,
     }
   } else {
+    // An unchecked API-key connector is counted but not called ready, and does
+    // not raise the alarm: the data runs on a feed that is.
+    const ready = configured.filter((l) => l.state === 'ready').length
     pulse = {
       key: 'connectors',
-      label: configured.length === 0 ? 'No connectors' : `Connectors ${configured.length}/${configured.length} ready`,
-      short: configured.length === 0 ? 'No connectors' : 'Ready',
-      tone: configured.length === 0 ? 'warn' : 'pos',
+      label: configured.length === 0 ? 'No connectors' : `Connectors ${ready}/${configured.length} ready`,
+      short: configured.length === 0 ? 'No connectors' : ready === configured.length ? 'Ready' : `${ready}/${configured.length} ready`,
+      tone: configured.length === 0 ? 'warn' : ready === configured.length ? 'pos' : 'idle',
       title: detail,
     }
   }

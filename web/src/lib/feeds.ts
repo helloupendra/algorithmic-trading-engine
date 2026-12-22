@@ -10,7 +10,9 @@
  * latest attempt.
  */
 
-import { heartbeatFeed, meaningfulError } from './pulse'
+import { ApiError } from './api'
+import { formatDateTime, formatNumber } from './format'
+import { heartbeatFeed, latestBeats, meaningfulError } from './pulse'
 import type { IngestorStatus, LiveFeed } from './types'
 
 /** The one action a row may offer; `none` whenever its state is not a current answer. */
@@ -161,6 +163,84 @@ export function feedDiagnostics(
 
   older.sort((a, b) => Date.parse(b.lastHeartbeatUtc) - Date.parse(a.lastHeartbeatUtc))
   return { rows, older }
+}
+
+/* ------------------------------------------------------- heartbeats, read */
+
+/** A feed's name as the operator knows it, from its key. */
+const FEED_NAMES: Readonly<Record<string, string>> = { fyers: 'FYERS', dhan: 'Dhan', angel: 'Angel One', truedata: 'TrueData' }
+
+export function feedName(key: string): string {
+  return FEED_NAMES[key] ?? key
+}
+
+export interface HeartbeatView {
+  label: string
+  /** Badge tones: grey ("neutral") for a stopped row. */
+  tone: 'pos' | 'warn' | 'neg' | 'neutral'
+  /** The row stopped beating long ago: what it last said is history. */
+  stopped: boolean
+}
+
+/**
+ * One heartbeat row in words. Rows are never deleted and a feed that dies
+ * keeps the status it last wrote, so Angel One's row read "Running · stale" for
+ * three weeks after its last beat (2 Dec 2026). A row quiet for longer than
+ * RECENT_HEARTBEAT_MS is "Stopped · last seen …", in grey: a stopped backup,
+ * not a fault. A row quiet for less is a feed that just went silent: amber.
+ */
+export function heartbeatView(row: IngestorStatus, nowMs: number): HeartbeatView {
+  if (row.isHealthy) return { label: row.status, tone: 'pos', stopped: false }
+  const age = nowMs - Date.parse(row.lastHeartbeatUtc)
+  if (!(age <= RECENT_HEARTBEAT_MS)) {
+    const said = row.status && row.status !== 'Running' ? ` (${row.status})` : ''
+    return { label: `Stopped · last seen ${formatDateTime(row.lastHeartbeatUtc)}${said}`, tone: 'neutral', stopped: true }
+  }
+  if (row.status === 'Refused') return { label: 'Refused', tone: 'neg', stopped: false }
+  return { label: `${row.status} · quiet`, tone: 'warn', stopped: false }
+}
+
+export interface FeedsOverview {
+  /** Feeds beating now, by name. */
+  live: string[]
+  /** The other feeds that have reported before and are quiet now: backups while one is live. */
+  idle: number
+  /** The newest heartbeat of any feed, or null. */
+  newestUtc: string | null
+}
+
+/**
+ * The Data overview's feed tile. The desk runs on one feed and keeps the others
+ * as backups (readinessFeedState), so one live feed is healthy. Counting every
+ * heartbeat row ever written and warning unless all were healthy read "1/5
+ * sources healthy" on a good Dhan day (22 Dec 2026). Only each feed's newest
+ * row counts.
+ */
+export function feedsOverview(heartbeats: IngestorStatus[] | undefined, nowMs: number): FeedsOverview {
+  const beats = [...latestBeats(heartbeats ?? []).entries()]
+  const live = beats.filter(([, b]) => b.row.isHealthy).map(([key]) => feedName(key))
+  const newestUtc =
+    (heartbeats ?? [])
+      .map((h) => h.lastHeartbeatUtc)
+      .filter((t) => !Number.isNaN(Date.parse(t)) && Date.parse(t) <= nowMs + 60_000)
+      .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
+  return { live, idle: beats.length - live.length, newestUtc }
+}
+
+/**
+ * The recording list's size, or why it is not known. A list that did not come
+ * back is not an empty list: the tile read "0" while 48 symbols were recording.
+ */
+export function recordingListCount(
+  data: readonly unknown[] | undefined,
+  error: unknown,
+): { value: string; note: string | null } {
+  if (data) return { value: formatNumber(data.length), note: null }
+  if (!error) return { value: '…', note: null }
+  if (error instanceof ApiError && error.status === 403) {
+    return { value: 'not known', note: 'your role cannot read the recording list' }
+  }
+  return { value: 'not known', note: 'the recording list did not come back' }
 }
 
 /* --------------------------------------------------------------- readiness */
