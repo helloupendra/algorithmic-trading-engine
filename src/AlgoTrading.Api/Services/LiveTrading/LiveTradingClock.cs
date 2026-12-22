@@ -23,12 +23,14 @@ public sealed class LiveTradingClock(
     IServiceScopeFactory scopes,
     LiveOrderRouter router,
     ILiveBrokerAccount broker,
+    ILiveMarket market,
     LiveTradeLog log,
     IOptionsMonitor<LiveTradingOptions> options,
     ILogger<LiveTradingClock> logger) : BackgroundService
 {
     private DateOnly? _squaredOff;
     private DateOnly? _summarised;
+    private DateOnly? _signInChecked;
     private DateTime _lastReconcileUtc = DateTime.MinValue;
     private string? _lastMismatch;
     private bool _startChecked;
@@ -71,6 +73,11 @@ public sealed class LiveTradingClock(
             await CancelLeftoverOrdersAsync(cancellationToken);
         }
 
+        if (time >= MarketOpen && time < settings.SquareOff && _signInChecked != today && await CheckSignInAsync(now, cancellationToken))
+        {
+            _signInChecked = today;
+        }
+
         if (time >= settings.SquareOff && _squaredOff != today)
         {
             _squaredOff = today;
@@ -89,6 +96,40 @@ public sealed class LiveTradingClock(
             await ReconcileAsync(cancellationToken);
         }
     }
+
+    private static readonly TimeOnly MarketOpen = new(9, 15);
+
+    /// <summary>
+    /// A script is Live but Upstox is not ready (no sign-in today, orders off):
+    /// said once a day in the market's hours, before an order is blocked by it.
+    /// True when today's check is done; false to look again (no Live script yet).
+    /// </summary>
+    public async Task<bool> CheckSignInAsync(DateTime now, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+        var live = await db.LiveRoutes.AsNoTracking().Where(x => x.Mode == LiveRouteModes.Live)
+            .Select(x => x.StrategyName).ToListAsync(cancellationToken);
+        if (live.Count == 0) return false;
+        if (market.WhyClosed(IndexSymbol, now) is not null) return true;
+
+        string? why = await broker.WhyNotReadyAsync(cancellationToken);
+        if (why is null) return true;
+
+        string names = string.Join(", ", live.Distinct().Select(Domain.Constants.StrategyNames.Display));
+        string message = $"{names} {(live.Count == 1 ? "is" : "are")} set to Live, but {why} No live order can go until this is fixed; paper goes on.";
+        await log.WriteAsync(new LiveTradeEvent
+        {
+            Kind = LiveTradeEventKinds.Problem,
+            Severity = LiveTradeSeverity.Error,
+            Mode = UpstoxVenue.ModeName,
+            Message = message,
+        }, cancellationToken);
+        await log.AlertAsync(UpstoxVenue.ModeName, error: true, "Upstox not ready for live scripts", message, "sign-in");
+        return true;
+    }
+
+    private const string IndexSymbol = "NSE:NIFTY50-INDEX";
 
     /// <summary>Every routed position still open: closed now, by the same price and three-try rules.</summary>
     public async Task<int> SquareOffAsync(DateOnly today, CancellationToken cancellationToken)

@@ -303,6 +303,9 @@ broker gets 1.
 
 ### The day
 
+* **From 09:15 IST**, if a script is Live and Upstox is not ready (no sign-in
+  today, or orders off), a Problem line and an alert once a day, before any
+  order is blocked by it.
 * **15:10 IST square-off**: every open routed position closes, by the same
   price and three-try rules; no new entry after it. Product `I` means Upstox
   also squares off near the close if the desk has not.
@@ -337,8 +340,9 @@ The page tails the day's log every 5 s, filters by script and mode, colours
 problem lines, and downloads a day as CSV (formula-safe) or JSON. Alerts go
 through the desk's alert path (Telegram and the alerts table), titled
 `SHADOW ·` or `LIVE ·`, the same alert quiet for 2 minutes. Alerts are sent on:
-a missed exit, a refusal, an unknown outcome, a sign-in or stale feed that
-stops an order, a broker/desk difference, a position open at day end.
+a missed exit, a refusal, an unknown outcome, a Live script with Upstox not
+ready, a sign-in or stale feed that stops an order, a broker/desk difference,
+a position open at day end.
 
 Tables: `live_routes` (one row per account + strategy), `live_positions` (the
 ledger, per mode), `live_trade_events` (the log). Migration

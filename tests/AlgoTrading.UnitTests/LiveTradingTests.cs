@@ -411,6 +411,26 @@ public class LiveTradingTests
         Assert.True(await desk.Clock.ReconcileAsync(CancellationToken.None));
     }
 
+    [Fact]
+    public async Task A_live_script_without_a_sign_in_is_said_once_before_any_order()
+    {
+        using var desk = new LiveDesk();
+        Assert.False(await desk.Clock.CheckSignInAsync(Morning, CancellationToken.None));   // nothing is Live yet: look again later
+
+        desk.Route(LiveRouteModes.Live, lots: 1);
+        desk.Broker.NotReady = "Upstox is not signed in today.";
+        Assert.True(await desk.Clock.CheckSignInAsync(Morning, CancellationToken.None));
+
+        var line = Assert.Single(desk.Lines());
+        Assert.Equal("Problem", line.Kind);
+        Assert.Contains("Opener is set to Live, but Upstox is not signed in today.", line.Message);
+        Assert.Single(desk.Alerts, a => a.Title == "LIVE · Upstox not ready for live scripts");
+
+        desk.Broker.NotReady = null;
+        Assert.True(await desk.Clock.CheckSignInAsync(Morning, CancellationToken.None));     // ready: done for the day, no line
+        Assert.Single(desk.Lines());
+    }
+
     // ------------------------------------------------------------------ the console
 
     [Fact]
@@ -603,7 +623,7 @@ public class LiveTradingTests
             services.AddSingleton(sp => new LiveOrderRouter(sp.GetRequiredService<IServiceScopeFactory>(), Market, Broker, sp.GetRequiredService<ILiveVenues>(),
                 sp.GetRequiredService<LiveTradeLog>(), options, _clock, NullLogger<LiveOrderRouter>.Instance, (_, _) => Task.CompletedTask));
             services.AddSingleton(sp => new LiveTradingClock(sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<LiveOrderRouter>(),
-                Broker, sp.GetRequiredService<LiveTradeLog>(), options, NullLogger<LiveTradingClock>.Instance));
+                Broker, Market, sp.GetRequiredService<LiveTradeLog>(), options, NullLogger<LiveTradingClock>.Instance));
             services.AddScoped<LiveTradingDesk>();
             _services = services.BuildServiceProvider();
 
