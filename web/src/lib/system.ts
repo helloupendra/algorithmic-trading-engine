@@ -207,3 +207,56 @@ export function ec2Line(ec2: SystemHostReport['ec2']): string | null {
   const parts = [ec2.instanceType, ec2.availabilityZone, ec2.instanceId].filter((p): p is string => !!p)
   return parts.length ? parts.join(' · ') : null
 }
+
+// ---------- Server IP (GET /api/System/server-ip) ----------
+
+/** One public "what is my IP" source's answer: the address, or why there is none. */
+export interface ServerIpAnswer {
+  source: string
+  ip: string | null
+  error: string | null
+}
+
+/** A broker's registered static IP (null when unset) and whether it is the server's address. */
+export interface RegisteredIp {
+  name: string
+  setting: string
+  ip: string | null
+  matches: boolean | null
+}
+
+/** The address this server calls out from, as brokers see it, and the static IPs registered beside it. */
+export interface ServerIpReport {
+  ip: string | null
+  checkedUtc: string
+  cacheSeconds: number
+  agreed: number
+  asked: number
+  answers: ServerIpAnswer[]
+  registered: RegisteredIp[]
+}
+
+/** The line under a registered IP: what it means for the broker's calls. */
+export function registeredLine(row: RegisteredIp, serverIp: string | null): { tone: 'pos' | 'neg' | 'neutral'; text: string } {
+  if (!row.ip) return { tone: 'neutral', text: `not set (${row.setting})` }
+  if (!serverIp || row.matches === null) return { tone: 'neutral', text: `${row.ip} · cannot compare: the server's IP is not known` }
+  return row.matches
+    ? { tone: 'pos', text: `${row.ip} · matches the server` }
+    : { tone: 'neg', text: `${row.ip} · not the server's IP: the broker refuses calls until ${row.setting} and the broker app both name ${serverIp}` }
+}
+
+/** "3 of 3 sources agree", or what failed, for the line under the address. */
+export function agreementLine(report: Pick<ServerIpReport, 'ip' | 'agreed' | 'asked' | 'answers'>): string {
+  if (!report.ip) return `No source answered (${report.answers.map((a) => a.error ?? 'no answer').join('; ')})`
+  const odd = report.answers.filter((a) => a.ip && a.ip !== report.ip).map((a) => `${host(a.source)} said ${a.ip}`)
+  const failed = report.answers.filter((a) => !a.ip).map((a) => `${host(a.source)}: ${a.error ?? 'no answer'}`)
+  return [`${report.agreed} of ${report.asked} sources agree`, ...odd, ...failed].join(' · ')
+}
+
+function host(url: string): string {
+  try {
+    return new URL(url).host
+  } catch {
+    return url
+  }
+}

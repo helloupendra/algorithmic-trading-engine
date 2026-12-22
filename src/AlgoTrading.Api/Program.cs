@@ -179,6 +179,8 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.Replay.ReplayMonitor>
 // A singleton so its short cache and the previous CPU reading outlive a request.
 builder.Services.AddSingleton<AlgoTrading.Api.Services.SystemHostService>();
 builder.Services.AddHttpClient(nameof(AlgoTrading.Api.Services.SystemHostService));
+builder.Services.AddSingleton<AlgoTrading.Api.Services.ServerIpService>();
+builder.Services.AddHttpClient(nameof(AlgoTrading.Api.Services.ServerIpService));
 
 // Backtesting: the backtest runner registry and its stop path, the coverage /
 // backfill service and the view builders shared with the live runner.
