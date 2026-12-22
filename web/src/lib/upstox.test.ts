@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { positionsPnl, upstoxStatusView } from './upstox'
-import type { UpstoxPosition, UpstoxProfile, UpstoxStatus } from './upstox'
+import { canSendTestOrder, looksLikeToken, positionsPnl, upstoxStatusView, yesNo } from './upstox'
+import type { UpstoxOrderReadiness, UpstoxPosition, UpstoxProfile, UpstoxStatus } from './upstox'
 
 const profile: UpstoxProfile = {
   userId: '••••34',
@@ -71,5 +71,58 @@ describe('positionsPnl', () => {
   it('is null with nothing reported', () => {
     expect(positionsPnl([])).toBeNull()
     expect(positionsPnl([pos(null)])).toBeNull()
+  })
+})
+
+describe('canSendTestOrder', () => {
+  const ready: UpstoxOrderReadiness = {
+    enabled: true,
+    signedIn: true,
+    product: 'I',
+    maxLots: 2,
+    maxOrdersPerDay: 40,
+    placedToday: 0,
+    algoNameSet: false,
+    instrumentsReadUtc: null,
+    instrumentCount: null,
+    testConfirmation: 'SEND A REAL ORDER',
+  }
+
+  it('needs the words typed exactly', () => {
+    expect(canSendTestOrder(ready, 'NSE:NIFTY26D2226000CE', '5', 'SEND A REAL ORDER')).toBe(true)
+    expect(canSendTestOrder(ready, 'NSE:NIFTY26D2226000CE', '5', 'send a real order')).toBe(false)
+  })
+
+  it('needs orders on, a sign-in, a symbol and a price above zero', () => {
+    const words = 'SEND A REAL ORDER'
+    expect(canSendTestOrder({ ...ready, enabled: false }, 'X', '5', words)).toBe(false)
+    expect(canSendTestOrder({ ...ready, signedIn: false }, 'X', '5', words)).toBe(false)
+    expect(canSendTestOrder(ready, ' ', '5', words)).toBe(false)
+    expect(canSendTestOrder(ready, 'X', '0', words)).toBe(false)
+    expect(canSendTestOrder(ready, 'X', 'abc', words)).toBe(false)
+    expect(canSendTestOrder(undefined, 'X', '5', words)).toBe(false)
+  })
+})
+
+describe('looksLikeToken', () => {
+  it('takes a whole token, with or without "Bearer " and spaces around it', () => {
+    expect(looksLikeToken('eyJpasted.fixture-token.0001')).toBe(true)
+    expect(looksLikeToken('  Bearer eyJpasted.fixture-token.0001\n')).toBe(true)
+  })
+
+  it('refuses text that cannot be a token', () => {
+    expect(looksLikeToken('')).toBe(false)
+    expect(looksLikeToken('short')).toBe(false)
+    expect(looksLikeToken('eyJpasted fixture-token.0001')).toBe(false)
+    expect(looksLikeToken('eyJpasted.fixture-\ntoken.0001')).toBe(false)
+    expect(looksLikeToken('x'.repeat(4097))).toBe(false)
+  })
+})
+
+describe('yesNo', () => {
+  it('says when Upstox did not say', () => {
+    expect(yesNo(true)).toBe('Yes')
+    expect(yesNo(false)).toBe('No')
+    expect(yesNo(null)).toBe('Not given')
   })
 })

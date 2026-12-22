@@ -120,3 +120,125 @@ export function positionsPnl(positions: UpstoxPosition[]): number | null {
   if (known.length === 0) return null
   return known.reduce((sum, p) => sum + (p.pnl ?? 0), 0)
 }
+
+// ---------------------------------------------------------------- Test API
+
+/** The profile in full, as the Test API shows it. The API masks the id and the email. */
+export interface UpstoxProfileCard {
+  userId: string
+  userName: string
+  email: string
+  broker: string
+  userType: string
+  isActive: boolean
+  poa: boolean
+  /** Null when Upstox did not say. */
+  ddpi: boolean | null
+  exchanges: string[]
+  products: string[]
+  orderTypes: string[]
+}
+
+export interface UpstoxTestStep {
+  step: string
+  ok: boolean
+  detail: string
+}
+
+export interface UpstoxTestReport {
+  ok: boolean
+  steps: UpstoxTestStep[]
+  profile: UpstoxProfileCard | null
+  expiresUtc: string | null
+  milliseconds: number | null
+  checkedUtc: string
+}
+
+export type UpstoxTokenResult =
+  | { ok: true; expiresUtc: string; profile: UpstoxProfileCard }
+  | { ok: false; errorCode: string | null; error: string }
+
+/**
+ * Whether pasted text can be an access token: the same rule the API applies
+ * (a leading "Bearer " is dropped; 20 to 4096 characters; no spaces or line breaks).
+ */
+export function looksLikeToken(text: string): boolean {
+  let t = text.trim()
+  if (/^bearer /i.test(t)) t = t.slice(7).trim()
+  return t.length >= 20 && t.length <= 4096 && /^[\x21-\x7e]+$/.test(t)
+}
+
+/** "Yes" / "No" / "Not given", for the profile's flags. */
+export function yesNo(value: boolean | null | undefined): string {
+  return value == null ? 'Not given' : value ? 'Yes' : 'No'
+}
+
+// ---------------------------------------------------------------- orders
+
+export interface UpstoxOrderReadiness {
+  enabled: boolean
+  signedIn: boolean
+  product: string
+  maxLots: number
+  maxOrdersPerDay: number
+  placedToday: number
+  algoNameSet: boolean
+  instrumentsReadUtc: string | null
+  instrumentCount: number | null
+  /** The words a person types to send the test order. */
+  testConfirmation: string
+}
+
+export interface UpstoxOrder {
+  orderId: string
+  exchangeOrderId: string
+  instrumentToken: string
+  tradingSymbol: string
+  transactionType: string
+  orderType: string
+  product: string
+  quantity: number
+  price: number | null
+  averagePrice: number | null
+  filledQuantity: number | null
+  pendingQuantity: number | null
+  status: string
+  statusMessage: string
+  tag: string
+  orderTimestamp: string
+  isFinal: boolean
+}
+
+export interface UpstoxTrade {
+  tradeId: string
+  orderId: string
+  instrumentToken: string
+  tradingSymbol: string
+  transactionType: string
+  quantity: number
+  averagePrice: number | null
+  exchangeTimestamp: string
+}
+
+export type UpstoxOrderBook = { ok: true; orders: UpstoxOrder[]; trades: UpstoxTrade[] } | UpstoxFailure
+
+export interface UpstoxTestOrderResult {
+  ok: boolean
+  filled?: boolean
+  tag?: string
+  finalStatus?: string | null
+  error?: string
+  steps: string[]
+}
+
+/** Whether the test order may be sent: orders on, signed in, a symbol, a price, and the words typed exactly. */
+export function canSendTestOrder(
+  readiness: UpstoxOrderReadiness | undefined,
+  symbol: string,
+  price: string,
+  confirm: string,
+): boolean {
+  if (!readiness || !readiness.enabled || !readiness.signedIn) return false
+  const value = Number(price)
+  return symbol.trim().length > 0 && Number.isFinite(value) && value > 0 && confirm.trim() === readiness.testConfirmation
+}

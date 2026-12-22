@@ -62,7 +62,7 @@ timed out may already have accepted the order.
 | `fyers` | Data + Broker | daily OAuth | history, live ticks, quotes, option chain, depth, greeks | 0 |
 | *(your vendors)* | Data vendor | none | history from files on disk | 50 |
 | `replay` | Data vendor | none | history from this platform's own `candles` table | 100 |
-| `upstox` | Broker | daily OAuth | sign-in and a read-only account; no orders yet ([upstox_connector.md](upstox_connector.md)) | 800 |
+| `upstox` | Broker | daily OAuth | sign-in, a read-only account, and limit orders that are off unless switched on; no strategy routes to it yet ([upstox_connector.md](upstox_connector.md)) | 800 |
 | `simbroker` | Broker | daily TOTP | orders, against play money (nothing is routed to it) | 900 |
 
 ## The simulated broker

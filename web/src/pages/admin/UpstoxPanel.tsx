@@ -1,14 +1,25 @@
 /**
- * The Upstox connector's own section: is the day's sign-in accepted by Upstox,
- * and what the account holds. Read only: there is no order button here, and the
- * API has no order call for Upstox yet.
+ * The Upstox connector's own sections: the Test API (and a pasted token), the
+ * account read only, and the orders, which stay off unless switched on in the
+ * server's .env and send nothing without a person's typed confirmation.
  */
 
+import { useState } from 'react'
 import type { Provider } from '../../lib/types'
-import { useUpstoxAccount, useUpstoxStatus } from '../../lib/queries'
+import {
+  useUpstoxAccount,
+  useUpstoxCancelOrder,
+  useUpstoxOrderBook,
+  useUpstoxOrderReadiness,
+  useUpstoxSaveToken,
+  useUpstoxStatus,
+  useUpstoxTest,
+  useUpstoxTestOrder,
+} from '../../lib/queries'
 import { formatDateTime, formatInr, formatInrSigned, formatNumber, formatPrice } from '../../lib/format'
 import { Badge, EmptyState, InlineError, Panel } from '../../components/ui'
-import { positionsPnl, upstoxStatusView } from '../../lib/upstox'
+import { canSendTestOrder, looksLikeToken, positionsPnl, upstoxStatusView, yesNo } from '../../lib/upstox'
+import type { UpstoxProfileCard } from '../../lib/upstox'
 
 export function UpstoxPanel({ provider }: { provider: Provider }) {
   const connected = provider.session.isConnected
@@ -167,6 +178,323 @@ export function UpstoxPanel({ provider }: { provider: Provider }) {
               </table>
             </div>
           )}
+        </>
+      )}
+    </Panel>
+  )
+}
+
+/**
+ * Upstox orders: whether they could be sent and under which rules, today's
+ * orders with a Cancel on each open one, and the one supervised test order.
+ * Nothing here sends an order unless a person types the confirmation words.
+ */
+export function UpstoxOrdersPanel({ provider }: { provider: Provider }) {
+  const connected = provider.session.isConnected
+  const readiness = useUpstoxOrderReadiness()
+  const book = useUpstoxOrderBook()
+  const test = useUpstoxTestOrder()
+  const cancel = useUpstoxCancelOrder()
+  const [symbol, setSymbol] = useState('')
+  const [price, setPrice] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const r = readiness.data
+  const read = book.data
+  const result = test.data
+
+  return (
+    <Panel title="Upstox orders">
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+        <Badge tone={r?.enabled ? 'warn' : 'neutral'}>{r ? (r.enabled ? 'Orders ON' : 'Orders OFF') : 'Checking…'}</Badge>
+        <span className="muted small">
+          {r
+            ? r.enabled
+              ? 'Real orders can be sent to Upstox under the rules below.'
+              : 'Nothing can be sent to Upstox. Set UPSTOX_ORDERS_ENABLED=true in the server .env to allow it.'
+            : ''}
+        </span>
+      </div>
+      {readiness.isError && <InlineError error={readiness.error} />}
+
+      {r && (
+        <div className="kv-grid" style={{ marginTop: 12 }}>
+          <div>
+            <span>Rules</span>
+            <span>
+              Limit orders on index options only · up to {r.maxLots} lots · a SELL only closes a long · product {r.product}
+            </span>
+          </div>
+          <div>
+            <span>Placed today</span>
+            <span>
+              {r.placedToday} of {r.maxOrdersPerDay}
+            </span>
+          </div>
+          <div>
+            <span>Algo name</span>
+            <span>{r.algoNameSet ? 'set' : 'not set (not needed for a regular algo)'}</span>
+          </div>
+          <div>
+            <span>Instrument list</span>
+            <span>{r.instrumentsReadUtc ? `${formatNumber(r.instrumentCount)} options, read ${formatDateTime(r.instrumentsReadUtc)}` : 'read on the first order'}</span>
+          </div>
+        </div>
+      )}
+
+      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        <button className="btn" onClick={() => book.mutate()} disabled={!connected || book.isPending}>
+          {book.isPending ? 'Reading…' : "Read today's orders"}
+        </button>
+      </div>
+      {book.isError && <InlineError error={book.error} />}
+      {read && !read.ok && (
+        <div className="alert alert--error" role="alert" style={{ marginTop: 12 }}>
+          {read.error}
+        </div>
+      )}
+      {read?.ok &&
+        (read.orders.length === 0 ? (
+          <EmptyState>No orders today.</EmptyState>
+        ) : (
+          <div className="tablewrap" style={{ marginTop: 12 }}>
+            <table className="table">
+              <thead>
+                <tr>
+                  <th>Time</th>
+                  <th>Symbol</th>
+                  <th>Side</th>
+                  <th className="num">Qty</th>
+                  <th className="num">Price</th>
+                  <th className="num">Filled</th>
+                  <th>Status</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {read.orders.map((o) => (
+                  <tr key={o.orderId}>
+                    <td className="mono small">{o.orderTimestamp}</td>
+                    <td className="mono">{o.tradingSymbol}</td>
+                    <td>{o.transactionType}</td>
+                    <td className="num">{formatNumber(o.quantity)}</td>
+                    <td className="num">{formatPrice(o.price)}</td>
+                    <td className="num">{formatNumber(o.filledQuantity)}</td>
+                    <td title={o.statusMessage}>{o.status}</td>
+                    <td>
+                      {!o.isFinal && (
+                        <button
+                          className="btn btn--ghost btn--sm"
+                          disabled={cancel.isPending}
+                          onClick={() => cancel.mutate(o.orderId, { onSettled: () => book.mutate() })}
+                        >
+                          Cancel
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      {cancel.data && (
+        <p className="small-note muted">{cancel.data.ok ? cancel.data.message : cancel.data.error}</p>
+      )}
+      {cancel.isError && <InlineError error={cancel.error} />}
+
+      <h3 className="section-title" style={{ marginTop: 16 }}>
+        Test order
+      </h3>
+      <p className="muted small">
+        One real limit BUY of one lot, cancelled at once. Pick a price well below the option's current price so it
+        rests unfilled. At or above the offer it fills, and the account then holds that lot. Use a symbol in the desk's
+        form, e.g. NSE:NIFTY26D2226000CE (weekly) or NSE:NIFTY26DEC26000CE (monthly).
+      </p>
+      <form
+        className="form-row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (canSendTestOrder(r, symbol, price, confirm))
+            test.mutate({ symbol: symbol.trim(), limitPrice: Number(price), confirm: confirm.trim() })
+        }}
+      >
+        <div className="field">
+          <label className="field__label" htmlFor="upx-symbol">
+            Option symbol
+          </label>
+          <input
+            id="upx-symbol"
+            className="field__input mono"
+            placeholder="NSE:NIFTY26D2226000CE"
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div className="field">
+          <label className="field__label" htmlFor="upx-price">
+            Limit price (₹)
+          </label>
+          <input
+            id="upx-price"
+            className="field__input"
+            inputMode="decimal"
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <div className="field">
+          <label className="field__label" htmlFor="upx-confirm">
+            Type {r?.testConfirmation ?? 'the confirmation'}
+          </label>
+          <input
+            id="upx-confirm"
+            className="field__input"
+            value={confirm}
+            onChange={(e) => setConfirm(e.target.value)}
+            autoComplete="off"
+          />
+        </div>
+        <button className="btn btn--danger" disabled={test.isPending || !canSendTestOrder(r, symbol, price, confirm)}>
+          {test.isPending ? 'Sending…' : 'Send test order'}
+        </button>
+      </form>
+      {test.isError && <InlineError error={test.error} />}
+      {result && (
+        <div className={`alert ${result.ok ? 'alert--success' : 'alert--error'}`} role="status" style={{ marginTop: 12 }}>
+          {result.error && <div>{result.error}</div>}
+          <ol style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+            {result.steps.map((s, i) => (
+              <li key={i}>{s}</li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </Panel>
+  )
+}
+
+/** The profile Upstox answered with, as label/value rows. */
+export function UpstoxProfileRows({ profile }: { profile: UpstoxProfileCard }) {
+  const rows: Array<[string, string]> = [
+    ['Name', profile.userName || '—'],
+    ['User id', profile.userId || '—'],
+    ['Email', profile.email || '—'],
+    ['Broker', profile.broker || '—'],
+    ['Account type', profile.userType || '—'],
+    ['Active', yesNo(profile.isActive)],
+    ['POA', yesNo(profile.poa)],
+    ['DDPI', yesNo(profile.ddpi)],
+    ['Exchanges', profile.exchanges.join(', ') || '—'],
+    ['Products', profile.products.join(', ') || '—'],
+    ['Order types', profile.orderTypes.join(', ') || '—'],
+  ]
+  return (
+    <div className="kv-grid" style={{ marginTop: 12 }}>
+      {rows.map(([label, value]) => (
+        <div key={label}>
+          <span>{label}</span>
+          <span>{value}</span>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/**
+ * Test API: checks the app's key and secret and today's token, then reads the
+ * account's profile from Upstox. Also takes an access token made outside
+ * Connect: the API asks Upstox whose it is before saving it.
+ */
+export function UpstoxTestPanel() {
+  const test = useUpstoxTest()
+  const saveToken = useUpstoxSaveToken()
+  const [token, setToken] = useState('')
+  const report = test.data
+  const saved = saveToken.data
+
+  return (
+    <Panel title="Test API">
+      <p className="muted small">
+        Checks that the Upstox app's key and secret are saved and that there is a token for today, then asks Upstox for
+        the account's profile. It reads only: nothing is changed and no order is sent.
+      </p>
+      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        <button className="btn btn--primary" onClick={() => test.mutate()} disabled={test.isPending}>
+          {test.isPending ? 'Testing…' : 'Test API'}
+        </button>
+      </div>
+      {test.isError && <InlineError error={test.error} />}
+
+      {report && (
+        <>
+          <ul className="small" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }}>
+            {report.steps.map((s) => (
+              <li key={s.step} style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 6 }}>
+                <Badge tone={s.ok ? 'pos' : 'neg'}>{s.ok ? 'OK' : 'Problem'}</Badge>
+                <span>
+                  <strong>{s.step}</strong>: {s.detail}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {report.profile && (
+            <>
+              <p className="small-note muted" style={{ marginTop: 8 }}>
+                Profile read {formatDateTime(report.checkedUtc)}. Token valid until {formatDateTime(report.expiresUtc)}.
+              </p>
+              <UpstoxProfileRows profile={report.profile} />
+            </>
+          )}
+        </>
+      )}
+
+      <h3 className="section-title" style={{ marginTop: 16 }}>
+        Connect with a token
+      </h3>
+      <p className="muted small">
+        Made today's access token yourself, outside Connect? Paste it here. The desk asks Upstox whose it is and saves it
+        only if Upstox accepts it. Every Upstox token ends at 03:30 IST.
+      </p>
+      <form
+        className="form-row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (looksLikeToken(token)) saveToken.mutate(token.trim(), { onSuccess: (r) => r.ok && setToken('') })
+        }}
+      >
+        <div className="field">
+          <label className="field__label" htmlFor="upx-token">
+            Access token
+          </label>
+          <input
+            id="upx-token"
+            className="field__input mono"
+            type="password"
+            value={token}
+            onChange={(e) => setToken(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+        <button className="btn" disabled={saveToken.isPending || !looksLikeToken(token)}>
+          {saveToken.isPending ? 'Checking…' : 'Check and save'}
+        </button>
+      </form>
+      {saveToken.isError && <InlineError error={saveToken.error} />}
+      {saved && !saved.ok && (
+        <div className="alert alert--error" role="alert" style={{ marginTop: 12 }}>
+          {saved.error}
+        </div>
+      )}
+      {saved?.ok && (
+        <>
+          <div className="alert alert--success" role="status" style={{ marginTop: 12 }}>
+            Saved. Upstox accepted the token for {saved.profile.userName || saved.profile.userId}; it is valid until{' '}
+            {formatDateTime(saved.expiresUtc)}.
+          </div>
+          <UpstoxProfileRows profile={saved.profile} />
         </>
       )}
     </Panel>

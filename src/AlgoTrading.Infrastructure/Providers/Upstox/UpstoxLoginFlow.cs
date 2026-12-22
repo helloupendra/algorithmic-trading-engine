@@ -9,6 +9,10 @@ namespace AlgoTrading.Infrastructure.Providers.Upstox;
 /// <summary>What a completed Upstox sign-in produced. <see cref="UserId"/> is masked.</summary>
 public sealed record UpstoxSignIn(string UserId, DateTime ExpiresUtc);
 
+/// <summary>Whether the Upstox app is set up for Connect. Never carries the key or the secret.</summary>
+/// <param name="Source">Where the credentials come from: "database" (the console), "config" (.env), or "none".</param>
+public sealed record UpstoxAppStatus(bool HasApiKey, bool HasApiSecret, string RedirectUri, string Source);
+
 /// <summary>
 /// Upstox's daily sign-in, saved as the connector's session:
 /// Connect → Upstox's login dialog with the API key, the registered redirect URL
@@ -146,11 +150,63 @@ public sealed class UpstoxLoginFlow : IStatefulProviderLoginFlow
                 "Press Connect again; if it keeps failing, check the API key, the API secret and that the redirect URL matches the one on the Upstox app.");
         }
 
+        return await SaveAsync(token, userId, "signed in", cancellationToken);
+    }
+
+    /// <summary>The longest text taken as a token. Upstox's are JWTs of a few hundred characters.</summary>
+    public const int MaxTokenLength = 4096;
+
+    /// <summary>
+    /// A pasted token, cleaned: trimmed, with a leading "Bearer " dropped. Null
+    /// when the text cannot be a token (too short or long, or holding spaces or
+    /// characters a token never has).
+    /// </summary>
+    public static string? CleanToken(string? pasted)
+    {
+        string t = (pasted ?? string.Empty).Trim();
+        if (t.StartsWith("Bearer ", StringComparison.OrdinalIgnoreCase)) t = t[7..].Trim();
+        if (t.Length is < 20 or > MaxTokenLength) return null;
+        foreach (char c in t)
+        {
+            if (c is <= ' ' or > '~') return null;
+        }
+        return t;
+    }
+
+    /// <summary>
+    /// Saves a token made outside Connect, pasted on the connector's page, as the
+    /// day's session. Call only after Upstox accepted it
+    /// (<see cref="UpstoxApiClient.CheckTokenAsync"/>) and said whose it is. The
+    /// same account pin applies as for Connect.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Another account than the one pinned.</exception>
+    public Task<UpstoxSignIn> SaveCheckedTokenAsync(string token, string userId, CancellationToken cancellationToken = default)
+    {
+        string? clean = CleanToken(token);
+        if (clean is null) throw new InvalidOperationException("That is not an Upstox access token. Nothing was saved.");
+        if (string.IsNullOrWhiteSpace(userId)) throw new InvalidOperationException("Upstox did not say whose the token is. Nothing was saved.");
+        return SaveAsync(clean, userId.Trim(), "connected with a pasted token", cancellationToken);
+    }
+
+    /// <summary>Whether the app's API key and secret are saved, and the redirect URL Connect will use.</summary>
+    public async Task<UpstoxAppStatus> AppStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var creds = await _credentials.GetAsync(UpstoxProvider.Key, cancellationToken: cancellationToken);
+        string redirect = string.IsNullOrWhiteSpace(creds.RedirectUri) ? _settings.CurrentValue.RedirectUri : creds.RedirectUri;
+        return new UpstoxAppStatus(
+            !string.IsNullOrWhiteSpace(creds.ClientId),
+            !string.IsNullOrWhiteSpace(creds.SecretKey),
+            (redirect ?? string.Empty).Trim(),
+            string.IsNullOrWhiteSpace(creds.Source) ? "none" : creds.Source);
+    }
+
+    private async Task<UpstoxSignIn> SaveAsync(string token, string userId, string how, CancellationToken cancellationToken)
+    {
         string pinned = _settings.CurrentValue.UserId.Trim();
         if (pinned.Length > 0 && !string.Equals(userId, pinned, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
-                $"Signed in to Upstox as {Mask(userId)}, but this connector is set up for {Mask(pinned)}. Nothing was saved.");
+                $"This is Upstox account {Mask(userId)}, but this connector is set up for {Mask(pinned)}. Nothing was saved.");
         }
 
         await _sessions.SaveAsync(new BrokerSession
@@ -162,7 +218,7 @@ public sealed class UpstoxLoginFlow : IStatefulProviderLoginFlow
         }, cancellationToken);
 
         var expires = BrokerSession.TokenExpiryUtc(UpstoxProvider.Key, null, _time.GetUtcNow().UtcDateTime)!.Value;
-        _logger.LogInformation("Upstox signed in for user {User}; token valid until {Expires:u}.", Mask(userId), expires);
+        _logger.LogInformation("Upstox {How} for user {User}; token valid until {Expires:u}.", how, Mask(userId), expires);
         return new UpstoxSignIn(Mask(userId), expires);
     }
 

@@ -222,5 +222,8 @@ check "key, secret, redirect and user are written"  '{"ApiKey": "k", "ApiSecret"
   "$(upstox UPSTOX_API_KEY=k UPSTOX_API_SECRET=s UPSTOX_REDIRECT_URI=https://x/api/upstox/callback UPSTOX_USER_ID=AB1234)"
 check "unset keys are left out, not written empty"  '{}'                                          "$(upstox UPSTOX_API_KEY= UPSTOX_USER_ID=)"
 check "no token is ever written"                    '{"ApiKey": "k"}'                             "$(upstox UPSTOX_API_KEY=k UPSTOX_ACCESS_TOKEN=eyJdead)"
+check "orders are left out unless set (off in code)" '{}'                                         "$(upstox UPSTOX_ORDERS_ENABLED=yes UPSTOX_ORDER_MAX_LOTS=two)"
+check "orders can be switched on, with their rules"  '{"Orders": {"AlgoName": "a", "Enabled": true, "MaxLots": 2, "Product": "I"}}' \
+  "$(upstox UPSTOX_ORDERS_ENABLED=True UPSTOX_ORDER_PRODUCT=i UPSTOX_ORDER_MAX_LOTS=2 UPSTOX_ALGO_NAME=a)"
 
 [ "$FAILS" -eq 0 ] && echo "all passed" || { echo "$FAILS failed"; exit 1; }

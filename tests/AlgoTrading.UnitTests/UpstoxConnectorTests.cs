@@ -329,11 +329,12 @@ public class UpstoxConnectorTests
     }
 
     [Fact]
-    public void No_file_of_the_connector_places_an_order_yet()
+    public void Only_the_order_client_names_an_order_path()
     {
         var dir = Path.Combine(RepoRoot(), "src", "AlgoTrading.Infrastructure", "Providers", "Upstox");
         var words = new Regex(@"/v\d/order|place[-_]?order|PlaceOrder|order/place", RegexOptions.IgnoreCase);
         var offenders = Directory.GetFiles(dir, "*.cs")
+            .Where(f => Path.GetFileName(f) != "UpstoxOrderClient.cs")
             .SelectMany(f => File.ReadLines(f).Select((l, i) => (f, l, i)))
             .Where(x => words.IsMatch(x.l))
             .Select(x => $"{Path.GetFileName(x.f)}:{x.i + 1}")
@@ -369,6 +370,169 @@ public class UpstoxConnectorTests
 
         using var provider = services.AddLogging().BuildServiceProvider();
         Assert.Equal("AB1234", provider.GetRequiredService<IOptionsMonitor<UpstoxSettings>>().CurrentValue.UserId);
+    }
+
+    // ------------------------------------------------------------- Test API and a pasted token
+
+    private const string PastedToken = "eyJpasted.fixture-token.0001";
+
+    [Fact]
+    public async Task The_test_reads_the_whole_profile_with_the_id_and_email_masked()
+    {
+        var kit = new Kit();
+        kit.SignedIn("fixture-upstox-access", Ist(21, 9, 0));
+        kit.Upstox.Get(UpstoxApiClient.ProfilePath, ProfileAnswer);
+
+        var report = await UpstoxSelfTest.RunAsync(kit.Login, kit.Api, kit.Time, CancellationToken.None);
+
+        Assert.True(report.Ok);
+        Assert.Equal([UpstoxSelfTest.AppStep, UpstoxSelfTest.TokenStep, UpstoxSelfTest.ProfileStep], report.Steps.Select(s => s.Step));
+        Assert.All(report.Steps, s => Assert.True(s.Ok, s.Detail));
+        Assert.Contains(Redirect, report.Steps[0].Detail);
+        var p = report.Profile!;
+        Assert.Equal("Test User", p.UserName);
+        Assert.Equal("••••34", p.UserId);
+        Assert.Equal("so•••@example.test", p.Email);
+        Assert.Equal("UPSTOX", p.Broker);
+        Assert.True(p.IsActive);
+        Assert.True(p.Poa);
+        Assert.Null(p.Ddpi); // the fixture does not say
+        Assert.Equal(["NSE", "NFO", "BSE"], p.Exchanges);
+        Assert.Equal(new DateTime(2026, 12, 21, 22, 0, 0, DateTimeKind.Utc), report.ExpiresUtc); // 03:30 IST on the 22nd
+        var seen = Assert.Single(kit.Upstox.Requests);
+        Assert.Equal("Bearer fixture-upstox-access", seen.Headers["Authorization"]);
+
+        // The answer never holds the real id or email.
+        string json = JsonSerializer.Serialize(report);
+        Assert.DoesNotContain("AB1234", json);
+        Assert.DoesNotContain("someone@", json);
+    }
+
+    [Fact]
+    public async Task The_test_with_no_token_says_connect_or_paste_and_calls_nothing()
+    {
+        var kit = new Kit();
+
+        var report = await UpstoxSelfTest.RunAsync(kit.Login, kit.Api, kit.Time, CancellationToken.None);
+
+        Assert.False(report.Ok);
+        Assert.Equal(2, report.Steps.Count);
+        Assert.True(report.Steps[0].Ok);
+        Assert.False(report.Steps[1].Ok);
+        Assert.Contains("paste", report.Steps[1].Detail);
+        Assert.Null(report.Profile);
+        Assert.Empty(kit.Upstox.Requests);
+    }
+
+    [Fact]
+    public async Task The_test_names_a_missing_key_and_still_reads_the_profile_of_a_pasted_token()
+    {
+        var kit = new Kit(withCredentials: false);
+        kit.SignedIn(PastedToken, Ist(21, 9, 0));
+        kit.Upstox.Get(UpstoxApiClient.ProfilePath, ProfileAnswer);
+
+        var report = await UpstoxSelfTest.RunAsync(kit.Login, kit.Api, kit.Time, CancellationToken.None);
+
+        Assert.False(report.Steps[0].Ok);
+        Assert.Contains("key and secret", report.Steps[0].Detail);
+        Assert.True(report.Ok);
+        Assert.Equal("Test User", report.Profile!.UserName);
+    }
+
+    [Fact]
+    public async Task The_test_shows_a_refused_token_and_the_session_is_blanked()
+    {
+        var kit = new Kit();
+        kit.SignedIn("fixture-upstox-access", Ist(21, 9, 0));
+        kit.Upstox.On("GET", UpstoxApiClient.ProfilePath, HttpStatusCode.Unauthorized,
+            """{"status":"error","errors":[{"errorCode":"UDAPI100050","message":"Invalid token used to access API"}]}""");
+
+        var report = await UpstoxSelfTest.RunAsync(kit.Login, kit.Api, kit.Time, CancellationToken.None);
+
+        Assert.False(report.Ok);
+        Assert.False(report.Steps[^1].Ok);
+        Assert.Contains("Press Connect", report.Steps[^1].Detail);
+        Assert.Equal(["fixture-upstox-access"], kit.Refused);
+    }
+
+    [Fact]
+    public async Task A_pasted_token_is_asked_of_upstox_and_then_saved_as_the_session()
+    {
+        var kit = new Kit();
+        kit.Upstox.Get(UpstoxApiClient.ProfilePath, ProfileAnswer);
+
+        var check = await kit.Api.CheckTokenAsync(PastedToken, CancellationToken.None);
+        Assert.Empty(kit.Saved); // asking saves nothing
+        var signIn = await kit.Login.SaveCheckedTokenAsync(PastedToken, check.UserId);
+
+        Assert.Equal("Bearer " + PastedToken, Assert.Single(kit.Upstox.Requests).Headers["Authorization"]);
+        Assert.Equal("AB1234", check.UserId);
+        Assert.Equal("Test User", check.Profile.UserName);
+        var saved = Assert.Single(kit.Saved);
+        Assert.Equal("upstox", saved.ProviderKey);
+        Assert.Equal("UPSTOX", saved.BrokerName);
+        Assert.Equal(PastedToken, saved.AccessToken);
+        Assert.Equal("••••34", signIn.UserId);
+        Assert.Equal(new DateTime(2026, 12, 21, 22, 0, 0, DateTimeKind.Utc), signIn.ExpiresUtc);
+    }
+
+    [Fact]
+    public async Task A_pasted_token_upstox_refuses_saves_nothing_and_leaves_the_session_alone()
+    {
+        var kit = new Kit();
+        kit.SignedIn("fixture-upstox-access", Ist(21, 9, 0));
+        kit.Upstox.On("GET", UpstoxApiClient.ProfilePath, HttpStatusCode.Unauthorized,
+            """{"status":"error","errors":[{"errorCode":"UDAPI100050","message":"Invalid token used to access API"}]}""");
+
+        var ex = await Assert.ThrowsAsync<UpstoxApiException>(() => kit.Api.CheckTokenAsync(PastedToken, CancellationToken.None));
+
+        Assert.True(ex.IsAuthFailure);
+        Assert.Contains("does not accept this token", ex.Message);
+        Assert.DoesNotContain(PastedToken, ex.Message);
+        Assert.Empty(kit.Refused); // the saved session is not this token's to blank
+        Assert.Empty(kit.Saved);
+    }
+
+    [Fact]
+    public async Task A_pasted_token_of_another_account_is_refused_by_the_pin()
+    {
+        var kit = new Kit(pinnedUser: "ZZ9999");
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => kit.Login.SaveCheckedTokenAsync(PastedToken, "AB1234"));
+
+        Assert.Contains("Nothing was saved", ex.Message);
+        Assert.Contains("••••34", ex.Message);
+        Assert.DoesNotContain("AB1234", ex.Message);
+        Assert.Empty(kit.Saved);
+    }
+
+    [Theory]
+    [InlineData("eyJpasted.fixture-token.0001", "eyJpasted.fixture-token.0001")]
+    [InlineData("  Bearer eyJpasted.fixture-token.0001 \n", "eyJpasted.fixture-token.0001")]
+    [InlineData("eyJpasted fixture-token.0001", null)] // a space inside
+    [InlineData("eyJpasted.fixture-\ntoken.0001", null)] // a line break inside
+    [InlineData("short", null)]
+    [InlineData("", null)]
+    [InlineData(null, null)]
+    public void A_pasted_token_is_cleaned_or_refused(string? pasted, string? expected) =>
+        Assert.Equal(expected, UpstoxLoginFlow.CleanToken(pasted));
+
+    [Theory]
+    [InlineData("someone@example.test", "so•••@example.test")]
+    [InlineData("a@b.in", "a•••@b.in")]
+    [InlineData("no-at-sign", "•••")]
+    [InlineData("", "")]
+    [InlineData(null, "")]
+    public void An_email_is_masked_to_two_letters(string? email, string expected) =>
+        Assert.Equal(expected, UpstoxApiClient.MaskEmail(email));
+
+    [Fact]
+    public void Ddpi_is_read_when_upstox_says_it()
+    {
+        using var doc = JsonDocument.Parse("""{"user_id":"AB1234","ddpi":true,"poa":false}""");
+        var card = UpstoxApiClient.ProfileCard(doc.RootElement);
+        Assert.True(card.Ddpi);
+        Assert.False(card.Poa);
     }
 
     // ------------------------------------------------------------- fixtures
