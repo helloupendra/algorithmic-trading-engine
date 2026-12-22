@@ -24,6 +24,7 @@ const VolumeProfilePage = lazy(() => import('./pages/markets/volume-profile/Volu
 const WorkspacePage = lazy(() => import('./pages/markets/workspace/WorkspacePage').then((m) => ({ default: m.WorkspacePage })))
 const PositionsPage = lazy(() => import('./pages/trade/PositionsPage').then((m) => ({ default: m.PositionsPage })))
 const OrdersPage = lazy(() => import('./pages/trade/OrdersPage').then((m) => ({ default: m.OrdersPage })))
+const LiveTradingPage = lazy(() => import('./pages/trade/LiveTradingPage').then((m) => ({ default: m.LiveTradingPage })))
 const MarketNewsPage = lazy(() => import('./pages/data/MarketNewsPage').then((m) => ({ default: m.MarketNewsPage })))
 const AccountPage = lazy(() => import('./pages/trader/AccountPage').then((m) => ({ default: m.AccountPage })))
 const HealthPage = lazy(() => import('./pages/system/health/HealthPage').then((m) => ({ default: m.HealthPage })))
@@ -245,6 +246,8 @@ export default function App() {
 
                     <Route path="/trade/runs" element={<LiveRunnerPage />} />
                     <Route path="/trade/risk" element={<RiskV2Page />} />
+                    {/* Paper to the broker per script: Off, Shadow or Live (Upstox part 3); its API is admin-only. */}
+                    <Route path="/trade/live" element={<LiveTradingPage />} />
 
                     <Route path="/research/backtests/new" element={<NewBacktestPage />} />
                     <Route path="/research/strategy-lab/new" element={<LabEditorPage />} />

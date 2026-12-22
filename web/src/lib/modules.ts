@@ -388,6 +388,14 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         requires: 'admin',
         pages: [{ label: 'Risk', to: '/trade/risk', keywords: ['kill switch', 'limits'] }],
       },
+      {
+        // Which scripts go to the broker: Off (paper only), Shadow (logged, nothing sent) or Live (Upstox).
+        key: 'live',
+        label: 'Live',
+        home: '/trade/live',
+        requires: 'admin',
+        pages: [{ label: 'Live', to: '/trade/live', keywords: ['upstox', 'shadow', 'broker', 'real orders', 'live log', 'slippage'] }],
+      },
     ],
   },
   {

@@ -114,3 +114,22 @@
   .tr-legs td.c { vertical-align: middle; }
   .tr-bar .dk-seg { max-width: 100%; overflow-x: auto; }
 }
+
+/* Trade → Live: the scripts' switch, the positions against paper, the log. */
+.lt .dk-note.warn { color: var(--warn); }
+.lt-scripts td { height: auto; padding-top: 6px; padding-bottom: 6px; vertical-align: top; }
+.lt-lots { width: 64px; }
+.lt-act { min-width: 260px; }
+.lt-act .btn { margin-right: 8px; }
+.lt-wrap { white-space: normal !important; max-width: 46ch; }
+.lt-halted td { background: color-mix(in srgb, var(--neg) 7%, transparent); }
+.lt-live-btn[aria-pressed='true'] { color: var(--neg); font-weight: 600; }
+.lt-close { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.lt-close .field__input { width: 120px; }
+.lt-logbar { padding: 8px 0 6px; }
+.lt-check { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
+.lt-logscroll { max-height: 70vh; overflow: auto; }
+.lt-log td { height: auto; padding-top: 4px; padding-bottom: 4px; vertical-align: top; }
+.lt-msg { white-space: normal !important; min-width: 36ch; line-height: 1.4; }
+.lt-row--warn td { background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.lt-row--error td { background: color-mix(in srgb, var(--neg) 10%, transparent); }

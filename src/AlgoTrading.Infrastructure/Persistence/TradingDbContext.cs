@@ -185,6 +185,15 @@ public class TradingDbContext : DbContext
     /// <summary>The credentials Ira's server reads the data gateway (<c>api/data</c>) with: a hash of each, never the token. See <see cref="IraDataToken"/>.</summary>
     public DbSet<IraDataToken> IraDataTokens => Set<IraDataToken>();
 
+    /// <summary>Which scripts trade at the broker, in shadow or live. See <see cref="LiveRoute"/>.</summary>
+    public DbSet<LiveRoute> LiveRoutes => Set<LiveRoute>();
+
+    /// <summary>The live trading log, never deleted. See <see cref="LiveTradeEvent"/>.</summary>
+    public DbSet<LiveTradeEvent> LiveTradeEvents => Set<LiveTradeEvent>();
+
+    /// <summary>The live ledger. See <see cref="LivePosition"/>.</summary>
+    public DbSet<LivePosition> LivePositions => Set<LivePosition>();
+
     /// <summary>The Strategy Lab's saved strategies: the owner's words and the spec read from them. See <see cref="LabStrategy"/>.</summary>
     public DbSet<LabStrategy> LabStrategies => Set<LabStrategy>();
 

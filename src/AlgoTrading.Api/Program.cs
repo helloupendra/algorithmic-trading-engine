@@ -276,6 +276,10 @@ builder.Services.AddScoped<AlgoTrading.Api.Services.AiPhone.IraPhoneAsk>();
 // movers, company info, indicators, chains, prices and paper runs with a data token an admin made (only its SHA-256 is
 // stored), rate-limited per token, every query in a READ ONLY transaction with a statement timeout.
 AlgoTrading.Api.Services.DataGateway.DataGatewayRegistration.AddDataGateway(builder.Services, builder.Configuration);
+// Live trading through Upstox (Trade → Live): every paper fill of a script the owner switched to Shadow or Live is worked
+// by the owner's rules (limit at the touch, 10 s, three tries, 15:10 square-off) and logged line by line; Shadow sends
+// nothing, Live sends only with UPSTOX_ORDERS_ENABLED. docs/modules/upstox_connector.md, part 3.
+AlgoTrading.Api.Services.LiveTrading.LiveTradingRegistration.AddLiveTrading(builder.Services, builder.Configuration);
 // The agents' memory: the owner's notes, verdicts and corrections, and the check's lessons (AI → Memory).
 builder.Services.AddScoped<AlgoTrading.Api.Services.AgentMemory.AiMemoryService>();
 // The owner's one page (Today): trading, agents, learning, system and decisions at a glance.

@@ -40,7 +40,9 @@ public static class UpstoxProvider
         ProviderAuthKind.OAuthDaily,
         new ProviderCapabilities
         {
-            // A broker, but the order path is not built. See the remarks.
+            // A broker, but no provider binding routes orders here: strategy
+            // orders reach Upstox only through Trade → Live (part 3), script by
+            // script, as the owner switches them. See the remarks.
             Orders = false,
 
             // Upstox sells market data too, but none of it is wired in: no

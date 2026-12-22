@@ -77,6 +77,7 @@ public class PaperTradingService : IPaperTradingService
     private readonly TimeProvider _time;
     private readonly IDeskEventPublisher? _deskEvents;
     private readonly IMarketReplayBook? _replayBook;
+    private readonly ILiveOrderSink? _liveOrders;
 
     /// <param name="marketSessions">
     /// Says whether a contract's market is open, which is when a quote's age
@@ -95,8 +96,10 @@ public class PaperTradingService : IPaperTradingService
         IOptions<PaperFillOptions>? fillOptions = null,
         TimeProvider? time = null,
         IDeskEventPublisher? deskEvents = null,
-        IMarketReplayBook? replayBook = null)
+        IMarketReplayBook? replayBook = null,
+        ILiveOrderSink? liveOrders = null)
     {
+        _liveOrders = liveOrders;
         _dbContext = dbContext;
         _riskManagementService = riskManagementService;
         _lotSizeResolver = lotSizeResolver;
@@ -1963,6 +1966,8 @@ public class PaperTradingService : IPaperTradingService
     /// </summary>
     private void PublishBooked(SimulationRun run, SimulationSignal signal, IReadOnlyList<BookedLeg> booked, string? reason)
     {
+        TellLiveRouter(run, signal, booked, reason);
+
         if (_deskEvents is null || booked.Count == 0 || IsReplay(run.Mode)) return;
 
         var symbols = booked.Select(x => x.Symbol).Distinct(StringComparer.Ordinal).ToList();
@@ -1977,6 +1982,31 @@ public class PaperTradingService : IPaperTradingService
             if (leg.ClosedPosition)
             {
                 Publish(run, DeskEventKinds.Position, leg.Symbol, $"Position closed{because}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// Every committed fill of a run trading now, told to the live router, which
+    /// sends the scripts the owner picked to the broker (or logs them in shadow).
+    /// Replays and recaps trade a session that already happened: never told.
+    /// The paper fill is booked whatever the router does with it.
+    /// </summary>
+    private void TellLiveRouter(SimulationRun run, SimulationSignal signal, IReadOnlyList<BookedLeg> booked, string? reason)
+    {
+        if (_liveOrders is null || booked.Count == 0 || IsReplay(run.Mode) || RecapClock.IsRecap(run.ParametersJson)) return;
+
+        foreach (var leg in booked)
+        {
+            try
+            {
+                _liveOrders.Booked(new LiveBookedFill(
+                    run.Id, run.UserId, run.StrategyName, run.Symbol, signal.Id, signal.SignalType, reason,
+                    signal.MetadataJson, leg.Symbol, leg.Side, leg.Quantity, leg.Price, leg.ClosedPosition, UtcNow));
+            }
+            catch
+            {
+                // The sink promises not to throw; if it ever does, the paper fill stands.
             }
         }
     }

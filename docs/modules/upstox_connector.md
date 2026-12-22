@@ -10,9 +10,10 @@ The work comes in three parts:
 2. **The order path.** Instruments, placing and cancelling limit orders, the
    order book, and one supervised test order. This is part 2, built 2026-12-21.
    It is **switched off** unless `UPSTOX_ORDERS_ENABLED=true`.
-3. **Going live.** Routing a strategy's orders to Upstox behind the desk's risk
-   checks, after a period in shadow. Not built. Until then no strategy can send
-   an order to Upstox: only a person, through the test order on the console.
+3. **Going live.** Routing a strategy's orders to Upstox, script by script, as
+   the owner switches them on Trade → Live: Off, Shadow (worked and logged,
+   nothing sent) or Live. This is part 3, built 2026-12-22 to the owner's design
+   of that day. Shadow first, then one test order, then live (planned 6 Jan 2027).
 
 Every Upstox fact below comes from Upstox's API documentation, read on
 2026-12-21. No call has been made to the live API yet.
@@ -29,7 +30,10 @@ Every Upstox fact below comes from Upstox's API documentation, read on
 | Instrument list: the day's index options, read from Upstox's public files | **Built** (part 2) |
 | Limit orders: place, cancel, order book, trades, find by tag | **Built** (part 2), off unless `UPSTOX_ORDERS_ENABLED=true` |
 | A supervised test order from the console | **Built** (part 2) |
-| Strategy orders routed to Upstox | Not built (part 3). The descriptor still says `Orders = false`. |
+| Strategy orders routed to Upstox, per script: Off, Shadow or Live | **Built** (part 3), Trade → Live. The provider descriptor still says `Orders = false`: no provider binding routes orders here, only Trade → Live. |
+| The live log: every signal, try, fill, miss, refusal and owner action; CSV/JSON download | **Built** (part 3) |
+| 15:10 square-off, day-end line, broker/desk match every 2 minutes | **Built** (part 3) |
+| A broker-side stop-loss order | Not built. The strategy's own stops close the position, as on paper. Open before going live. |
 
 ## Setting it up
 
@@ -241,3 +245,148 @@ order is the only way part 2 sends an order.
   desk never reaches.
 * Upstox accepts only limit orders from an API app under these rules. Every
   desk order to Upstox is a limit order.
+
+## Going live (part 3)
+
+The owner's design of 22 Dec 2026, built the same day. The code is
+`Api/Services/LiveTrading/`; the page is **Trade → Live** (admin only).
+
+### What it does
+
+* **Any script can be routed.** Each script (account + strategy) is **Off**
+  (paper only, the default), **Shadow** or **Live**, with its own lots. Several
+  can be routed at once. Every change is a log line: who, when, which script,
+  the mode and lots before and after.
+* **Paper is never changed.** A routed script still runs on paper exactly as
+  before. The router hears each paper fill after it is booked
+  (`PaperTradingService.PublishBooked` → `ILiveOrderSink`) and works its own
+  order from it. Replays and recap runs are never routed. A failure in the
+  router never undoes a paper fill.
+* **Shadow** goes through every step of live (checks, price, tries, fills,
+  ledger, P&L, alerts) and sends nothing. An order "would fill" when the quote
+  crosses its limit. Its log lines and positions are marked `SHADOW`. It needs
+  no Upstox sign-in: a missing sign-in is a warning line ("in live this order
+  would stop here"), and shadow goes on.
+* **Live** sends a limit order through `UpstoxOrderClient`, so every rule of
+  `UpstoxOrderGuard` still holds (limit only, index options, a SELL only closes
+  a long, never retried, the tag). The router adds its own rules on top and
+  weakens none.
+
+### The order path
+
+1. **The paper fill** of a routed script arrives. A BUY opens; a SELL closes.
+2. **Checks** for an entry: the script is not stopped, the kill switch is off,
+   it is before 15:10 IST, the market is open, the quote is fresh (at most 15 s
+   old), Upstox is signed in and orders are on (live), the margin covers it
+   (live). If any fails, **no order**: a Problem line, and an alert where the
+   owner must act. An exit skips the kill switch and the 15:10 rule: exits
+   always go.
+3. **The price**: a BUY at the ask (rounded up to the tick), a SELL at the bid
+   (rounded down). With no ask or bid, the last trade one tick through.
+4. **Ten seconds to fill**, read every 2 s. Not filled: cancelled (the cancel is
+   confirmed), and tried again at a fresh price. **Three tries in all.**
+5. **Results.** An entry that fills in part keeps what filled and cancels the
+   rest. An exit that fills in part keeps selling the rest. An entry not filled
+   after three tries is a **missed trade** (a line, nothing held). An exit not
+   filled after three tries is an **EXIT MISSED** error and an alert: close it
+   at Upstox, or the 15:10 square-off tries again.
+6. **A refusal** (by the desk's guard or by Upstox) is logged and alerted and
+   never sent again. **An unknown outcome** (no answer) is never retried: the
+   script is **stopped** for new orders until the owner clears it on the page;
+   its exits still go. A cancel that cannot be confirmed stops the script too.
+7. **One order at a time per script.** Scripts run side by side.
+8. **A part close on paper** sells the same share of the live position, in
+   whole lots. A paper SELL that would open a short is never sent.
+
+The lots come from the route, not from paper: paper may trade 2 lots while the
+broker gets 1.
+
+### The day
+
+* **15:10 IST square-off**: every open routed position closes, by the same
+  price and three-try rules; no new entry after it. Product `I` means Upstox
+  also squares off near the close if the desk has not.
+* **15:40 IST day end**: one line per script and mode (trades, net after
+  charges, orders, fills, misses, problems). A position still open is an error
+  line and an alert.
+* **Every 2 minutes** (live only): what Upstox holds is matched against the
+  live ledger, for every contract the desk holds or held today. A difference is
+  a Reconcile line and an alert, and the scripts in that contract are stopped
+  for new orders until cleared.
+* **On restart** the queue in memory is lost, the ledger is not: exits still
+  find their positions. At start, if any script is Live and Upstox is ready,
+  the desk cancels its own orders (`ofno-` tags) still open at Upstox. Nothing
+  is sent blind: an order in flight at the restart shows up in the match.
+* **The kill switch** stops every run and closes its paper positions; each
+  paper close sends the live exit too. No new entry goes while it is on. The
+  page also has **Close all** per mode (type `CLOSE ALL`), which closes the
+  routed positions without stopping the runs.
+
+### The log
+
+Table `live_trade_events`: one line per step, never deleted. Kinds: Signal,
+OrderSent (in shadow, "would send"), Attempt, Fill, Cancel, Miss, Reject,
+Error, Exit, TradeClosed (gross, charges, net, paper on the same units,
+slippage), Problem, OwnerAction, Reconcile, DayEnd. Lines carry the bid, ask
+and last price at the time where known (a Signal line the index too), the try
+number, the order id and the tag. Text is cleaned before it is written: anything shaped like a
+JWT, a long token or an IP address is masked. No token, secret or account
+number is written.
+
+The page tails the day's log every 5 s, filters by script and mode, colours
+problem lines, and downloads a day as CSV (formula-safe) or JSON. Alerts go
+through the desk's alert path (Telegram and the alerts table), titled
+`SHADOW ·` or `LIVE ·`, the same alert quiet for 2 minutes. Alerts are sent on:
+a missed exit, a refusal, an unknown outcome, a sign-in or stale feed that
+stops an order, a broker/desk difference, a position open at day end.
+
+Tables: `live_routes` (one row per account + strategy), `live_positions` (the
+ledger, per mode), `live_trade_events` (the log). Migration
+`20261222155553_LiveTrading` only adds them.
+
+### Routes
+
+All admin only.
+
+| Method | Route | Purpose |
+| --- | --- | --- |
+| GET | `/api/LiveTrading/overview` | scripts and their mode, today's positions and totals, orders on, Upstox readiness, the kill switch and what it does, the rules |
+| PUT | `/api/LiveTrading/routes` | `{userId, strategyName, mode, lots}`: sets a script's mode (Off, Shadow, Live) and lots (1 or more) |
+| POST | `/api/LiveTrading/routes/clear-halt` | clears a script's stop |
+| POST | `/api/LiveTrading/close-all` | `{mode, confirm: "CLOSE ALL"}`: closes every open position of that mode |
+| GET | `/api/LiveTrading/log?day=&strategy=&mode=&afterId=` | the day's lines (up to 5,000), or only those after `afterId` |
+| GET | `/api/LiveTrading/log/days` | the days that have lines |
+| GET | `/api/LiveTrading/log/download?day=&format=csv\|json` | one day as a file |
+
+### Settings
+
+`LiveTrading` in `appsettings` (none needs setting):
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `FillWaitSeconds` | `10` | how long a try waits for its fill |
+| `PollSeconds` | `2` | how often a try reads its order |
+| `Attempts` | `3` | tries per order |
+| `SquareOffIst` | `15:10` | the square-off, and no new entry after it |
+| `DayEndIst` | `15:40` | the day's summary line |
+| `ReconcileMinutes` | `2` | the broker/desk match |
+| `MaxQuoteAgeSeconds` | `15` | an older quote sends nothing |
+| `AlertsInShadow` | `true` | shadow problems alert too, marked SHADOW |
+
+### Decided on 22 Dec, and open before live
+
+* **No broker-side stop-loss order** is placed. The strategy's own stops close
+  the position as on paper, through the exit path above. A protective SL at
+  Upstox is open before going live.
+* **The strategy's own day stop** (−₹4,000 per run) stays as on paper. The
+  owner's design has no daily loss cap of its own; the owner presses the kill
+  switch.
+* **The guard's caps still apply in live**: `UPSTOX_ORDER_MAX_LOTS` (2) per
+  order and 40 orders a day. A route with more lots is refused by the desk's
+  rule and logged. Three tries per order across several scripts can reach 40;
+  raise both in the server's settings before trading more.
+* **Upstox setup**: redirect `https://openfno.com/api/upstox/callback`, the
+  static IP registered, F&O enabled, the daily sign-in (the token ends 03:30
+  IST), `UPSTOX_ORDER_PRODUCT=I`, `UPSTOX_ALGO_NAME` empty.
+* **The plan**: shadow first; then one test order (part 2's); then live, 1 lot,
+  planned for 6 Jan 2027.
