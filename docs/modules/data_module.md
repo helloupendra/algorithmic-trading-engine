@@ -11,7 +11,7 @@ Everything the trading strategies rely on—live pricing, historical data, and o
 | :--- | :--- |
 | Live ticks on a normal day | **Dhan** ([Dhan connector](dhan_connector.md)), whose daily token can be taken without a person (PIN and TOTP) |
 | Option chain recording | **Dhan**, once a minute (the FYERS chain poller when FYERS is the feed); see [Option chain](option_chain.md) |
-| Live ticks when Dhan is silent | **FYERS**, the backup: the morning job switches to it when Dhan delivers nothing after the open (`scripts/market-open.sh`), and `FeedFailoverService` during the NSE session. It needs a sign-in every morning: its token ends at 06:00 IST and its refresh is switched off under SEBI's rules |
+| Live ticks when Dhan is silent | **Angel One, then FYERS**, the backups: the morning job switches when Dhan delivers nothing after the open (`scripts/market-open.sh`), and `FeedFailoverService` during the NSE session, in the same order. Angel One signs itself in (its app's static IP must be the server's). FYERS needs a sign-in every morning: its token ends at 06:00 IST and its refresh is switched off under SEBI's rules |
 | History backfills (candles) | **FYERS**, the history router's first vendor; Dhan's index history fills older years by import (`tools/index_history_import.py`) |
 | Instrument masters | FYERS's public symbol files; Dhan's security ids are mapped onto them |
 

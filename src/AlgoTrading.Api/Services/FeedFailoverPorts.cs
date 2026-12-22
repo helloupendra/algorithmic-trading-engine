@@ -43,6 +43,11 @@ public sealed record DhanFeedProcess(bool Running, int? ProcessId, DateTime? Sta
 /// <param name="Summary">One line: the feed's and the chain poller's answers.</param>
 public sealed record FyersStartOutcome(bool FeedRunning, string Summary);
 
+/// <summary>What starting the Angel One feed did.</summary>
+/// <param name="FeedRunning">The feed was started (or was already running).</param>
+/// <param name="Summary">The supervisor's answer, in one line.</param>
+public sealed record FeedStartOutcome(bool FeedRunning, string Summary);
+
 /// <summary>The feeds the failover reads and, when it is not a dry run, switches.</summary>
 public interface IFeedFailoverFeeds
 {
@@ -56,6 +61,23 @@ public interface IFeedFailoverFeeds
 
     /// <summary>Starts the FYERS feed, then the FYERS chain poller.</summary>
     Task<FyersStartOutcome> StartFyersAsync(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// True when an Angel One feed is registered and its app is set up. It signs
+    /// itself in, so no person is needed to start it: the first backup.
+    /// </summary>
+    Task<bool> AngelReadyAsync(CancellationToken cancellationToken);
+
+    /// <summary>True while the Angel One feed runs.</summary>
+    Task<bool> AngelRunningAsync(CancellationToken cancellationToken);
+
+    Task<FeedStartOutcome> StartAngelAsync(CancellationToken cancellationToken);
+
+    /// <summary>Stops the Angel One feed. One line saying what happened.</summary>
+    Task<string> StopAngelAsync(string reason, CancellationToken cancellationToken);
+
+    /// <summary>Starts the Dhan feed again: the last resort when neither backup can take over. One line saying what happened.</summary>
+    Task<string> StartDhanAsync(CancellationToken cancellationToken);
 }
 
 public enum FyersSignInState

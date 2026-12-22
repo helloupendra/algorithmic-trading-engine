@@ -351,7 +351,8 @@ unattended, all 26 runs would have stayed blind until the 15:30 square-off.
 would do and sends one message per incident, and changes nothing.
 
 - **When it looks.** Every 15 s from 09:20 IST while NSE is open, and only while
-  Dhan is the feed: the Dhan feed runs and the FYERS feed does not.
+  Dhan is the feed: the Dhan feed runs and neither the FYERS nor the Angel One
+  feed does.
 - **What it measures.** The newest live tick per exchange (NSE with NFO, BSE
   with BFO, MCX) in Redis `market:ticks`, the stream the strategies read. The
   measurement is Sentinel's feed-silent rule: the tick's `receivedUtc`, replays
@@ -365,22 +366,37 @@ would do and sends one message per incident, and changes nothing.
   `FEED STALLED`; at 120 s the feed rebuilds its own connection (`WATCHDOG`); at
   150 s on two checks the failover acts; a runner's stall reaches Telegram at
   180 s.
+- **Which backup: Angel One first, then FYERS** (owner, 2 Dec 2026; the morning
+  job's order since then, and the session's since 22 Dec). Angel One signs
+  itself in, so the switch never waits for a person. It is tried when an Angel
+  One feed is registered and its app is set up; otherwise FYERS, as before.
 - **FYERS is checked with a real call**: `/api/v3/profile` with the token the
   FYERS feed would be handed. "Authenticated" in our own table is not proof (10 Sep).
-- **Dry run.** Logs `FEED FAILOVER (dry run) would switch: <ages per exchange>;
-  <Dhan pid, uptime>; FYERS: <answer>; at HH:mm:ss IST` and sends **one**
+- **Dry run.** Logs `FEED FAILOVER (dry run) would switch: Dhan → <Angel One or
+  FYERS>; <ages per exchange>; <Dhan pid, uptime>; FYERS: <answer>; at HH:mm:ss IST` and sends **one**
   System-channel message per incident, with Dhan's `/profile` answer and the
   feed's last heartbeat. Writes nothing.
 - **Live** (`FeedFailover:DryRun` false). Records `feed.failover.<date>` in
-  system settings first, then does what `market-open.sh` does at the open: stops
-  the Dhan feed and starts the FYERS feed and the FYERS chain poller (Dhan's
-  chain recorder keeps running). It then expects fresh FYERS ticks within 90 s
-  and sends one critical alert with the cause and the result. **At most one
+  system settings first, then does what `market-open.sh` does at the open:
+  - **With Angel One:** stops the Dhan feed and starts the Angel One feed, and
+    expects fresh ticks within 90 s. If none come (or the feed does not start),
+    it stops Angel One and starts the FYERS feed and its chain poller when FYERS
+    is signed in, and expects FYERS ticks within 90 s. When FYERS is not signed
+    in, it starts the Dhan feed again rather than leave nothing running, and
+    asks for a FYERS sign-in and a switch by hand.
+  - **Without Angel One:** stops the Dhan feed and starts the FYERS feed and the
+    FYERS chain poller, and expects fresh FYERS ticks within 90 s.
+
+  Dhan's chain recorder keeps running throughout. It sends one critical alert
+  with the cause and the result. Angel One refuses calls from any IP but the one
+  registered on its SmartAPI app, so after a server move that IP and
+  `ANGEL_STATIC_IP` must be updated, or Angel One sends nothing and the switch
+  goes on to FYERS. **At most one
   switch a day**, surviving API restarts; it **never switches back**. Return to
   Dhan by hand on Data → Feeds.
-- **FYERS not signed in.** `Dhan silent and FYERS not signed in — sign in to
-  FYERS` every 10 minutes while the silence lasts; a live failover switches as
-  soon as the sign-in lands.
+- **FYERS not signed in, and no Angel One.** `Dhan silent and FYERS not signed
+  in — sign in to FYERS` every 10 minutes while the silence lasts; a live
+  failover switches as soon as the sign-in lands.
 - **An incident ends** when the ticks are fresh again: `FEED FAILOVER: recovered
   after Ns` in the log, once. The recovery is not sent.
 

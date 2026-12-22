@@ -132,6 +132,142 @@ public class FeedFailoverServiceTests
         Assert.Equal(0, h.Feeds.DhanStarts);   // never switches back
     }
 
+    // ------------------------------------------------------------------
+    // Angel One first (owner, 2 Dec 2026: Dhan, then Angel One, then FYERS)
+    // ------------------------------------------------------------------
+
+    [Fact]
+    public async Task AngelReady_NotDryRun_SwitchesToAngel_NotFyers()
+    {
+        var h = new Harness(dryRun: false);
+        h.Feeds.AngelReady = true;
+        h.Checks.Fyers = new FyersSignIn(FyersSignInState.SignedOut, "no FYERS sign-in on record");
+        h.Ticks.Ages(nse: 212, bse: 214, mcx: 3);
+
+        await h.ChecksAsync(2);
+
+        Assert.Equal(1, h.Feeds.DhanStops);
+        Assert.Equal(1, h.Feeds.AngelStarts);
+        Assert.Equal(0, h.Feeds.FyersStarts);
+        Assert.StartsWith("11:30:15 IST: switched Dhan → Angel One", h.Store.Values[SystemSettingKeys.FeedFailover(Monday)]);
+        Assert.Empty(h.Notifier.Sent);   // no sign-in reminder: Angel One needs no person
+
+        var switchedAt = h.Clock.Now.UtcDateTime;
+        h.Clock.Advance(15);
+        h.Ticks.Set(FeedFailoverService.Nse, switchedAt.AddSeconds(8), source: "angel");
+        await h.CheckAsync();
+
+        var alert = Assert.Single(h.Notifier.Sent);
+        Assert.Equal("Feed switched from Dhan to Angel One", alert.Title);
+        Assert.Contains("Angel One ticks arriving 8 s after the switch", alert.Message);
+
+        await h.ChecksAsync(20);   // Angel One runs: nothing more today
+        Assert.Single(h.Notifier.Sent);
+        Assert.Equal(1, h.Feeds.AngelStarts);
+        Assert.Equal(0, h.Feeds.DhanStarts);
+    }
+
+    [Fact]
+    public async Task AngelSilentFor90s_FyersSignedIn_GoesOnToFyers_AndTheAlertSaysBoth()
+    {
+        var h = new Harness(dryRun: false);
+        h.Feeds.AngelReady = true;
+        h.Ticks.Ages(nse: 212, bse: 214, mcx: 3);
+        await h.ChecksAsync(2);
+        Assert.Equal(1, h.Feeds.AngelStarts);
+
+        await h.ChecksAsync(5);   // 75 s: still waiting on Angel One
+        Assert.Equal(0, h.Feeds.FyersStarts);
+
+        await h.ChecksAsync(2);   // past 90 s
+        Assert.Equal(1, h.Feeds.AngelStops);
+        Assert.Equal(1, h.Feeds.FyersStarts);
+        Assert.Empty(h.Notifier.Sent);
+
+        var fyersAt = h.Clock.Now.UtcDateTime;
+        h.Clock.Advance(15);
+        h.Ticks.Set(FeedFailoverService.Nse, fyersAt.AddSeconds(5), source: "fyers");
+        await h.CheckAsync();
+
+        var alert = Assert.Single(h.Notifier.Sent);
+        Assert.Equal("Feed switched from Dhan to FYERS", alert.Title);
+        Assert.Contains("First: Angel One sent no tick within 90 s", alert.Message);
+        Assert.Equal(0, h.Feeds.DhanStarts);
+    }
+
+    [Fact]
+    public async Task AngelSilent_FyersSignedOut_DhanStartedAgain_OneAlert()
+    {
+        var h = new Harness(dryRun: false);
+        h.Feeds.AngelReady = true;
+        h.Checks.Fyers = new FyersSignIn(FyersSignInState.SignedOut, "the FYERS token expired");
+        h.Ticks.Ages(nse: 212, bse: 214, mcx: 3);
+        await h.ChecksAsync(2);
+        await h.ChecksAsync(7);   // past 90 s on Angel One
+
+        Assert.Equal(1, h.Feeds.AngelStops);
+        Assert.Equal(0, h.Feeds.FyersStarts);
+        Assert.Equal(1, h.Feeds.DhanStarts);
+        var alert = Assert.Single(h.Notifier.Sent);
+        Assert.Equal(NotificationSeverity.Error, alert.Severity);
+        Assert.Contains("Dhan restarted", alert.Title);
+        Assert.Contains("Sign in to FYERS", alert.Message);
+
+        // Dhan's feed is back but still silent: today's switch is used, so no second one.
+        await h.ChecksAsync(20);
+        Assert.Equal(1, h.Feeds.DhanStops);
+        Assert.Equal(1, h.Feeds.AngelStarts);
+        Assert.Single(h.Notifier.Sent);
+    }
+
+    [Fact]
+    public async Task AngelFeedDoesNotStart_GoesStraightToFyers()
+    {
+        var h = new Harness(dryRun: false);
+        h.Feeds.AngelReady = true;
+        h.Feeds.AngelStartFails = true;
+        h.Ticks.Ages(nse: 212, bse: 214, mcx: 3);
+
+        await h.ChecksAsync(2);
+
+        Assert.Equal(1, h.Feeds.AngelStarts);
+        Assert.Equal(1, h.Feeds.AngelStops);
+        Assert.Equal(1, h.Feeds.FyersStarts);
+    }
+
+    [Fact]
+    public async Task AngelReady_DryRun_SaysItWouldSwitchToAngel_AndChangesNothing()
+    {
+        var h = new Harness(dryRun: true);
+        h.Feeds.AngelReady = true;
+        h.Ticks.Ages(nse: 212, bse: 214, mcx: 3);
+
+        await h.ChecksAsync(4);
+
+        var sent = Assert.Single(h.Notifier.Sent);
+        Assert.Equal("Feed failover (dry run): would switch Dhan → Angel One", sent.Title);
+        Assert.Contains("start the Angel One feed", sent.Message);
+        Assert.Contains("start the FYERS feed", sent.Message);
+        Assert.Equal(0, h.Feeds.DhanStops);
+        Assert.Equal(0, h.Feeds.AngelStarts);
+        Assert.Empty(h.Store.Values);
+    }
+
+    [Fact]
+    public async Task AngelAlreadyTheFeed_DhanNotWatched()
+    {
+        var h = new Harness(dryRun: false);
+        h.Feeds.AngelReady = true;
+        h.Feeds.AngelRunning = true;
+        h.Ticks.Ages(nse: 212, bse: 214, mcx: 3);
+
+        await h.ChecksAsync(4);
+
+        Assert.Equal(0, h.Feeds.DhanStops);
+        Assert.Equal(0, h.Feeds.AngelStarts);
+        Assert.Empty(h.Notifier.Sent);
+    }
+
     [Fact]
     public async Task NotDryRun_NoFyersTickWithin90s_OneAlertSaysSo()
     {
@@ -619,6 +755,39 @@ public class FeedFailoverServiceTests
             FyersStarts++;
             FyersRunning = true;
             return Task.FromResult(new FyersStartOutcome(true, "FYERS feed: Ingestor started; FYERS chain poller: Chain poller started"));
+        }
+
+        public bool AngelReady { get; set; }
+        public bool AngelRunning { get; set; }
+        public bool AngelStartFails { get; set; }
+        public int AngelStarts { get; private set; }
+        public int AngelStops { get; private set; }
+
+        public Task<bool> AngelReadyAsync(CancellationToken cancellationToken) => Task.FromResult(AngelReady);
+
+        public Task<bool> AngelRunningAsync(CancellationToken cancellationToken) => Task.FromResult(AngelRunning);
+
+        public Task<FeedStartOutcome> StartAngelAsync(CancellationToken cancellationToken)
+        {
+            AngelStarts++;
+            AngelRunning = !AngelStartFails;
+            return Task.FromResult(AngelStartFails
+                ? new FeedStartOutcome(false, "Angel One feed: did not start")
+                : new FeedStartOutcome(true, "Angel One feed: Feed started"));
+        }
+
+        public Task<string> StopAngelAsync(string reason, CancellationToken cancellationToken)
+        {
+            AngelStops++;
+            AngelRunning = false;
+            return Task.FromResult("Angel One feed: Feed stopped");
+        }
+
+        public Task<string> StartDhanAsync(CancellationToken cancellationToken)
+        {
+            DhanStarts++;
+            DhanRunning = true;
+            return Task.FromResult("Dhan feed: Feed started");
         }
     }
 
