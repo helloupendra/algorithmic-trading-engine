@@ -23,6 +23,7 @@ import type { Provider } from '../../lib/types'
 import { formatAge } from '../../lib/format'
 import { Badge, EmptyState, InlineError, Panel, QueryBoundary } from '../../components/ui'
 import { capabilitySummary, isReady, kindLabel, needsCredentials, signsInItself } from '../../lib/providers'
+import { ServerIpPanel } from './ServerIpPanel'
 
 function StatusBadge({ provider }: { provider: Provider }) {
   if (!provider.isInstalled) return <Badge tone="neutral">adapter not installed</Badge>
@@ -337,6 +338,8 @@ export function BrokerPage() {
           </button>
         </div>
       )}
+
+      <ServerIpPanel />
 
       <QueryBoundary query={providers} empty="This build ships no connectors.">
         {(list) => {

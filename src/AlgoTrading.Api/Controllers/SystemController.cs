@@ -21,10 +21,12 @@ namespace AlgoTrading.Api.Controllers;
 public class SystemController : ControllerBase
 {
     private readonly SystemHostService _host;
+    private readonly ServerIpService _serverIp;
 
-    public SystemController(SystemHostService host)
+    public SystemController(SystemHostService host, ServerIpService serverIp)
     {
         _host = host;
+        _serverIp = serverIp;
     }
 
     /// <summary>
@@ -37,5 +39,18 @@ public class SystemController : ControllerBase
     public async Task<ActionResult<SystemHostReport>> GetHost(CancellationToken cancellationToken)
     {
         return Ok(await _host.GetAsync(cancellationToken));
+    }
+
+    /// <summary>
+    /// { ip, checkedUtc, cacheSeconds, agreed, asked, answers, registered }: the
+    /// address this server calls out from (the one a broker sees and the one to
+    /// register as a static IP), each public source's answer, and the static IPs
+    /// the broker settings name with whether each matches. Kept ten minutes;
+    /// <c>refresh=true</c> asks again. Admin-only, as the whole controller.
+    /// </summary>
+    [HttpGet("server-ip")]
+    public async Task<ActionResult<ServerIpReport>> GetServerIp([FromQuery] bool refresh, CancellationToken cancellationToken)
+    {
+        return Ok(await _serverIp.GetAsync(refresh, cancellationToken));
     }
 }

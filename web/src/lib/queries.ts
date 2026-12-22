@@ -127,7 +127,7 @@ import type {
   UpdateRunRiskResponse,
 } from './types'
 import type { MeResponse } from './api'
-import type { SystemHostReport } from './system'
+import type { ServerIpReport, SystemHostReport } from './system'
 
 // Re-exported so pages import user types from one place.
 export type { MeResponse }
@@ -490,6 +490,15 @@ export function useBackendStatus() {
  * fast it grows, the Drive archive. Admin-only. The API caches the report for
  * ~12 s, so polling every 15 s costs it a cached read.
  */
+/** The server's public IP (what brokers see) and the registered static IPs. The API keeps it ten minutes. */
+export function useServerIp() {
+  return useQuery({
+    queryKey: ['system', 'server-ip'],
+    queryFn: () => api.get<ServerIpReport>('/api/System/server-ip'),
+    staleTime: 5 * 60_000,
+  })
+}
+
 export function useSystemHost() {
   return useQuery({
     queryKey: ['system', 'host'],

@@ -739,7 +739,7 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         label: 'Connectors',
         home: '/system/connectors',
         requires: 'admin',
-        pages: [{ label: 'Connectors', to: '/system/connectors', keywords: ['brokers', 'dhan', 'fyers', 'sign in'] }],
+        pages: [{ label: 'Connectors', to: '/system/connectors', keywords: ['brokers', 'dhan', 'fyers', 'sign in', 'server ip', 'static ip', 'ip address'] }],
       },
       {
         key: 'people',
