@@ -1,0 +1,122 @@
+/**
+ * The Upstox connector's own page section: whether the day's sign-in works, and
+ * a read-only look at the account (funds, positions, holdings). Nothing here can
+ * send an order; the API has no such call for Upstox yet.
+ */
+
+export interface UpstoxProfile {
+  /** Masked by the API ("••••34"). */
+  userId: string
+  userType: string
+  isActive: boolean
+  poa: boolean
+  exchanges: string[]
+  products: string[]
+  orderTypes: string[]
+}
+
+export interface UpstoxFailure {
+  ok: false
+  /** Not signed in, or Upstox no longer accepts the token: Connect again. */
+  authFailure: boolean
+  errorCode: string | null
+  error: string
+}
+
+export type UpstoxStatus = { ok: true; expiresUtc: string | null; profile: UpstoxProfile } | UpstoxFailure
+
+export interface UpstoxFunds {
+  availableMargin: number | null
+  usedMargin: number | null
+  payinAmount: number | null
+  spanMargin: number | null
+  exposureMargin: number | null
+  adhocMargin: number | null
+  notionalCash: number | null
+}
+
+export interface UpstoxPosition {
+  instrumentToken: string
+  tradingSymbol: string
+  exchange: string
+  product: string
+  quantity: number
+  multiplier: number | null
+  averagePrice: number | null
+  lastPrice: number | null
+  pnl: number | null
+  realised: number | null
+  unrealised: number | null
+  dayBuyQuantity: number | null
+  daySellQuantity: number | null
+}
+
+export interface UpstoxHolding {
+  instrumentToken: string
+  tradingSymbol: string
+  exchange: string
+  isin: string
+  product: string
+  quantity: number
+  averagePrice: number | null
+  lastPrice: number | null
+  closePrice: number | null
+  pnl: number | null
+}
+
+export type UpstoxAccount =
+  | {
+      ok: true
+      readUtc: string
+      profile: UpstoxProfile
+      funds: UpstoxFunds | null
+      /** Why funds are missing (Upstox serves none 00:00–05:30 IST). */
+      fundsNote: string | null
+      positions: UpstoxPosition[]
+      holdings: UpstoxHolding[]
+    }
+  | UpstoxFailure
+
+export type UpstoxTone = 'pos' | 'warn' | 'neg' | 'neutral'
+
+export interface UpstoxStatusView {
+  tone: UpstoxTone
+  label: string
+  detail: string
+}
+
+/** The one line the panel leads with, and its colour. */
+export function upstoxStatusView(status: UpstoxStatus | undefined, connected: boolean): UpstoxStatusView {
+  if (!connected) {
+    return {
+      tone: 'neutral',
+      label: 'Not connected',
+      detail: 'Press Connect above and sign in on Upstox. The token lasts until 03:30 IST the next morning.',
+    }
+  }
+  if (!status) return { tone: 'neutral', label: 'Checking…', detail: '' }
+  if (!status.ok) {
+    return status.authFailure
+      ? { tone: 'warn', label: 'Sign in again', detail: status.error }
+      : { tone: 'neg', label: 'Upstox did not answer', detail: status.error }
+  }
+  const p = status.profile
+  if (!p.isActive) {
+    return { tone: 'neg', label: 'Account inactive', detail: `Upstox says account ${p.userId} is not active.` }
+  }
+  const fo = p.exchanges.includes('NFO')
+  return {
+    tone: fo ? 'pos' : 'warn',
+    label: 'Signed in',
+    detail: fo
+      ? `Account ${p.userId}, F&O enabled.`
+      : `Account ${p.userId}. F&O (NFO) is not among its exchanges, so options cannot be traded from it.`,
+  }
+}
+
+/** The positions' P&L as Upstox reports it, summed; null when it reported none. */
+export function positionsPnl(positions: UpstoxPosition[]): number | null {
+  const known = positions.filter((p) => p.pnl != null)
+  if (known.length === 0) return null
+  return known.reduce((sum, p) => sum + (p.pnl ?? 0), 0)
+}

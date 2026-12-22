@@ -221,6 +221,23 @@ def build_dhan_settings(env: dict[str, str]) -> dict:
     return dhan
 
 
+def build_upstox_settings(env: dict[str, str]) -> dict:
+    """The Upstox section, with only the values .env sets.
+
+    The broker connector (docs/modules/upstox_connector.md): the app's API key
+    and secret, the redirect URL registered on the app, and optionally the one
+    Upstox user id the connector accepts. Unset keys are left out, so the C#
+    registration's environment fallback still applies. No token is ever
+    written: the daily sign-in owns it, encrypted in the database.
+    """
+    return only_set({
+        "ApiKey": env.get("UPSTOX_API_KEY", ""),
+        "ApiSecret": env.get("UPSTOX_API_SECRET", ""),
+        "RedirectUri": env.get("UPSTOX_REDIRECT_URI", ""),
+        "UserId": env.get("UPSTOX_USER_ID", ""),
+    })
+
+
 def build_portfolio_settings(env: dict[str, str]) -> dict:
     """The Portfolio page's own apps at the brokers, with only the values .env sets.
 
@@ -327,6 +344,7 @@ def build_api_settings(env: dict[str, str]) -> dict:
             "StaticIp": env.get("SIMBROKER_STATIC_IP", ""),
         },
         "Dhan": build_dhan_settings(env),
+        "Upstox": build_upstox_settings(env),
         "Portfolio": build_portfolio_settings(env),
         # NVIDIA's hosted models for the AI workspace (admin-only: the free
         # tier's terms cover development and evaluation, not serving users).

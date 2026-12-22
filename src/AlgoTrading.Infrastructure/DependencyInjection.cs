@@ -16,6 +16,7 @@ using AlgoTrading.Infrastructure.Providers.Fyers;
 using AlgoTrading.Infrastructure.Providers.Replay;
 using AlgoTrading.Infrastructure.Providers.SimBroker;
 using AlgoTrading.Infrastructure.Providers.TrueData;
+using AlgoTrading.Infrastructure.Providers.Upstox;
 using AlgoTrading.Infrastructure.Services;
 using AlgoTrading.Infrastructure.Session;
 using Microsoft.EntityFrameworkCore;
@@ -84,6 +85,7 @@ public static class DependencyInjection
         services.AddDhanProvider(configuration, catalogSeed, credentialFallbacks);
         services.AddAngelProvider(configuration, catalogSeed, credentialFallbacks);
         services.AddSimBrokerProvider(configuration, catalogSeed, credentialFallbacks);
+        services.AddUpstoxProvider(configuration, catalogSeed, credentialFallbacks);
         services.AddReplayProvider(catalogSeed);
 
         // A user's own broker accounts, read only, for the Portfolio page: separate clients from the connectors above,
