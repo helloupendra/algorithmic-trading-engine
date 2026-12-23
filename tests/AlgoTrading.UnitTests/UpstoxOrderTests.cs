@@ -3,9 +3,11 @@ using System.IO.Compression;
 using System.Net;
 using System.Text;
 using System.Text.Json;
+using AlgoTrading.Api.Services.LiveTrading;
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Providers.Upstox;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using static AlgoTrading.UnitTests.PortfolioTestKit;
 
@@ -204,6 +206,158 @@ public class UpstoxOrderTests
         Assert.Equal(1, kit.Orders.PlacedToday);
     }
 
+    [Theory]
+    [InlineData(500, """{"status":"error","errors":[{"errorCode":"UDAPI100500","message":"Something went wrong"}]}""")]
+    [InlineData(502, "<html><body>502 Bad Gateway</body></html>")]
+    [InlineData(503, "")]
+    [InlineData(504, "<html>Gateway Time-out</html>")]
+    [InlineData(408, "")]
+    [InlineData(200, "<html>not json</html>")]
+    [InlineData(200, "")]
+    [InlineData(200, """{"status":"pending"}""")]
+    public async Task An_answer_that_does_not_settle_the_order_is_an_unknown_outcome(int status, string body)
+    {
+        var kit = new Kit();
+        kit.Upstox.On("POST", UpstoxOrderClient.PlacePath, (HttpStatusCode)status, body);
+        var ex = await Assert.ThrowsAsync<UpstoxOrderUnknownException>(() => kit.Orders.PlaceLimitAsync(new("NSE:NIFTY26D2226000CE", "BUY", 1, 120m), default));
+        Assert.StartsWith("ofno-", ex.Tag);
+        Assert.Contains($"HTTP {status}", ex.Message);
+        Assert.Equal(1, kit.Http.OrderAttempts);
+    }
+
+    [Theory]
+    [InlineData(400, """{"status":"error","errors":[{"errorCode":"UDAPI1026","message":"Instrument key is required"}]}""")]
+    [InlineData(200, """{"status":"error","errors":[{"errorCode":"UDAPI1052","message":"The order was not taken"}]}""")]
+    [InlineData(403, "<html>blocked</html>")]
+    [InlineData(429, "")]
+    public async Task Upstox_saying_no_is_a_refusal_not_an_unknown_outcome(int status, string body)
+    {
+        var kit = new Kit();
+        kit.Upstox.On("POST", UpstoxOrderClient.PlacePath, (HttpStatusCode)status, body);
+        await Assert.ThrowsAsync<UpstoxApiException>(() => kit.Orders.PlaceLimitAsync(new("NSE:NIFTY26D2226000CE", "BUY", 1, 120m), default));
+        Assert.Equal(1, kit.Http.OrderAttempts);
+    }
+
+    // ------------------------------------------------- the live venue on top of it
+
+    private static string OrderJson(string status, int filled = 0, string id = "OID1") =>
+        $$"""{"order_id":"{{id}}","instrument_token":"NSE_FO|1001","transaction_type":"BUY","order_type":"LIMIT","quantity":130,"price":120,"average_price":{{(filled > 0 ? 120 : 0)}},"filled_quantity":{{filled}},"status":"{{status}}","tag":"ofno-abc"}""";
+
+    private static string Answer(string data) => $$"""{"status":"success","data":{{data}}}""";
+
+    private static VenueOrder Resting(params string[] ids) => new("ofno-abc", ids, "NSE:NIFTY26D2226000CE", "BUY", 130, 120m);
+
+    private const string Cancelled = """{"status":"success","data":{"order_id":"OID1"}}""";
+
+    [Fact]
+    public async Task An_order_behind_a_gateway_error_is_found_by_its_tag_and_never_placed_again()
+    {
+        var kit = new Kit();
+        kit.Upstox.On("POST", UpstoxOrderClient.PlacePath, HttpStatusCode.BadGateway, "<html/>")
+            .On("GET", UpstoxOrderClient.HistoryPath, HttpStatusCode.BadGateway, "<html/>")
+            .On("GET", UpstoxOrderClient.HistoryPath, HttpStatusCode.OK, Answer("[]"))
+            .On("GET", UpstoxOrderClient.HistoryPath, HttpStatusCode.OK, Answer($"[{OrderJson("open")}]"));
+
+        var order = await kit.Venue.PlaceAsync("NSE:NIFTY26D2226000CE", "BUY", 2, 130, 120m, default);
+
+        Assert.Equal(["OID1"], order.OrderIds);
+        Assert.Equal(1, kit.Http.OrderAttempts);
+        Assert.Contains($"tag={order.Tag}", kit.Upstox.Requests.Last().Url);
+    }
+
+    [Fact]
+    public async Task An_order_never_found_stays_unknown_so_the_script_stops()
+    {
+        var kit = new Kit();
+        kit.Upstox.On("POST", UpstoxOrderClient.PlacePath, HttpStatusCode.GatewayTimeout, "")
+            .On("GET", UpstoxOrderClient.HistoryPath, HttpStatusCode.OK, Answer("[]"));
+
+        var ex = await Assert.ThrowsAsync<LiveOrderUnknownException>(() => kit.Venue.PlaceAsync("NSE:NIFTY26D2226000CE", "BUY", 2, 130, 120m, default));
+
+        Assert.StartsWith("ofno-", ex.Tag);
+        Assert.Equal(1, kit.Http.OrderAttempts);
+        Assert.Equal(5, kit.Upstox.Requests.Count(r => r.Path == UpstoxOrderClient.HistoryPath));
+    }
+
+    [Fact]
+    public async Task A_cancel_is_sent_even_when_the_order_cannot_be_read_first()
+    {
+        var kit = new Kit();
+        kit.Http.Drop.Enqueue($"GET {UpstoxOrderClient.DetailsPath}");
+        kit.Upstox.On("DELETE", UpstoxOrderClient.CancelPath, HttpStatusCode.OK, Cancelled)
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer(OrderJson("cancelled", filled: 65)));
+
+        var state = await kit.Venue.CancelAsync(Resting("OID1"), default);
+
+        Assert.True(state.Final);
+        Assert.Equal(65, state.FilledQuantity);
+        Assert.Single(kit.Upstox.Requests, r => r.Method == "DELETE");
+    }
+
+    [Fact]
+    public async Task A_slow_first_read_never_leaves_the_order_uncancelled()
+    {
+        var kit = new Kit(secondsPerLook: 30);
+        kit.Http.Drop.Enqueue($"GET {UpstoxOrderClient.DetailsPath}");
+        kit.Upstox.On("DELETE", UpstoxOrderClient.CancelPath, HttpStatusCode.OK, Cancelled)
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer(OrderJson("cancelled")));
+
+        Assert.True((await kit.Venue.CancelAsync(Resting("OID1"), default)).Final);
+        Assert.Single(kit.Upstox.Requests, r => r.Method == "DELETE");
+    }
+
+    [Fact]
+    public async Task A_cancel_that_was_lost_is_sent_again()
+    {
+        var kit = new Kit();
+        kit.Http.Drop.Enqueue($"DELETE {UpstoxOrderClient.CancelPath}");
+        kit.Upstox.On("DELETE", UpstoxOrderClient.CancelPath, HttpStatusCode.OK, Cancelled)
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer(OrderJson("open")))
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer(OrderJson("open")))
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer(OrderJson("cancelled")));
+
+        Assert.True((await kit.Venue.CancelAsync(Resting("OID1"), default)).Final);
+        Assert.Single(kit.Upstox.Requests, r => r.Method == "DELETE");   // the one that got through
+        Assert.Empty(kit.Http.Drop);
+    }
+
+    [Fact]
+    public async Task A_cancel_that_cannot_be_read_back_says_so_instead_of_throwing()
+    {
+        var kit = new Kit();
+        kit.Upstox.On("DELETE", UpstoxOrderClient.CancelPath, HttpStatusCode.OK, Cancelled)
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer(OrderJson("open", filled: 65)))
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.ServiceUnavailable, "");
+
+        var state = await kit.Venue.CancelAsync(Resting("OID1"), default);
+
+        Assert.False(state.Final);
+        Assert.Equal(65, state.FilledQuantity);                          // the last thing known
+        Assert.Contains("could not be read back", state.Status);
+        Assert.Single(kit.Upstox.Requests, r => r.Method == "DELETE");   // accepted once, not sent again
+    }
+
+    [Fact]
+    public async Task An_order_known_only_by_its_tag_is_cancelled_by_the_id_found()
+    {
+        var kit = new Kit();
+        kit.Upstox.On("DELETE", UpstoxOrderClient.CancelPath, HttpStatusCode.OK, Cancelled)
+            .On("GET", UpstoxOrderClient.HistoryPath, HttpStatusCode.OK, Answer($"[{OrderJson("open")}]"))
+            .On("GET", UpstoxOrderClient.HistoryPath, HttpStatusCode.OK, Answer($"[{OrderJson("cancelled")}]"));
+
+        Assert.True((await kit.Venue.CancelAsync(Resting(), default)).Final);
+        Assert.Contains("order_id=OID1", Assert.Single(kit.Upstox.Requests, r => r.Method == "DELETE").Url);
+    }
+
+    [Fact]
+    public async Task An_order_in_two_parts_is_not_final_while_one_is_unread()
+    {
+        var kit = new Kit();
+        kit.Upstox.On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer(OrderJson("complete", filled: 65)))
+            .On("GET", UpstoxOrderClient.DetailsPath, HttpStatusCode.OK, Answer("null"));
+        Assert.False((await kit.Venue.ReadAsync(Resting("OID1", "OID2"), default)).Final);
+    }
+
     [Fact]
     public async Task A_static_ip_refusal_says_so()
     {
@@ -282,9 +436,20 @@ public class UpstoxOrderTests
         return ms.ToArray();
     }
 
-    private sealed class Clock(DateTimeOffset now) : TimeProvider
+    /// <param name="secondsPerLook">How far the stopwatch moves each time it is read: a slow broker.</param>
+    private sealed class Clock(DateTimeOffset now, int secondsPerLook = 0) : TimeProvider
     {
+        private long _seconds;
+
         public override DateTimeOffset GetUtcNow() => now;
+
+        public override long TimestampFrequency => 1;
+
+        public override long GetTimestamp() => _seconds += secondsPerLook;
+
+        /// <summary>Every wait is over at once.</summary>
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) =>
+            base.CreateTimer(callback, state, TimeSpan.Zero, period);
     }
 
     /// <summary>Upstox's instrument files from memory; every other call to the fake broker.</summary>
@@ -294,6 +459,9 @@ public class UpstoxOrderTests
         public int InstrumentReads;
         public int OrderAttempts;
         public bool FailOrders;
+
+        /// <summary>The next calls that lose their connection, as "METHOD /path", in order.</summary>
+        public readonly Queue<string> Drop = new();
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
         {
@@ -309,6 +477,11 @@ public class UpstoxOrderTests
                 OrderAttempts++;
                 if (FailOrders) throw new HttpRequestException("connection reset");
             }
+            if (Drop.TryPeek(out var lost) && lost == $"{request.Method.Method} {uri.AbsolutePath}")
+            {
+                Drop.Dequeue();
+                throw new HttpRequestException("connection reset");
+            }
             return _upstox.SendAsync(request, cancellationToken);
         }
     }
@@ -319,10 +492,11 @@ public class UpstoxOrderTests
         public readonly FakeBroker Upstox = new();
         public readonly Routes Http;
         public readonly UpstoxOrderClient Orders;
+        public readonly UpstoxVenue Venue;
 
-        public Kit(bool enabled = true, string algoName = "", int maxPerDay = 40)
+        public Kit(bool enabled = true, string algoName = "", int maxPerDay = 40, int secondsPerLook = 0)
         {
-            var time = new Clock(new DateTimeOffset(2026, 12, 21, 10, 0, 0, Ist));
+            var time = new Clock(new DateTimeOffset(2026, 12, 21, 10, 0, 0, Ist), secondsPerLook);
             var settings = new Monitor<UpstoxSettings>(new UpstoxSettings
             {
                 Orders = new UpstoxOrderSettings { Enabled = enabled, AlgoName = algoName, MaxOrdersPerDay = maxPerDay },
@@ -350,6 +524,9 @@ public class UpstoxOrderTests
             var account = new UpstoxApiClient(factory, sessions, settings, NullLogger<UpstoxApiClient>.Instance, time);
             var instruments = new UpstoxInstruments(factory, settings, NullLogger<UpstoxInstruments>.Instance, time);
             Orders = new UpstoxOrderClient(factory, sessions, settings, account, instruments, new UpstoxOrderCounter(time), NullLogger<UpstoxOrderClient>.Instance);
+
+            var services = new ServiceCollection().AddScoped(_ => Orders).BuildServiceProvider();
+            Venue = new UpstoxVenue(services.GetRequiredService<IServiceScopeFactory>(), time);
         }
     }
 }

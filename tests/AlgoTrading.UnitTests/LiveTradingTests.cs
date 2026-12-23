@@ -223,6 +223,44 @@ public class LiveTradingTests
         Assert.Equal("Closed", desk.Positions().Single(x => x.Symbol == Call).Status);
     }
 
+    [Fact]
+    public async Task A_cancel_that_fails_stops_the_script_alerts_and_keeps_what_filled()
+    {
+        using var desk = new LiveDesk();
+        desk.Route(LiveRouteModes.Live, lots: 2);
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Live.Script(Part(65), Fill());
+        desk.Live.CancelFails = true;
+
+        await desk.Router.ProcessAsync(desk.Buy(), CancellationToken.None);
+
+        Assert.Equal(1, desk.Live.Placed);                        // the order may still be open: no second try
+        Assert.Contains("cancel could not be confirmed", desk.RouteRow().HaltReason);
+        Assert.Contains(desk.Lines(), x => x.Kind == "Error" && x.Message.Contains("65 of 130 units are known to have filled"));
+        Assert.Single(desk.Alerts, a => a.Title.Contains("cancel not confirmed") && a.Message.Contains("may still be open"));
+        var held = Assert.Single(desk.Positions());               // so the exit finds it
+        Assert.Equal((65, "Open"), (held.Quantity, held.Status));
+    }
+
+    [Theory]
+    [InlineData(LiveRouteModes.Live, true)]
+    [InlineData(LiveRouteModes.Shadow, false)]
+    public async Task A_failure_no_rule_expects_is_alerted_and_stops_a_live_script(string mode, bool stopped)
+    {
+        using var desk = new LiveDesk();
+        desk.Route(mode, lots: 1);
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Market.LotSizeFails = true;
+
+        desk.Router.Enqueue(desk.Buy());
+        await desk.Router.DrainAsync(TimeSpan.FromSeconds(10));
+
+        Assert.Equal(0, desk.Router.Pending);
+        Assert.Equal(stopped, desk.RouteRow().HaltReason is not null);
+        Assert.Contains(desk.Lines(), x => x.Kind == "Error" && x.Mode == (stopped ? "LIVE" : "SHADOW") && x.Message.Contains("The router failed"));
+        Assert.Single(desk.Alerts, a => a.Title.Contains("the desk failed on an order"));
+    }
+
     // ------------------------------------------------------------------ nothing blind
 
     [Fact]
@@ -779,6 +817,8 @@ public class LiveTradingTests
 
         public bool UnknownNext { get; set; }
 
+        public bool CancelFails { get; set; }
+
         /// <summary>Runs on every read: something that happens while an order rests.</summary>
         public Action? OnRead { get; set; }
 
@@ -820,6 +860,7 @@ public class LiveTradingTests
         public Task<VenueState> CancelAsync(VenueOrder order, CancellationToken cancellationToken)
         {
             Cancelled++;
+            if (CancelFails) throw new HttpRequestException("connection reset");
             var (step, quantity) = _orders[order.Tag];
             int filled = step.Filled < 0 ? quantity : step.Filled;
             return Task.FromResult(new VenueState(filled, filled > 0 ? order.Limit : null, true, false, "cancelled"));
@@ -834,13 +875,16 @@ public class LiveTradingTests
 
         public int PaperLots { get; set; }
 
+        public bool LotSizeFails { get; set; }
+
         public void Quote(string symbol, decimal ltp, decimal? bid, decimal? ask, TimeSpan? age = null) =>
             _quotes[symbol] = new LiveQuote(ltp, bid, ask, clock.GetUtcNow().UtcDateTime - (age ?? TimeSpan.FromSeconds(1)));
 
         public Task<LiveQuote?> QuoteAsync(string symbol, CancellationToken cancellationToken) =>
             Task.FromResult(_quotes.TryGetValue(symbol, out var q) ? q : null);
 
-        public Task<int> LotSizeAsync(string symbol, CancellationToken cancellationToken) => Task.FromResult(LotSize);
+        public Task<int> LotSizeAsync(string symbol, CancellationToken cancellationToken) =>
+            LotSizeFails ? throw new InvalidOperationException("database down") : Task.FromResult(LotSize);
 
         public string? WhyClosed(string symbol, DateTime utcNow) => null;
 
