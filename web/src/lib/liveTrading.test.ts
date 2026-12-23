@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import {
+  brokerSaleNote,
   changed,
+  disconnectQuestion,
   downloadPath,
   entrySlip,
   eventTone,
   exitOwed,
+  goLiveQuestion,
   isProblem,
   kindLabel,
   lastId,
@@ -12,10 +15,13 @@ import {
   mergeEvents,
   orderTotals,
   parseLots,
+  positionPnl,
+  realMoney,
   slNote,
+  startsAs,
   switchText,
 } from './liveTrading'
-import type { LiveEvent, LivePosition } from './liveTrading'
+import type { LiveEvent, LivePosition, LiveSummary } from './liveTrading'
 
 const line = (id: number, over: Partial<LiveEvent> = {}): LiveEvent => ({
   id,
@@ -111,8 +117,8 @@ describe('the results', () => {
   it('puts live first and measures the entry against paper', () => {
     expect(
       orderTotals([
-        { mode: 'SHADOW', trades: 1, open: 0, netPnl: 5 },
-        { mode: 'LIVE', trades: 1, open: 0, netPnl: 3 },
+        { mode: 'SHADOW', trades: 1, open: 0, netPnl: 5, grossPnl: 0, charges: 0, openPnl: null },
+        { mode: 'LIVE', trades: 1, open: 0, netPnl: 3, grossPnl: 0, charges: 0, openPnl: null },
       ]).map((t) => t.mode),
     ).toEqual(['LIVE', 'SHADOW'])
     expect(entrySlip({ entryPrice: 120.05, paperEntryPrice: 120 })).toBe(0.05)
@@ -145,5 +151,86 @@ describe('slNote', () => {
     expect(slNote({ ...open, slTrigger: null, exitReason: 'target' }, 50)).toBeNull()
     expect(slNote({ ...open, slTrigger: null }, null)).toBeNull()
     expect(slNote({ ...open, status: 'Closed' }, 50)).toBeNull()
+  })
+})
+
+describe('real money beside paper', () => {
+  const call = 'NSE:NIFTY26D2926000CE'
+  const none: LiveSummary = { routes: [], held: [], livePnl: 0, liveTrades: 0 }
+  const live: LiveSummary = {
+    routes: [
+      { userId: 1, strategyName: 'TrendRider', mode: 'Live', lots: 1 },
+      { userId: 1, strategyName: 'Spark', mode: 'Shadow', lots: 1 },
+    ],
+    held: [
+      { runId: 10, symbol: call, mode: 'LIVE', quantity: 65 },
+      { runId: 11, symbol: call, mode: 'SHADOW', quantity: 65 },
+    ],
+    livePnl: -320,
+    liveTrades: 0,
+  }
+  const name = () => 'NIFTY 26000 CE'
+
+  it('says on a sell button that the real position goes too', () => {
+    expect(brokerSaleNote(live, 10, call, name)).toBe('REAL MONEY: 65 units of NIFTY 26000 CE at Upstox are sold too, at the bid.')
+    expect(brokerSaleNote(live, 10, null, name)).toContain('REAL MONEY')
+  })
+
+  it('says paper only for another leg, another run, or shadow', () => {
+    for (const [run, symbol] of [[10, 'NSE:NIFTY26D2925900PE'], [12, call], [11, call]] as const) {
+      expect(brokerSaleNote(live, run, symbol, name)).toMatch(/^Paper only/)
+    }
+  })
+
+  it('never calls it paper when the API did not answer', () => {
+    expect(brokerSaleNote(undefined, 10, call, name)).toContain('could not be read')
+    expect(startsAs(undefined, 1, 'TrendRider')).toBeNull()
+    expect(realMoney(undefined)).toBeNull()
+  })
+
+  it('knows how a start will trade, by account and script', () => {
+    expect(startsAs(live, 1, 'TrendRider')).toBe('Live')
+    expect(startsAs(live, 2, 'TrendRider')).toBe('Off')
+    expect(startsAs(live, 1, 'Spark')).toBe('Shadow')
+  })
+
+  it('counts only real money', () => {
+    expect(realMoney(live)).toEqual({ scripts: 1, open: 1, pnl: -320, trades: 0 })
+    expect(realMoney(none)).toBeNull()
+    // Switched off since, with a real trade closed today: still shown.
+    expect(realMoney({ ...none, livePnl: 500, liveTrades: 1 })).toEqual({ scripts: 0, open: 0, pnl: 500, trades: 1 })
+  })
+
+  it('asks before Upstox is disconnected, and says what is open there', () => {
+    const upstox = { key: 'upstox', displayName: 'Upstox' }
+    expect(disconnectQuestion(upstox, live)).toContain('REAL MONEY: 1 position is open at Upstox. Without the sign-in the desk cannot sell it.')
+    expect(disconnectQuestion(upstox, none)).not.toContain('REAL MONEY')
+    expect(disconnectQuestion(upstox, undefined)).toContain('could not be read')
+    expect(disconnectQuestion({ key: 'fyers', displayName: 'FYERS' }, live)).not.toContain('Upstox')
+  })
+})
+
+describe('goLiveQuestion', () => {
+  const s = { display: 'Opener', userName: 'owner', mode: 'Shadow', lots: 1 } as const
+
+  it('names the script, the account and the lots before real money', () => {
+    const text = goLiveQuestion(s, 'Live', 2, true)
+    for (const part of ['Go LIVE with real money?', 'Script: Opener', 'Account: owner', 'Lots per trade: 2 (now: Shadow)', 'real orders go to Upstox']) expect(text).toContain(part)
+    expect(goLiveQuestion(s, 'Live', 2, false)).toContain('switched off on the server')
+  })
+
+  it('asks for new lots on a live script, and for nothing else', () => {
+    expect(goLiveQuestion({ ...s, mode: 'Live' }, 'Live', 3, true)).toContain('Lots per trade: 3 (now: 1 lot)')
+    expect(goLiveQuestion(s, 'Shadow', 3, true)).toBeNull()
+    expect(goLiveQuestion({ ...s, mode: 'Live' }, 'Off', 1, true)).toBeNull()
+  })
+})
+
+describe('positionPnl', () => {
+  it('is exit − entry once closed, and at the last price while open, marked when that is old', () => {
+    expect(positionPnl({ status: 'Closed', grossPnl: 900, openPnl: null, lastPriceAgeSeconds: null }, 15)).toEqual({ value: 900, stale: false })
+    expect(positionPnl({ status: 'Open', grossPnl: null, openPnl: -65, lastPriceAgeSeconds: 3 }, 15)).toEqual({ value: -65, stale: false })
+    expect(positionPnl({ status: 'Open', grossPnl: null, openPnl: -65, lastPriceAgeSeconds: 90 }, 15)).toEqual({ value: -65, stale: true })
+    expect(positionPnl({ status: 'Open', grossPnl: null, openPnl: null, lastPriceAgeSeconds: null }, 15)).toEqual({ value: null, stale: false })
   })
 })

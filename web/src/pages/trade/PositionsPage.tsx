@@ -31,12 +31,15 @@ import { formatDelta, formatIv, formatThetaPerDay, greeksTitle, thetaTone } from
 import { formatInrSigned, formatPrice } from '../../lib/format'
 import { ageText, groupPositions, markState, positionAccounts, positionsCsv, positionsCsvName, totalSums } from '../../lib/openPositions'
 import type { PositionAccount, PositionRun } from '../../lib/openPositions'
-import { useClosePositions, useMarketSession, useOpenPositions, useSetCarryForward } from '../../lib/queries'
+import { useClosePositions, useLiveSummaryNow, useMarketSession, useOpenPositions, useSetCarryForward } from '../../lib/queries'
 import { livePoll, useLiveConnection, useLivePrices } from '../../lib/live'
 import { answerAsOf } from '../../lib/asOf'
 import { withLiveMarks } from '../../lib/liveMarks'
 import type { OpenPosition } from '../../lib/types'
+import { brokerSaleNote } from '../../lib/liveTrading'
+import { formatContract } from '../../lib/symbols'
 import { InlineError } from '../../components/ui'
+import { PaperMark } from '../../components/PaperMark'
 import { ExportCsvButton } from '../../components/ExportCsvButton'
 import { Chip, Money, Swatch, Waiting } from '../desk/parts'
 import { useNow } from '../desk/data'
@@ -78,6 +81,7 @@ function Levels({ p }: { p: OpenPosition }) {
 function LegRow({ p, run }: { p: OpenPosition; run: PositionRun }) {
   const setCarry = useSetCarryForward()
   const close = useClosePositions()
+  const liveSummary = useLiveSummaryNow()
   // Whoever can see a leg here may change it: the API lists a trader's own legs and an admin's every leg.
   const tick = carryControl({ status: 'Open', carryForward: p.carryForward, symbol: p.symbol }, { canControl: true, canCarryForward: true, isManualBook: run.isManualBook })
   const g = p.greeks
@@ -85,7 +89,7 @@ function LegRow({ p, run }: { p: OpenPosition; run: PositionRun }) {
 
   function squareOff() {
     const rest = run.isManualBook ? 'the rest of the book stays open' : 'the run keeps trading and may open another'
-    if (window.confirm(`Square off ${name} at the last price?\n\nThis closes only this leg; ${rest}.`)) {
+    if (window.confirm(`Square off ${name} at the last price?\n\nThis closes only this leg; ${rest}.\n\n${brokerSaleNote(liveSummary, p.runId, p.symbol, formatContract)}`)) {
       close.mutate({ runId: p.runId, positionIds: [p.positionId] })
     }
   }
@@ -282,6 +286,7 @@ export function PositionsPage() {
 
   return (
     <div className="page tr">
+      <PaperMark what="These positions" />
       <div className="tr-bar">
         {isAdmin && accounts.length > 1 && (
           <span className="dk-seg" role="group" aria-label="Accounts">

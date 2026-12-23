@@ -53,6 +53,11 @@ public sealed class LiveTradingOptions
 
     public TimeOnly DayEnd => Parse(DayEndIst, new TimeOnly(15, 40));
 
+    /// <summary>When a Live script without a broker sign-in is said for the first time, before the 09:15 open (IST).</summary>
+    public string SignInReminderIst { get; set; } = "08:45";
+
+    public TimeOnly SignInReminder => Parse(SignInReminderIst, new TimeOnly(8, 45));
+
     private static TimeOnly Parse(string? text, TimeOnly fallback) =>
         TimeOnly.TryParseExact(text?.Trim(), "HH:mm", out var t) ? t : fallback;
 }

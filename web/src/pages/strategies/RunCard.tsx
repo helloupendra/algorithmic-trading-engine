@@ -20,6 +20,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import {
   useClosePositions,
+  useLiveSummaryNow,
   useSetCarryForward,
   useSetRunCarryForward,
   useStopStrategy,
@@ -30,6 +31,7 @@ import {
 } from '../../lib/queries'
 import { formatAge, formatInrSigned, formatInrWhole, formatLots, formatNumber, formatPrice, formatTimeOnDay } from '../../lib/format'
 import { formatContract } from '../../lib/symbols'
+import { brokerSaleNote } from '../../lib/liveTrading'
 import { positionRowClass, positionValues } from '../../lib/positions'
 import {
   formatDelta,
@@ -451,6 +453,7 @@ function PositionsTable({
   const anyOpen = positions.some((p) => p.status === 'Open')
 
   const close = useClosePositions()
+  const liveSummary = useLiveSummaryNow()
   // Which row was asked for, so only that row shows "Closing…" while several
   // are squared off one after another.
   const [closingId, setClosingId] = useState<number | null>(null)
@@ -468,7 +471,8 @@ function PositionsTable({
   function confirmClose(p: LivePosition) {
     const msg =
       `Square off ${contractLabel(p)} at the last price?\n\n` +
-      `This closes only this position — the run keeps trading and may open another.`
+      `This closes only this position — the run keeps trading and may open another.\n\n` +
+      brokerSaleNote(liveSummary, runId, p.symbol, () => contractLabel(p))
     if (!window.confirm(msg)) return
     setClosingId(p.id)
     close.mutate(
@@ -740,6 +744,7 @@ export function RunCard({
 }: RunCardProps) {
   const live = useStrategyLive(runId, true)
   const stop = useStopStrategy()
+  const liveSummary = useLiveSummaryNow()
   const [showActivity, setShowActivity] = useState(false)
   const [showOutput, setShowOutput] = useState(false)
 
@@ -798,7 +803,8 @@ export function RunCard({
     const carryWarning = stopCarryWarning(positions)
     const msg =
       `Square off ${openCount} open position${openCount === 1 ? '' : 's'} at the last price and stop ${strategyName(strategy.name)}${where}?` +
-      (carryWarning ? `\n\n${carryWarning}` : '')
+      (carryWarning ? `\n\n${carryWarning}` : '') +
+      `\n\n${brokerSaleNote(liveSummary, runId, null, formatContract)}`
     if (window.confirm(msg)) stop.mutate({ runId })
   }
 

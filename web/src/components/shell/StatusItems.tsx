@@ -299,11 +299,22 @@ function KillSwitchItem({ isAdmin }: { isAdmin: boolean }) {
   const [pulling, setPulling] = useState(false)
 
   if (!ks.data) {
+    // Unreadable is no reason to keep it out of reach: a desk in trouble is when it is needed.
     return isAdmin && ks.isError ? (
-      <Link to="/trade/risk" className="st st--warn" title="Could not read the kill switch">
-        <span className="st__dot" aria-hidden="true" />
-        <span className="st__label">Kill switch ?</span>
-      </Link>
+      <>
+        <button
+          type="button"
+          className="st st--ks st--warn"
+          title="The kill switch could not be read. It can still be pulled…"
+          aria-label="Kill switch not read. Pull the kill switch"
+          aria-haspopup="dialog"
+          onClick={() => setPulling(true)}
+        >
+          <span className="st__dot" aria-hidden="true" />
+          <span className="st__label">Kill switch ?</span>
+        </button>
+        {pulling && <KillSwitchDialog onClose={() => setPulling(false)} />}
+      </>
     ) : null
   }
 
@@ -382,8 +393,8 @@ function KillSwitchDialog({ onClose }: { onClose: () => void }) {
             </button>
           </div>
           <p className="muted" style={{ margin: 0 }}>
-            This stops every strategy <b>and squares off every open position</b> at the last mark. It is announced to
-            Telegram. Release it on the Risk page before starting strategies again; stopped runs do not restart automatically.
+            This stops every strategy <b>and squares off every open position</b> at the last mark. Real positions at the
+            broker (Trade → Live) are sold at the bid, tried again until they are closed. It is announced to Telegram. Release it on the Risk page before starting strategies again; stopped runs do not restart automatically.
           </p>
           {setKillSwitch.isError && <InlineError error={setKillSwitch.error} />}
           <div className="field">

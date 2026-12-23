@@ -15,6 +15,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { VIEW_ONLY_TIP, useAuth, useViewOnly, writeProps } from '../../lib/auth'
 import {
+  useLiveSummaryNow,
   useBrokerSession,
   useFnoUnderlyings,
   useIngestorProcessStatus,
@@ -52,6 +53,7 @@ import {
   strikeValueInvalid,
 } from '../../lib/contracts'
 import { activeUnderlyings, blockedUnderlyings } from '../../lib/strategyList'
+import { startsAs } from '../../lib/liveTrading'
 import { hasOwnName, strategyName } from '../../lib/strategyNames'
 import { Badge, InlineError, Loading } from '../../components/ui'
 import { RiskRulesForm } from '../../components/RiskRulesForm'
@@ -955,6 +957,9 @@ export function LaunchDialog({
   )
   const running = target.taken
   const targetName = target.sendOwnerUserId != null ? (pickedOwner?.name ?? null) : null
+  // A script switched to Live trades real money from its first signal: its Start button must not say "(paper)".
+  const liveSummary = useLiveSummaryNow()
+  const goesTo = startsAs(liveSummary, target.sendOwnerUserId ?? user?.id ?? null, strategy.name)
 
   const [underlying, setUnderlying] = useState<string | null>(null)
   const [lots, setLots] = useState(String(Math.max(1, strategy.defaultLots || 1)))
@@ -1290,6 +1295,11 @@ export function LaunchDialog({
             </div>
           )}
           {start.isError && <InlineError error={start.error} />}
+          {goesTo === 'Live' && (
+            <div className="alert alert--error" role="alert">
+              REAL MONEY: this script is set to Live on Trade → Live. Beside its paper trades it sends real orders to Upstox.
+            </div>
+          )}
           {strategy.backtestOnly && (
             <div className="alert alert--warn" role="status">
               {strategyName(strategy.name)} runs in backtests only: the live runner cannot trade it. Try it on the New backtest page.
@@ -1304,7 +1314,7 @@ export function LaunchDialog({
               <IconPlay style={{ width: 14, height: 14 }} />
               {start.isPending
                 ? 'Starting…'
-                : `Start on ${chosen?.underlying ?? '…'}${targetName ? ` for ${targetName}` : ''} (paper)`}
+                : `Start on ${chosen?.underlying ?? '…'}${targetName ? ` for ${targetName}` : ''} (${goesTo === 'Live' ? 'paper + LIVE' : goesTo === null ? 'Live setting not read' : 'paper'})`}
             </button>
           </div>
         </div>

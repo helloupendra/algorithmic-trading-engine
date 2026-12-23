@@ -32,6 +32,7 @@ public sealed class LiveTradingClock(
     private DateOnly? _squaredOff;
     private DateOnly? _summarised;
     private DateOnly? _signInChecked;
+    private DateOnly? _signInReminded;
     private DateTime _lastReconcileUtc = DateTime.MinValue;
     private bool _lookAgain;
     private HashSet<string> _seenOnce = [];
@@ -98,6 +99,11 @@ public sealed class LiveTradingClock(
             _startChecked = await CancelLeftoverOrdersAsync(cancellationToken);
         }
 
+        if (time >= settings.SignInReminder && time < MarketOpen && _signInReminded != today && await CheckSignInAsync(now, cancellationToken, early: true))
+        {
+            _signInReminded = today;
+        }
+
         if (time >= MarketOpen && time < settings.SquareOff && _signInChecked != today && await CheckSignInAsync(now, cancellationToken))
         {
             _signInChecked = today;
@@ -135,28 +141,34 @@ public sealed class LiveTradingClock(
     /// said once a day in the market's hours, before an order is blocked by it.
     /// True when today's check is done; false to look again (no Live script yet).
     /// </summary>
-    public async Task<bool> CheckSignInAsync(DateTime now, CancellationToken cancellationToken)
+    /// <param name="early">Before the open: a reminder with time left to sign in. The check at 09:15 says it again when nothing was done.</param>
+    public async Task<bool> CheckSignInAsync(DateTime now, CancellationToken cancellationToken, bool early = false)
     {
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
         var live = await db.LiveRoutes.AsNoTracking().Where(x => x.Mode == LiveRouteModes.Live)
             .Select(x => x.StrategyName).ToListAsync(cancellationToken);
         if (live.Count == 0) return false;
-        if (market.WhyClosed(IndexSymbol, now) is not null) return true;
+        // Before the open the question is whether the market opens today at all.
+        var session = early ? IstTime.FromIst(IstTime.ToIst(now).Date + MarketOpen.ToTimeSpan() + TimeSpan.FromMinutes(1)) : now;
+        if (market.WhyClosed(IndexSymbol, session) is not null) return true;
 
         string? why = await broker.WhyNotReadyAsync(cancellationToken);
         if (why is null) return true;
 
         string names = string.Join(", ", live.Distinct().Select(Domain.Constants.StrategyNames.Display));
-        string message = $"{names} {(live.Count == 1 ? "is" : "are")} set to Live, but {why} No live order can go until this is fixed; paper goes on.";
+        string message = $"{names} {(live.Count == 1 ? "is" : "are")} set to Live, but {why} "
+            + (early ? $"Fix it before {MarketOpen:HH\\:mm} IST (System → Connectors → Upstox): " : string.Empty)
+            + $"{(early ? "no" : "No")} live order can go until this is fixed; paper goes on.";
         await log.WriteAsync(new LiveTradeEvent
         {
             Kind = LiveTradeEventKinds.Problem,
-            Severity = LiveTradeSeverity.Error,
+            Severity = early ? LiveTradeSeverity.Warn : LiveTradeSeverity.Error,
             Mode = UpstoxVenue.ModeName,
             Message = message,
         }, cancellationToken);
-        await log.AlertAsync(UpstoxVenue.ModeName, error: true, "Upstox not ready for live scripts", message, "sign-in");
+        await log.AlertAsync(UpstoxVenue.ModeName, error: !early, early ? "Upstox needs you before the open" : "Upstox not ready for live scripts",
+            message, early ? "sign-in-early" : "sign-in");
         return true;
     }
 
