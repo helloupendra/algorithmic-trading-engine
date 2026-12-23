@@ -49,7 +49,10 @@ public sealed record UpstoxTrade(
     decimal? AveragePrice,
     string ExchangeTimestamp);
 
-/// <summary>An order whose outcome is not known: the request left, the answer did not come back. Never retried.</summary>
+/// <summary>
+/// An order whose outcome is not known: the request left, and no answer came
+/// back or the answer does not say what became of it. Never retried.
+/// </summary>
 public sealed class UpstoxOrderUnknownException(string message, string tag) : Exception(message)
 {
     /// <summary>The tag the order carries, if it reached Upstox: look it up before placing again.</summary>
@@ -115,7 +118,7 @@ public sealed class UpstoxOrderClient
     /// <summary>Places one limit order, after every rule in <see cref="UpstoxOrderGuard"/>.</summary>
     /// <exception cref="UpstoxOrderRefusedException">A desk rule refused it; nothing was sent.</exception>
     /// <exception cref="UpstoxApiException">Upstox refused it, or the sign-in is gone.</exception>
-    /// <exception cref="UpstoxOrderUnknownException">It was sent and no answer came back.</exception>
+    /// <exception cref="UpstoxOrderUnknownException">It was sent, and no answer came back or the answer does not settle it (a server error, or one that cannot be read).</exception>
     public async Task<UpstoxPlacedOrder> PlaceLimitAsync(UpstoxOrderRequest request, CancellationToken cancellationToken)
     {
         var settings = _settings.CurrentValue.Orders;
@@ -273,7 +276,7 @@ public sealed class UpstoxOrderClient
         return await SendAsync(HttpMethod.Get, _settings.CurrentValue.ApiBaseUrl, pathAndQuery, null, token, what, null, cancellationToken);
     }
 
-    /// <param name="tag">Set on a placement only: a lost answer then becomes <see cref="UpstoxOrderUnknownException"/>.</param>
+    /// <param name="tag">Set on a placement only: a lost or unclear answer then becomes <see cref="UpstoxOrderUnknownException"/>.</param>
     private async Task<JsonDocument> SendAsync(HttpMethod method, string baseUrl, string pathAndQuery, object? body, string token, string what, string? tag, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(method, $"{baseUrl.TrimEnd('/')}{pathAndQuery}");
@@ -292,7 +295,7 @@ public sealed class UpstoxOrderClient
             status = (int)response.StatusCode;
             text = await response.Content.ReadAsStringAsync(cancellationToken);
         }
-        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException) && !cancellationToken.IsCancellationRequested)
+        catch (Exception ex) when ((ex is HttpRequestException or TaskCanceledException or IOException) && !cancellationToken.IsCancellationRequested)
         {
             if (tag is not null)
             {
@@ -325,6 +328,15 @@ public sealed class UpstoxOrderClient
             throw new UpstoxApiException("Upstox no longer accepts this sign-in. Press Connect.", error?.Code, isAuthFailure: true);
         }
 
+        // A refusal is Upstox saying no. A server or gateway error, or an answer that
+        // cannot be read, says nothing about the order: it may be at the exchange.
+        if (tag is not null && LeavesOrderUnknown(status, error is not null))
+        {
+            _logger.LogError("Upstox order {Tag}: the answer (HTTP {Status}) does not say what became of it. It may have been placed.", tag, status);
+            throw new UpstoxOrderUnknownException(
+                $"Upstox answered HTTP {status}, which does not say what became of the order. It may have been placed: look for tag {tag} in the order book before placing again.", tag);
+        }
+
         string hint = error?.Code switch
         {
             "UDAPI1154" => " The call came from an IP the Upstox app does not have as its static IP.",
@@ -337,4 +349,12 @@ public sealed class UpstoxOrderClient
         if (tag is not null) _logger.LogWarning("Upstox refused order {Tag} ({Reason}).", tag, reason);
         throw new UpstoxApiException($"Upstox refused {what} ({reason}).{hint}", error?.Code);
     }
+
+    /// <summary>
+    /// Whether a failed answer to a placement leaves the order's fate open: any
+    /// 5xx (even with an error body), a request timeout, or a 2xx that is
+    /// neither a success nor a stated error.
+    /// </summary>
+    private static bool LeavesOrderUnknown(int status, bool saysWhy) =>
+        status >= 500 || status == 408 || (status is >= 200 and < 300 && !saysWhy);
 }
