@@ -12,6 +12,7 @@ import {
   mergeEvents,
   orderTotals,
   parseLots,
+  slNote,
   switchText,
 } from './liveTrading'
 import type { LiveEvent, LivePosition } from './liveTrading'
@@ -128,5 +129,21 @@ describe('an exit that is not finished', () => {
     expect(exitOwed(script, [held({ status: 'Closed', exitReason: 'target' })])).toBeNull()
     expect(exitOwed(script, [held({ exitReason: 'target', userId: 2 }), held({ exitReason: 'target', strategyName: 'GhostV2' })])).toBeNull()
     expect(exitOwed(script, [held({}), held({ id: 2, exitReason: 'target' })])?.id).toBe(2)
+  })
+})
+
+describe('slNote', () => {
+  const open = { status: 'Open', mode: 'LIVE', slTrigger: 60, exitReason: null } as const
+
+  it('says where the SL order rests, and that shadow only would have one', () => {
+    expect(slNote(open, 50)).toEqual({ text: 'SL ₹60.00 at Upstox', missing: false })
+    expect(slNote({ ...open, mode: 'SHADOW' }, 50)?.text).toBe('SL ₹60.00 would be at Upstox')
+  })
+
+  it('says when an open position has none, unless it is closing or SL orders are off', () => {
+    expect(slNote({ ...open, slTrigger: null }, 50)).toEqual({ text: 'no SL at Upstox', missing: true })
+    expect(slNote({ ...open, slTrigger: null, exitReason: 'target' }, 50)).toBeNull()
+    expect(slNote({ ...open, slTrigger: null }, null)).toBeNull()
+    expect(slNote({ ...open, status: 'Closed' }, 50)).toBeNull()
   })
 })

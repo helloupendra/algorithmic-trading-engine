@@ -46,6 +46,9 @@ export interface LivePosition {
   charges: number | null
   openedUtc: string
   closedUtc: string | null
+  /** The SL order resting at the broker for it (in shadow, the one that would); null when there is none. */
+  slTrigger: number | null
+  slQuantity: number | null
 }
 
 export interface LiveTotals {
@@ -63,6 +66,8 @@ export interface LiveRules {
   maxQuoteAgeSeconds: number
   reconcileMinutes: number
   product: string
+  /** How far under the entry the SL order at the broker is, in percent; null when it is switched off. */
+  slPercent: number | null
 }
 
 export interface LiveOverview {
@@ -148,6 +153,14 @@ export function exitOwed(s: Pick<LiveScript, 'userId' | 'strategyName'>, positio
   return positions.find((p) => p.status === 'Open' && p.exitReason != null && p.userId === s.userId && p.strategyName === s.strategyName) ?? null
 }
 
+/** What an open position's SL order at the broker says beside its status; null when no SL order is wanted. */
+export function slNote(p: Pick<LivePosition, 'status' | 'mode' | 'slTrigger' | 'exitReason'>, slPercent: number | null): { text: string; missing: boolean } | null {
+  if (p.status !== 'Open') return null
+  const where = p.mode === 'LIVE' ? 'at Upstox' : 'would be at Upstox'
+  if (p.slTrigger != null) return { text: `SL ₹${p.slTrigger.toFixed(2)} ${where}`, missing: false }
+  return slPercent == null || p.exitReason != null ? null : { text: `no SL ${where}`, missing: true }
+}
+
 /** A line the owner must read: anything not plain info, and every miss, refusal, error and mismatch. */
 export function isProblem(e: LiveEvent): boolean {
   return e.severity !== 'info' || ['Problem', 'Reject', 'Error', 'Miss', 'Reconcile'].includes(e.kind)
@@ -166,6 +179,7 @@ const KIND_LABELS: Record<string, string> = {
   TradeClosed: 'Trade closed',
   OwnerAction: 'Owner',
   DayEnd: 'Day end',
+  SL: 'SL order',
 }
 
 export function kindLabel(kind: string): string {

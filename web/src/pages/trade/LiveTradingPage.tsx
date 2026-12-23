@@ -30,6 +30,7 @@ import {
   orderTotals,
   parseLots,
   switchText,
+  slNote,
 } from '../../lib/liveTrading'
 import type { LiveEvent, LiveLogAnswer, LiveOverview, LivePosition, LiveScript, LogFilter, RouteMode } from '../../lib/liveTrading'
 import { formatContract } from '../../lib/symbols'
@@ -357,6 +358,7 @@ export function LiveTradingPage() {
                 <tbody>
                   {o.positions.map((p) => {
                     const slip = entrySlip(p)
+                    const sl = slNote(p, o.rules.slPercent)
                     return (
                       <tr key={p.id}>
                         <td>
@@ -387,6 +389,7 @@ export function LiveTradingPage() {
                           ) : (
                             <Chip tone="warn">Open</Chip>
                           )}
+                          {sl && <span className={sl.missing ? 'neg' : 'dk-t3'}> {sl.text}</span>}
                         </td>
                       </tr>
                     )
@@ -522,7 +525,10 @@ export function LiveTradingPage() {
       <p className="dk-note tr-foot">
         Rules: {o.rules.price}; {o.rules.fillWaitSeconds} s to fill, then cancelled and tried again at a fresh price, {o.rules.attempts} tries in all. An
         entry that does not fill is logged as missed. An exit that does not fill alerts and is tried again until the position is closed; its script
-        takes no new entry before that. No new entry after {o.rules.squareOffIst} IST, when every position closes (product{' '}
+        takes no new entry before that.{' '}
+        {o.rules.slPercent != null &&
+          `After every entry an SL order rests at Upstox, ${o.rules.slPercent}% under it, for when the desk itself is down; the script’s own exits come first and take it off before they sell. It is a limit order, so a very fast fall can pass it. `}
+        No new entry after {o.rules.squareOffIst} IST, when every position closes (product{' '}
         {o.rules.product}: Upstox also squares off an intraday position near the close). A stale quote (over {o.rules.maxQuoteAgeSeconds} s), no sign-in or
         a refusal sends nothing: a log line and an alert. The whole Upstox account is matched with the desk every {o.rules.reconcileMinutes} min: a
         difference, or a position the desk bought and has no record of, alerts and stops that script’s new orders until it is cleared here. What you

@@ -28,19 +28,33 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
     /// <summary>Between two looks.</summary>
     private static readonly TimeSpan Gap = TimeSpan.FromSeconds(1);
 
+    /// <summary>Before the first look after a cancel: an exit waits for it.</summary>
+    private static readonly TimeSpan FirstGap = TimeSpan.FromMilliseconds(300);
+
     /// <summary>No new look after this, so slow answers cannot hold the script's queue for minutes.</summary>
     private static readonly TimeSpan SettleLimit = TimeSpan.FromSeconds(20);
 
     public string Mode => ModeName;
 
-    public async Task<VenueOrder> PlaceAsync(string symbol, string side, int lots, int quantity, decimal limit, CancellationToken cancellationToken)
+    public Task<VenueOrder> PlaceAsync(string symbol, string side, int lots, int quantity, decimal limit, CancellationToken cancellationToken) =>
+        SendAsync(new VenueOrder(string.Empty, [], symbol, side, quantity, limit),
+            (client, ct) => client.PlaceLimitAsync(new UpstoxOrderRequest(symbol, side, lots, limit), ct), cancellationToken);
+
+    public VenueOrder PrepareSl(string symbol, int quantity, decimal trigger, decimal limit) =>
+        new(UpstoxOrderClient.NewTag(), [], symbol, "SELL", quantity, limit, trigger);
+
+    public Task<VenueOrder> PlaceSlAsync(VenueOrder sl, int lots, CancellationToken cancellationToken) =>
+        SendAsync(sl, (client, ct) => client.PlaceStopLossAsync(new UpstoxOrderRequest(sl.Symbol, sl.Side, lots, sl.Limit, sl.Trigger), sl.Tag, ct), cancellationToken);
+
+    private async Task<VenueOrder> SendAsync(
+        VenueOrder order, Func<UpstoxOrderClient, CancellationToken, Task<UpstoxPlacedOrder>> place, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<UpstoxOrderClient>();
         try
         {
-            var placed = await client.PlaceLimitAsync(new UpstoxOrderRequest(symbol, side, lots, limit), cancellationToken);
-            return new VenueOrder(placed.Tag, placed.OrderIds, symbol, side, placed.Quantity, placed.LimitPrice);
+            var placed = await place(client, cancellationToken);
+            return order with { Tag = placed.Tag, OrderIds = placed.OrderIds, Quantity = placed.Quantity, Limit = placed.LimitPrice };
         }
         catch (UpstoxOrderRefusedException ex)
         {
@@ -52,7 +66,7 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
             if (ids.Count == 0)
                 throw new LiveOrderUnknownException($"{ex.Message} The tag was looked up {TagLooks} times and not found.", ex.Tag);
 
-            return new VenueOrder(ex.Tag, ids, symbol, side, quantity, limit);
+            return order with { Tag = ex.Tag, OrderIds = ids };
         }
         catch (UpstoxApiException ex)
         {
@@ -115,7 +129,7 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
         // Read, cancel, then read back until it is final, a few seconds at most.
         for (int look = 0; look <= CancelLooks; look++)
         {
-            if (look > 0) await Task.Delay(Gap, time, cancellationToken);
+            if (look > 0) await Task.Delay(look == 1 ? FirstGap : Gap, time, cancellationToken);
             try
             {
                 var read = await ReadWithAsync(client, order, cancellationToken);
@@ -148,7 +162,7 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
             }
         }
 
-        return readError is null ? state : state with { Status = $"{state.Status}, and it could not be read back: {readError}" };
+        return readError is null ? state : state with { Found = true, Status = $"{state.Status}, and it could not be read back: {readError}" };
     }
 
     private static IReadOnlyList<string> Ids(IReadOnlyList<UpstoxOrder> orders) =>
@@ -171,7 +185,7 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
             orders = await client.FindByTagAsync(order.Tag, cancellationToken);
         }
 
-        if (orders.Count == 0) return (new VenueState(0, null, Final: false, Rejected: false, "not found yet"), []);
+        if (orders.Count == 0) return (new VenueState(0, null, Final: false, Rejected: false, "not found yet", Found: false), []);
 
         decimal filled = orders.Sum(o => o.FilledQuantity ?? (o.Status == "complete" ? o.Quantity : 0));
         decimal value = orders.Sum(o => (o.FilledQuantity ?? (o.Status == "complete" ? o.Quantity : 0)) * (o.AveragePrice ?? 0));
@@ -181,7 +195,7 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
         bool rejected = orders.Any(o => o.Status == "rejected");
         string status = string.Join(", ", orders.Select(o => o.Status).Distinct());
         string? message = orders.Select(o => o.StatusMessage).FirstOrDefault(m => !string.IsNullOrWhiteSpace(m));
-        return (new VenueState((int)filled, average, final, rejected, status, message), Ids(orders));
+        return (new VenueState((int)filled, average, final, rejected, status, message, Triggered: orders.All(o => o.IsWorking)), Ids(orders));
     }
 }
 
@@ -239,18 +253,20 @@ public sealed class UpstoxLiveAccount(IServiceScopeFactory scopes, IOptionsMonit
         return result;
     }
 
-    public async Task<IReadOnlyList<BrokerContract>> ContractsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<BrokerContract>> ContractsAsync(IReadOnlyCollection<string> symbols, IReadOnlySet<string> known, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var orders = await scope.ServiceProvider.GetRequiredService<UpstoxOrderClient>().GetOrderBookAsync(cancellationToken);
         var positions = await scope.ServiceProvider.GetRequiredService<UpstoxApiClient>().PositionsAsync(cancellationToken);
-        return Contracts(await KeysAsync(symbols, cancellationToken), positions, orders);
+        return Contracts(await KeysAsync(symbols, cancellationToken), positions, orders, known);
     }
 
     /// <summary>The account's positions and the day's order book, put together per contract.</summary>
     /// <param name="keys">Upstox's instrument key to the desk's symbol, for the contracts the desk asks about.</param>
+    /// <param name="known">Tags of SL orders the desk keeps open.</param>
     public static IReadOnlyList<BrokerContract> Contracts(
-        IReadOnlyDictionary<string, string> keys, IReadOnlyList<UpstoxPosition> positions, IReadOnlyList<UpstoxOrder> orders)
+        IReadOnlyDictionary<string, string> keys, IReadOnlyList<UpstoxPosition> positions, IReadOnlyList<UpstoxOrder> orders,
+        IReadOnlySet<string>? known = null)
     {
         var held = positions.ToLookup(p => p.InstrumentToken.Length > 0 ? p.InstrumentToken : p.TradingSymbol, StringComparer.Ordinal);
         var desk = orders.Where(IsDesk).ToLookup(o => o.InstrumentToken.Length > 0 ? o.InstrumentToken : o.TradingSymbol, StringComparer.Ordinal);
@@ -261,7 +277,7 @@ public sealed class UpstoxLiveAccount(IServiceScopeFactory scopes, IOptionsMonit
             string name = keys.TryGetValue(key, out var symbol) ? symbol
                 : held[key].Select(p => p.TradingSymbol).Concat(desk[key].Select(o => o.TradingSymbol)).FirstOrDefault(n => n.Length > 0) ?? key;
             var traded = desk[key].Where(o => Filled(o) > 0 || !o.IsFinal).ToList();
-            var open = desk[key].FirstOrDefault(o => !o.IsFinal);
+            var open = desk[key].FirstOrDefault(o => !o.IsFinal && known?.Contains(o.Tag) != true);
             result.Add(new BrokerContract(
                 name,
                 held[key].Sum(p => p.Quantity),
@@ -288,13 +304,13 @@ public sealed class UpstoxLiveAccount(IServiceScopeFactory scopes, IOptionsMonit
         return keys;
     }
 
-    public async Task<int> CancelOpenDeskOrdersAsync(CancellationToken cancellationToken)
+    public async Task<int> CancelOpenDeskOrdersAsync(IReadOnlySet<string> keep, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<UpstoxOrderClient>();
         var book = await client.GetOrderBookAsync(cancellationToken);
         int cancelled = 0;
-        foreach (var order in book.Where(o => !o.IsFinal && IsDesk(o)))
+        foreach (var order in book.Where(o => !o.IsFinal && IsDesk(o) && !keep.Contains(o.Tag)))
         {
             try
             {

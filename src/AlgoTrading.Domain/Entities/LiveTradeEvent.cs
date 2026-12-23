@@ -83,6 +83,9 @@ public static class LiveTradeEventKinds
     public const string OwnerAction = "OwnerAction";
     public const string Reconcile = "Reconcile";
     public const string DayEnd = "DayEnd";
+
+    /// <summary>The SL order at the broker was placed.</summary>
+    public const string Sl = "SL";
 }
 
 public static class LiveTradeSeverity

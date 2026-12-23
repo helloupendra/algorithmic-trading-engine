@@ -20,7 +20,7 @@ namespace AlgoTrading.UnitTests;
 /// when something is wrong, exits always tried, 15:10 square-off, every step
 /// logged, and the paper run untouched.
 /// </summary>
-public class LiveTradingTests
+public sealed partial class LiveTradingTests
 {
     private const string Call = "NSE:NIFTY26D2325500CE";
     private const string Index = "NSE:NIFTY50-INDEX";
@@ -56,7 +56,7 @@ public class LiveTradingTests
         await desk.Router.ProcessAsync(desk.Buy(paperPrice: 120.05m), CancellationToken.None);
 
         var kinds = desk.Lines().Select(x => x.Kind).ToList();
-        Assert.Equal(new[] { "Signal", "Problem", "Attempt", "OrderSent", "Fill" }, kinds);
+        Assert.Equal(new[] { "Signal", "Problem", "Attempt", "OrderSent", "Fill", "SL" }, kinds);
         Assert.All(desk.Lines(), x => Assert.Equal("SHADOW", x.Mode));
         Assert.Contains("In live this order would stop here", desk.Lines()[1].Message);
         Assert.Contains("not sent: shadow", desk.Lines()[3].Message);
@@ -1071,6 +1071,7 @@ public class LiveTradingTests
     public async Task The_clock_takes_its_second_look_at_the_next_tick()
     {
         using var desk = await HoldingAsync();
+        desk.WithoutSl();                                        // with one, it is cancelled first: see LiveSlOrderTests
         desk.Broker.Net[Call] = 0m;
         await desk.Clock.TickAsync(CancellationToken.None);
         desk.Advance(TimeSpan.FromSeconds(15));
@@ -1103,6 +1104,12 @@ public class LiveTradingTests
         Assert.Equal((65m, 65m, null), (contracts["NIFTY 25400 PE"].Net, contracts["NIFTY 25400 PE"].DeskNet, contracts["NIFTY 25400 PE"].OpenDeskOrder));
         Assert.Equal((10m, 0m), (contracts["RELIANCE"].Net, contracts["RELIANCE"].DeskNet));
         Assert.Equal((0m, 0m), (contracts["NSE:NIFTY26D2326000CE"].Net, contracts["NSE:NIFTY26D2326000CE"].DeskNet));
+
+        // An SL order the ledger knows is open on purpose; any other open desk order is still named.
+        var orders = new[] { Order("NSE_FO|1", "NIFTY 25500 CE", "SELL", 65m, 0m, "trigger pending", "ofno-sl") };
+        var keys = new Dictionary<string, string> { ["NSE_FO|1"] = Call };
+        Assert.Null(Assert.Single(UpstoxLiveAccount.Contracts(keys, [], orders, new HashSet<string> { "ofno-sl" })).OpenDeskOrder);
+        Assert.Contains("ofno-sl", Assert.Single(UpstoxLiveAccount.Contracts(keys, [], orders)).OpenDeskOrder);
     }
 
     [Fact]
@@ -1315,7 +1322,8 @@ public class LiveTradingTests
         private readonly string _db = $"live-{Guid.NewGuid():N}";
         private readonly FixedClock _clock;
 
-        public LiveDesk(DateTime? now = null)
+        /// <param name="venue">Makes the live venue; the scripted one when null.</param>
+        public LiveDesk(DateTime? now = null, Func<FakeMarket, FakeBroker, ILiveVenue>? venue = null)
         {
             _clock = new FixedClock(now ?? Morning);
             Market = new FakeMarket(_clock);
@@ -1331,11 +1339,11 @@ public class LiveTradingTests
             services.AddSingleton<IOptionsMonitor<Infrastructure.Providers.Upstox.UpstoxSettings>>(
                 new StaticOptions<Infrastructure.Providers.Upstox.UpstoxSettings>(new Infrastructure.Providers.Upstox.UpstoxSettings()));
             services.AddSingleton(sp => new LiveTradeLog(sp.GetRequiredService<IServiceScopeFactory>(), options, _clock, NullLogger<LiveTradeLog>.Instance));
-            services.AddSingleton<ILiveVenues>(sp => new Venues(new ShadowVenue(Market, _clock), Live));
+            services.AddSingleton<ILiveVenues>(sp => new Venues(new ShadowVenue(Market, _clock), venue?.Invoke(Market, Broker) ?? Live));
             services.AddSingleton(sp => new LiveOrderRouter(sp.GetRequiredService<IServiceScopeFactory>(), Market, Broker, sp.GetRequiredService<ILiveVenues>(),
                 sp.GetRequiredService<LiveTradeLog>(), options, _clock, NullLogger<LiveOrderRouter>.Instance, (_, _) => Task.CompletedTask));
             services.AddSingleton(sp => new LiveTradingClock(sp.GetRequiredService<IServiceScopeFactory>(), sp.GetRequiredService<LiveOrderRouter>(),
-                Broker, Market, sp.GetRequiredService<LiveTradeLog>(), options, NullLogger<LiveTradingClock>.Instance));
+                Broker, Market, sp.GetRequiredService<LiveTradeLog>(), options, NullLogger<LiveTradingClock>.Instance) { StartDelay = TimeSpan.Zero });
             services.AddScoped<LiveTradingDesk>();
             _services = services.BuildServiceProvider();
 
@@ -1373,6 +1381,24 @@ public class LiveTradingTests
             int owed = await Router.RetryExitsAsync(live: true, CancellationToken.None);
             await Router.DrainAsync(TimeSpan.FromSeconds(10));
             return owed;
+        }
+
+        /// <summary>One tick's work on exits and SL orders.</summary>
+        public async Task LookAsync()
+        {
+            await SweepAsync();
+            await Router.WatchSlAsync(live: true, CancellationToken.None);
+            await Router.DrainAsync(TimeSpan.FromSeconds(10));
+        }
+
+        /// <summary>SL orders switched off, and the one that rests forgotten.</summary>
+        public void WithoutSl()
+        {
+            _services.GetRequiredService<IOptionsMonitor<LiveTradingOptions>>().CurrentValue.BrokerSl = false;
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+            foreach (var row in db.LivePositions) (row.SlTag, row.SlOrderId, row.SlQuantity) = (null, null, null);
+            db.SaveChanges();
         }
 
         public void Halt(string reason)
@@ -1470,6 +1496,7 @@ public class LiveTradingTests
         public Task<VenueOrder> PlaceAsync(string symbol, string side, int lots, int quantity, decimal limit, CancellationToken cancellationToken)
         {
             Attempts++;
+            Steps.Add(side);
             if (RefuseNext is { } refuse)
             {
                 RefuseNext = null;
@@ -1489,8 +1516,40 @@ public class LiveTradingTests
             return Task.FromResult(new VenueOrder(tag, [$"OID{Placed}"], symbol, side, quantity, limit));
         }
 
+        /// <summary>The SL orders sent, apart from the orders above.</summary>
+        public List<VenueOrder> Sls { get; } = [];
+
+        /// <summary>Where every SL order stands.</summary>
+        public VenueState Sl { get; set; } = Waiting;
+
+        public static VenueState Waiting => new(0, null, false, false, "trigger pending");
+
+        /// <summary>What happened at the broker, in order.</summary>
+        public List<string> Steps { get; } = [];
+
+        public string? RefuseSl { get; set; }
+
+        public bool SlUnknown { get; set; }
+
+        public bool SlCancelFails { get; set; }
+
+        public bool SlReadFails { get; set; }
+
+        public VenueOrder PrepareSl(string symbol, int quantity, decimal trigger, decimal limit) =>
+            new($"ofno-sl{Sls.Count + 1:0000000000}", [], symbol, "SELL", quantity, limit, trigger);
+
+        public Task<VenueOrder> PlaceSlAsync(VenueOrder sl, int lots, CancellationToken cancellationToken)
+        {
+            Steps.Add("sl");
+            if (RefuseSl is { } why) throw new LiveOrderRefusedException(why, byDesk: false);
+            if (SlUnknown) throw new LiveOrderUnknownException("No answer.", sl.Tag);
+            Sls.Add(sl with { OrderIds = [$"SL{Sls.Count + 1}"] });
+            return Task.FromResult(Sls[^1]);
+        }
+
         public Task<VenueState> ReadAsync(VenueOrder order, CancellationToken cancellationToken)
         {
+            if (order.Trigger is not null) return SlReadFails ? throw new HttpRequestException("connection reset") : Task.FromResult(Sl);
             OnRead?.Invoke();
             var (step, quantity) = _orders[order.Tag];
             int filled = step.Filled < 0 ? quantity : step.Filled;
@@ -1499,6 +1558,13 @@ public class LiveTradingTests
 
         public Task<VenueState> CancelAsync(VenueOrder order, CancellationToken cancellationToken)
         {
+            if (order.Trigger is not null)
+            {
+                Steps.Add("sl cancel");
+                if (SlCancelFails) throw new HttpRequestException("connection reset");
+                return Task.FromResult(Sl.Final || !Sl.Found ? Sl : Sl with { Final = true, Status = "cancelled" });
+            }
+
             Cancelled++;
             if (CancelFails) throw new HttpRequestException("connection reset");
             var (step, quantity) = _orders[order.Tag];
@@ -1568,7 +1634,7 @@ public class LiveTradingTests
         /// <summary>Contracts the desk did not ask about.</summary>
         public List<BrokerContract> Others { get; } = [];
 
-        public Task<IReadOnlyList<BrokerContract>> ContractsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken) =>
+        public Task<IReadOnlyList<BrokerContract>> ContractsAsync(IReadOnlyCollection<string> symbols, IReadOnlySet<string> known, CancellationToken cancellationToken) =>
             NetFails ? throw new HttpRequestException("connection reset")
             : Task.FromResult<IReadOnlyList<BrokerContract>>([.. symbols.Where(s => s != Unnamed).Select(s =>
                 new BrokerContract(s, Net.GetValueOrDefault(s), DeskNet.GetValueOrDefault(s, Net.GetValueOrDefault(s)), [], Open.GetValueOrDefault(s))), .. Others]);
@@ -1577,8 +1643,15 @@ public class LiveTradingTests
             NetFails ? throw new HttpRequestException("connection reset")
             : Task.FromResult<IReadOnlyDictionary<string, decimal>>(symbols.Where(s => s != Unnamed).ToDictionary(s => s, s => Net.GetValueOrDefault(s), StringComparer.Ordinal));
 
-        public Task<int> CancelOpenDeskOrdersAsync(CancellationToken cancellationToken) =>
-            CancelOpenFails ? throw new HttpRequestException("connection reset") : Task.FromResult(0);
+        /// <summary>The tags the start was told to keep.</summary>
+        public IReadOnlySet<string>? Kept { get; private set; }
+
+        public Task<int> CancelOpenDeskOrdersAsync(IReadOnlySet<string> keep, CancellationToken cancellationToken)
+        {
+            if (CancelOpenFails) throw new HttpRequestException("connection reset");
+            Kept = keep;
+            return Task.FromResult(0);
+        }
     }
 
     private sealed class Notifier(List<(string Title, string Message)> alerts) : ISystemNotifier

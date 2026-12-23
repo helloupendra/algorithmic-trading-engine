@@ -35,6 +35,18 @@ public static class LivePricing
     }
 
     /// <summary>
+    /// The SL order at the broker for a long bought at <paramref name="entry"/>:
+    /// its trigger and its limit, on the tick, or null when the premium leaves no room.
+    /// </summary>
+    public static (decimal Trigger, decimal Limit)? Sl(decimal entry, decimal percent, decimal gapPercent, decimal tick)
+    {
+        if (tick <= 0) tick = 0.05m;
+        decimal trigger = Down(entry * (1 - Math.Clamp(percent, 5m, 95m) / 100m), tick);
+        decimal limit = Math.Min(Down(trigger * (1 - Math.Clamp(gapPercent, 1m, 40m) / 100m), tick), trigger - tick);
+        return limit > 0 ? (trigger, limit) : null;
+    }
+
+    /// <summary>
     /// Whether a resting limit would fill against this quote: a BUY when the
     /// ask (or, with no ask, the last trade) is at or under it; a SELL when the
     /// bid (or the last trade) is at or over it.

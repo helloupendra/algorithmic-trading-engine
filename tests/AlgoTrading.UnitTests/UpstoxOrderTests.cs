@@ -96,11 +96,15 @@ public class UpstoxOrderTests
     [InlineData(true, "BUY", 1, 0, 0, "above zero")]
     [InlineData(true, "BUY", 1, 120.03, 0, "tick")]
     [InlineData(true, "BUY", 1, 120.05, 40, "most allowed")]
-    public void Each_rule_refuses_before_anything_is_sent(bool enabled, string side, int lots, double price, int placedToday, string words)
+    [InlineData(true, "BUY", 1, 120.05, 0, "closes a long", 130.0)]
+    [InlineData(true, "SELL", 1, 120.05, 0, "under its trigger", 120.05)]
+    [InlineData(true, "SELL", 1, 120.05, 0, "tick", 130.03)]
+    [InlineData(true, "SELL", 1, 120.05, 30, "kept for exits", 130.0)]
+    public void Each_rule_refuses_before_anything_is_sent(bool enabled, string side, int lots, double price, int placedToday, string words, double trigger = 0)
     {
         var settings = new UpstoxOrderSettings { Enabled = enabled };
         var ex = Assert.Throws<UpstoxOrderRefusedException>(() =>
-            UpstoxOrderGuard.Check(new("NSE:NIFTY26D2226000CE", side, lots, (decimal)price), Nifty, settings, placedToday));
+            UpstoxOrderGuard.Check(new("NSE:NIFTY26D2226000CE", side, lots, (decimal)price, trigger > 0 ? (decimal)trigger : null), Nifty, settings, placedToday));
         Assert.Contains(words, ex.Message);
     }
 
@@ -121,6 +125,8 @@ public class UpstoxOrderTests
         var ex = Assert.Throws<UpstoxOrderRefusedException>(() => UpstoxOrderGuard.CheckSell(quantity, held, "NIFTY 26000 CE"));
         Assert.Contains(words, ex.Message);
         UpstoxOrderGuard.CheckSell(130, 130, "NIFTY 26000 CE");
+        Assert.Contains("beside open SELL orders", Assert.Throws<UpstoxOrderRefusedException>(() => UpstoxOrderGuard.CheckSell(130, 195, "NIFTY 26000 CE", 130)).Message);
+        UpstoxOrderGuard.CheckSell(130, 195, "NIFTY 26000 CE", 65);
     }
 
     // ------------------------------------------------------------ the calls
@@ -181,7 +187,9 @@ public class UpstoxOrderTests
     public async Task A_sell_is_checked_against_the_positions_and_never_opens_a_short()
     {
         var kit = new Kit();
-        kit.Upstox.On("GET", UpstoxApiClient.PositionsPath, HttpStatusCode.OK, """{"status":"success","data":[]}""")
+        kit.Upstox.On("GET", UpstoxOrderClient.OrderBookPath, HttpStatusCode.OK, """{"status":"success","data":[]}""")
+            .On("GET", UpstoxOrderClient.OrderBookPath, HttpStatusCode.OK, """{"status":"success","data":[]}""")
+            .On("GET", UpstoxApiClient.PositionsPath, HttpStatusCode.OK, """{"status":"success","data":[]}""")
             .On("GET", UpstoxApiClient.PositionsPath, HttpStatusCode.OK,
                 """{"status":"success","data":[{"instrument_token":"NSE_FO|1001","trading_symbol":"NIFTY 26000 CE","product":"I","quantity":130}]}""")
             .On("POST", UpstoxOrderClient.PlacePath, HttpStatusCode.OK, Placed);
@@ -192,6 +200,42 @@ public class UpstoxOrderTests
         var placed = await kit.Orders.PlaceLimitAsync(new("NSE:NIFTY26D2226000CE", "SELL", 2, 150m), default);
         Assert.Equal("SELL", placed.Side);
         Assert.Single(kit.Upstox.Requests, r => r.Method == "POST");
+    }
+
+    [Fact]
+    public async Task A_stop_loss_order_goes_with_its_trigger_and_the_tag_noted_before()
+    {
+        var kit = new Kit();
+        string held = """{"status":"success","data":[{"instrument_token":"NSE_FO|1001","trading_symbol":"NIFTY 26000 CE","product":"I","quantity":130}]}""";
+        kit.Upstox.On("GET", UpstoxOrderClient.OrderBookPath, HttpStatusCode.OK, """{"status":"success","data":[]}""")
+            .On("GET", UpstoxApiClient.PositionsPath, HttpStatusCode.OK, held)
+            .On("POST", UpstoxOrderClient.PlacePath, HttpStatusCode.OK, Placed);
+
+        var placed = await kit.Orders.PlaceStopLossAsync(new("NSE:NIFTY26D2226000CE", "SELL", 2, 48m, 60m), "ofno-0123456789ab", default);
+
+        Assert.Equal("ofno-0123456789ab", placed.Tag);
+        using var body = System.Text.Json.JsonDocument.Parse(kit.Upstox.Requests.Single(r => r.Method == "POST").Body!);
+        var b = body.RootElement;
+        Assert.Equal(("SL", 60m, 48m, "SELL", 130, "ofno-0123456789ab"), (b.GetProperty("order_type").GetString(), b.GetProperty("trigger_price").GetDecimal(),
+            b.GetProperty("price").GetDecimal(), b.GetProperty("transaction_type").GetString(), b.GetProperty("quantity").GetInt32(), b.GetProperty("tag").GetString()));
+
+        await Assert.ThrowsAsync<UpstoxOrderRefusedException>(() => kit.Orders.PlaceLimitAsync(new("NSE:NIFTY26D2226000CE", "SELL", 2, 48m, 60m), default));
+        await Assert.ThrowsAsync<UpstoxOrderRefusedException>(() => kit.Orders.PlaceStopLossAsync(new("NSE:NIFTY26D2226000CE", "SELL", 2, 48m), "ofno-1", default));
+    }
+
+    [Fact]
+    public async Task A_sell_is_refused_beside_an_open_stop_loss_order_for_the_same_units()
+    {
+        var kit = new Kit();
+        kit.Upstox.On("GET", UpstoxOrderClient.OrderBookPath, HttpStatusCode.OK,
+                """{"status":"success","data":[{"order_id":"1","instrument_token":"NSE_FO|1001","transaction_type":"SELL","quantity":130,"filled_quantity":0,"status":"trigger pending","tag":"ofno-1"}]}""")
+            .On("GET", UpstoxApiClient.PositionsPath, HttpStatusCode.OK,
+                """{"status":"success","data":[{"instrument_token":"NSE_FO|1001","trading_symbol":"NIFTY 26000 CE","product":"I","quantity":130}]}""");
+
+        var ex = await Assert.ThrowsAsync<UpstoxOrderRefusedException>(() => kit.Orders.PlaceLimitAsync(new("NSE:NIFTY26D2226000CE", "SELL", 2, 150m), default));
+        Assert.Contains("beside open SELL orders for 130", ex.Message);
+        Assert.DoesNotContain(kit.Upstox.Requests, r => r.Method == "POST");
+        Assert.Equal(0, kit.Orders.PlacedToday);
     }
 
     [Fact]
@@ -410,13 +454,12 @@ public class UpstoxOrderTests
     }
 
     [Fact]
-    public void The_order_client_sends_limit_orders_only()
+    public void The_order_client_sends_no_market_order_of_any_kind()
     {
         string source = File.ReadAllText(Path.Combine(RepoRoot(), "src", "AlgoTrading.Infrastructure", "Providers", "Upstox", "UpstoxOrderClient.cs"));
-        Assert.Contains("[\"order_type\"] = \"LIMIT\"", source);
+        Assert.Contains("[\"order_type\"] = request.Trigger is null ? \"LIMIT\" : \"SL\"", source);
         Assert.DoesNotContain("\"MARKET\"", source);
         Assert.DoesNotContain("\"SL-M\"", source);
-        Assert.DoesNotContain("\"SL\"", source);
     }
 
     // ------------------------------------------------------------- fixtures
