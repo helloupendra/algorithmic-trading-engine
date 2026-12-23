@@ -261,6 +261,334 @@ public class LiveTradingTests
         Assert.Single(desk.Alerts, a => a.Title.Contains("the desk failed on an order"));
     }
 
+    // ------------------------------------------------------------------ an exit is owed until it is closed
+
+    /// <summary>A live desk holding one bought lot of the call, which Upstox shows too.</summary>
+    private static async Task<LiveDesk> HoldingAsync(string mode = LiveRouteModes.Live, int lots = 1)
+    {
+        var desk = new LiveDesk();
+        desk.Route(mode, lots);
+        desk.Market.PaperLots = 2;
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Buy(), CancellationToken.None);
+        desk.Broker.Net[Call] = lots * LotSize;
+        return desk;
+    }
+
+    [Fact]
+    public async Task A_missed_exit_goes_again_round_after_round_until_it_is_closed()
+    {
+        using var desk = await HoldingAsync();
+        desk.Live.Script(Rest(), Rest(), Rest(), Rest(), Rest(), Rest(), Fill());
+        await desk.Router.ProcessAsync(desk.Sell(150m, reason: "target"), CancellationToken.None);
+        Assert.Equal(4, desk.Live.Placed);                       // the entry and three tries
+
+        Assert.Equal(1, await desk.SweepAsync());
+        Assert.Equal(7, desk.Live.Placed);                       // three more, missed again
+        Assert.Equal("Open", Assert.Single(desk.Positions()).Status);
+
+        Assert.Equal(1, await desk.SweepAsync());
+        var closed = Assert.Single(desk.Positions());
+        Assert.Equal(("Closed", 0, "target", 150m), (closed.Status, closed.Quantity, closed.ExitReason, closed.PaperExitPrice));
+        Assert.Single(desk.Alerts, a => a.Title.Contains("exit done") && a.Message.Contains("after 3 rounds"));
+
+        Assert.Equal(0, await desk.SweepAsync());                // nothing is owed, nothing more is sold
+        Assert.Equal(8, desk.Live.Placed);
+        Assert.Null(desk.RouteRow().HaltReason);
+    }
+
+    [Theory]
+    [InlineData(LiveRouteModes.Live)]
+    [InlineData(LiveRouteModes.Shadow)]
+    public async Task A_script_takes_no_new_entry_while_its_exit_is_owed_and_goes_on_by_itself_after(string mode)
+    {
+        const string other = "NSE:NIFTY26D2325600CE";
+        using var desk = await HoldingAsync(mode);
+        desk.Market.Quote(other, 80m, 79.9m, 80m);
+        desk.Market.Quote(Call, 120m, 119.9m, 120m, age: TimeSpan.FromMinutes(1));   // the feed stopped: the exit cannot go
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+
+        await desk.Router.ProcessAsync(desk.Buy(runId: 11, symbol: other), CancellationToken.None);
+        Assert.Single(desk.Positions());                         // no second position beside the first
+        Assert.Contains(desk.Lines(), x => x.Kind == "Problem" && x.Message.Contains($"the exit of {Call} is not finished"));
+
+        desk.Advance(TimeSpan.FromSeconds(11));
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Market.Quote(other, 80m, 79.9m, 80m);
+        desk.Live.Script(Fill(), Fill());
+        await desk.SweepAsync();
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+
+        await desk.Router.ProcessAsync(desk.Buy(runId: 11, symbol: other), CancellationToken.None);
+        Assert.Equal("Open", desk.Positions().Single(x => x.Symbol == other).Status);
+    }
+
+    [Fact]
+    public async Task An_exit_that_cannot_be_sent_is_looked_at_every_ten_seconds_and_said_once()
+    {
+        using var desk = await HoldingAsync();
+        desk.Broker.NotReady = "Upstox is not signed in today.";
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+
+        for (int i = 0; i < 6; i++)
+        {
+            Assert.Equal(1, await desk.SweepAsync());
+            desk.Advance(TimeSpan.FromSeconds(10));
+            desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        }
+
+        Assert.Equal(1, desk.Live.Attempts);                     // the entry only
+        Assert.Single(desk.Lines(), x => x.Message.Contains("not signed in today") && x.Message.Contains("tries again until it is closed"));
+
+        desk.Broker.NotReady = null;
+        desk.Live.Script(Fill());
+        await desk.SweepAsync();
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+    }
+
+    [Fact]
+    public async Task A_refused_exit_is_tried_again_but_not_at_once()
+    {
+        using var desk = await HoldingAsync();
+        desk.Live.RefuseNext = "UDAPI100074 The price is outside the range allowed.";
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        Assert.Contains(desk.Lines(), x => x.Kind == "Reject" && x.Message.Contains("the desk tries again"));
+
+        desk.Live.Script(Fill());
+        await desk.SweepAsync();
+        Assert.Equal(2, desk.Live.Attempts);                     // too soon
+
+        desk.Advance(TimeSpan.FromSeconds(31));
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        await desk.SweepAsync();
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task An_exit_in_doubt_is_not_sent_again_until_the_owner_clears_it(bool cancelFails, bool restart)
+    {
+        using var desk = await HoldingAsync();
+        desk.Halt("LIVE: broker and desk disagree (something older)");   // an older stop must not hide the new one
+        desk.Live.UnknownNext = !cancelFails;
+        desk.Live.CancelFails = cancelFails;
+        desk.Live.Script(Rest());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        desk.Live.CancelFails = false;
+        int sent = desk.Live.Attempts;
+        if (restart) desk.Restart();
+
+        desk.Advance(TimeSpan.FromMinutes(5));
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        Assert.Equal(1, await desk.SweepAsync());
+        Assert.Equal(sent, desk.Live.Attempts);                  // it may still be at the exchange
+
+        Assert.True(await desk.ClearAsync());
+        desk.Live.Script(Fill());
+        await desk.SweepAsync();
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+    }
+
+    [Fact]
+    public async Task Paper_asking_for_the_rest_does_not_sell_past_a_sell_in_doubt()
+    {
+        using var desk = await HoldingAsync(lots: 2);
+        desk.Market.PaperLots = 1;
+        desk.Live.UnknownNext = true;
+        await desk.Router.ProcessAsync(desk.Sell(closed: false, paperLots: 1), CancellationToken.None);
+        int sent = desk.Live.Attempts;
+
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        Assert.Equal(sent, desk.Live.Attempts);
+
+        Assert.True(await desk.ClearAsync());
+        desk.Advance(TimeSpan.FromSeconds(11));
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Live.Script(Fill());
+        await desk.SweepAsync();
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);   // both parts, once
+        Assert.Equal(130, desk.Live.Quantities[^1]);
+    }
+
+    [Fact]
+    public async Task A_position_the_owner_closed_at_upstox_is_never_sold_again_and_leaves_the_record_when_cleared()
+    {
+        using var desk = await HoldingAsync();
+        desk.Live.Script(Rest(), Rest(), Rest());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        int sent = desk.Live.Attempts;
+
+        desk.Broker.Net[Call] = 0m;                              // closed by hand
+        for (int i = 0; i < 3; i++)
+        {
+            Assert.Null(desk.RouteRow().HaltReason);
+            await desk.SweepAsync();
+            desk.Advance(TimeSpan.FromSeconds(11));
+            desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        }
+
+        Assert.Contains("no longer shows", desk.RouteRow().HaltReason);
+        Assert.Single(desk.Alerts, a => a.Message.Contains("closed at Upstox by hand?"));
+        await desk.SweepAsync();
+        Assert.Equal(sent, desk.Live.Attempts);
+        Assert.Equal("Open", Assert.Single(desk.Positions()).Status);   // the owner decides, not the desk
+
+        Assert.True(await desk.ClearAsync());
+        var position = Assert.Single(desk.Positions());
+        Assert.Equal(("Closed", 0, "closed at Upstox, not by the desk"), (position.Status, position.Quantity, position.ExitReason));
+        Assert.Null(position.NetPnl);
+        Assert.Equal(0, await desk.SweepAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Nothing_is_sold_again_while_upstox_does_not_say_what_is_held(bool fails)
+    {
+        using var desk = await HoldingAsync();
+        desk.Live.Script(Rest(), Rest(), Rest());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        int sent = desk.Live.Attempts;
+
+        if (fails) desk.Broker.NetFails = true;
+        else desk.Broker.Unnamed = Call;
+        for (int i = 0; i < 4; i++)
+        {
+            await desk.SweepAsync();
+            desk.Advance(TimeSpan.FromSeconds(11));
+            desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        }
+
+        Assert.Equal(sent, desk.Live.Attempts);
+        Assert.Null(desk.RouteRow().HaltReason);                 // not read is not "none held"
+        Assert.Contains(desk.Alerts, a => a.Message.Contains("nothing is sold blind"));
+
+        desk.Broker.NetFails = false;
+        desk.Broker.Unnamed = null;
+        desk.Live.Script(Fill());
+        await desk.SweepAsync();
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+    }
+
+    [Theory]
+    [InlineData(65, 0)]                                          // only the other script's lot is left there
+    [InlineData(130, 1)]
+    public async Task An_exit_tried_again_never_sells_another_scripts_lot(int atUpstox, int sold)
+    {
+        using var desk = await HoldingAsync();
+        desk.Route(LiveRouteModes.Live, 1, "SpotRunnerV2");
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Buy(strategy: "SpotRunnerV2", runId: 12), CancellationToken.None);
+
+        desk.Live.Script(Rest(), Rest(), Rest());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        int placed = desk.Live.Placed;
+
+        desk.Broker.Net[Call] = atUpstox;
+        desk.Live.Script(Fill());
+        await desk.SweepAsync();
+        Assert.Equal(sold, desk.Live.Placed - placed);
+        Assert.Equal("Open", desk.Positions().Single(x => x.StrategyName == "SpotRunnerV2").Status);
+    }
+
+    [Fact]
+    public async Task A_restart_forgets_no_exit()
+    {
+        using var desk = await HoldingAsync();
+        desk.Live.Script(Rest(), Rest(), Rest());
+        await desk.Router.ProcessAsync(desk.Sell(reason: "index stop"), CancellationToken.None);
+
+        desk.Restart();
+        await desk.Router.ProcessAsync(desk.Buy(runId: 11), CancellationToken.None);
+        Assert.Single(desk.Positions());                         // still no new entry
+
+        desk.Live.Script(Fill());
+        Assert.Equal(1, await desk.SweepAsync());
+        var position = Assert.Single(desk.Positions());
+        Assert.Equal(("Closed", "index stop", 150m), (position.Status, position.ExitReason, position.PaperExitPrice));
+    }
+
+    [Fact]
+    public async Task An_exit_the_router_never_heard_of_is_found_when_paper_is_out()
+    {
+        using var desk = await HoldingAsync();
+        Assert.Equal(0, await desk.SweepAsync());                // paper holds it too
+
+        desk.Market.PaperLots = 0;                               // paper sold; the restart lost the signal
+        desk.Live.Script(Fill());
+        Assert.Equal(0, await desk.SweepAsync());                // believed at the second look
+        Assert.Equal(1, await desk.SweepAsync());
+        Assert.Equal(("Closed", "paper is out of it"), (desk.Positions().Single().Status, desk.Positions().Single().ExitReason));
+    }
+
+    [Fact]
+    public async Task A_missed_part_close_goes_again_for_its_part_only()
+    {
+        using var desk = await HoldingAsync(lots: 2);
+        desk.Market.PaperLots = 1;
+        desk.Live.Script(Rest(), Rest(), Rest());
+        await desk.Router.ProcessAsync(desk.Sell(closed: false, paperLots: 1), CancellationToken.None);
+
+        desk.Live.Script(Fill());
+        Assert.Equal(1, await desk.SweepAsync());
+        var position = Assert.Single(desk.Positions());
+        Assert.Equal((65, "Open", null), (position.Quantity, position.Status, position.ExitReason));
+        Assert.Equal(0, await desk.SweepAsync());
+
+        desk.Broker.Net[Call] = 65m;
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+        Assert.Equal(65, desk.Live.Quantities[^1]);
+    }
+
+    [Fact]
+    public async Task A_failure_before_an_exit_is_sent_does_not_stop_it_going_again()
+    {
+        using var desk = await HoldingAsync();
+        desk.Market.QuoteFails = true;
+        desk.Router.Enqueue(desk.Sell());
+        await desk.Router.DrainAsync(TimeSpan.FromSeconds(10));
+        Assert.Single(desk.Alerts, a => a.Title.Contains("the desk failed on an order"));
+        Assert.Null(desk.RouteRow().HaltReason);                 // nothing was out, so nothing is in doubt
+
+        desk.Market.QuoteFails = false;
+        desk.Advance(TimeSpan.FromSeconds(31));
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Live.Script(Fill());
+        Assert.Equal(1, await desk.SweepAsync());
+        Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
+    }
+
+    [Fact]
+    public async Task After_the_square_off_time_the_clock_goes_on_until_nothing_is_open()
+    {
+        using var desk = await HoldingAsync();
+        desk.Advance(TimeSpan.FromHours(5) + TimeSpan.FromMinutes(11));     // 15:11 IST
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Broker.CancelOpenFails = true;                      // a restart's leftovers are not cleared yet
+
+        desk.Live.Script(Rest(), Rest(), Rest(), Fill());
+        await desk.Clock.TickAsync(CancellationToken.None);
+        await desk.Router.DrainAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(4, desk.Live.Placed);                       // the square-off's own three tries, missed
+
+        await desk.Clock.TickAsync(CancellationToken.None);
+        await desk.Router.DrainAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(4, desk.Live.Placed);                       // an old order may still be open: wait for its cancel
+
+        desk.Broker.CancelOpenFails = false;
+        await desk.Clock.TickAsync(CancellationToken.None);
+        await desk.Router.DrainAsync(TimeSpan.FromSeconds(10));
+        var position = Assert.Single(desk.Positions());
+        Assert.Equal("Closed", position.Status);
+        Assert.StartsWith("square-off", position.ExitReason);
+    }
+
     // ------------------------------------------------------------------ nothing blind
 
     [Fact]
@@ -751,7 +1079,38 @@ public class LiveTradingTests
 
         public List<(string Title, string Message)> Alerts { get; } = [];
 
-        public LiveOrderRouter Router => _services.GetRequiredService<LiveOrderRouter>();
+        private LiveOrderRouter? _restarted;
+
+        public LiveOrderRouter Router => _restarted ?? _services.GetRequiredService<LiveOrderRouter>();
+
+        /// <summary>A new router on the same database: what a restart of the API leaves.</summary>
+        public void Restart() => _restarted = new LiveOrderRouter(_services.GetRequiredService<IServiceScopeFactory>(), Market, Broker,
+            _services.GetRequiredService<ILiveVenues>(), _services.GetRequiredService<LiveTradeLog>(),
+            _services.GetRequiredService<IOptionsMonitor<LiveTradingOptions>>(), _clock, NullLogger<LiveOrderRouter>.Instance, (_, _) => Task.CompletedTask);
+
+        public void Advance(TimeSpan by) => _clock.Now += by;
+
+        /// <summary>One look of the clock at the exits that are owed, and the work it queues.</summary>
+        public async Task<int> SweepAsync()
+        {
+            int owed = await Router.RetryExitsAsync(live: true, CancellationToken.None);
+            await Router.DrainAsync(TimeSpan.FromSeconds(10));
+            return owed;
+        }
+
+        public void Halt(string reason)
+        {
+            using var scope = _services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+            db.LiveRoutes.Single(x => x.StrategyName == Opener).HaltReason = reason;
+            db.SaveChanges();
+        }
+
+        public async Task<bool> ClearAsync()
+        {
+            await using var scope = _services.CreateAsyncScope();
+            return await scope.ServiceProvider.GetRequiredService<LiveTradingDesk>().ClearHaltAsync(Owner, Opener, "admin", CancellationToken.None);
+        }
 
         public LiveTradingClock Clock => _services.GetRequiredService<LiveTradingClock>();
 
@@ -790,7 +1149,11 @@ public class LiveTradingTests
         public LiveIntent Sell(decimal paperPrice = 150m, string? reason = null, bool closed = true, int paperLots = 2) =>
             new(Owner, Opener, 10, Index, Call, "SELL", paperLots, paperPrice, closed, "signal", reason, "CLOSE_GROUP");
 
-        public void Dispose() => _services.Dispose();
+        public void Dispose()
+        {
+            _restarted?.Dispose();
+            _services.Dispose();
+        }
     }
 
     private sealed class Venues(ShadowVenue shadow, ILiveVenue live) : ILiveVenues
@@ -877,11 +1240,13 @@ public class LiveTradingTests
 
         public bool LotSizeFails { get; set; }
 
+        public bool QuoteFails { get; set; }
+
         public void Quote(string symbol, decimal ltp, decimal? bid, decimal? ask, TimeSpan? age = null) =>
             _quotes[symbol] = new LiveQuote(ltp, bid, ask, clock.GetUtcNow().UtcDateTime - (age ?? TimeSpan.FromSeconds(1)));
 
         public Task<LiveQuote?> QuoteAsync(string symbol, CancellationToken cancellationToken) =>
-            Task.FromResult(_quotes.TryGetValue(symbol, out var q) ? q : null);
+            QuoteFails ? throw new InvalidOperationException("database down") : Task.FromResult(_quotes.TryGetValue(symbol, out var q) ? q : null);
 
         public Task<int> LotSizeAsync(string symbol, CancellationToken cancellationToken) =>
             LotSizeFails ? throw new InvalidOperationException("database down") : Task.FromResult(LotSize);
@@ -907,10 +1272,19 @@ public class LiveTradingTests
 
         public Task<decimal?> TickSizeAsync(string symbol, CancellationToken cancellationToken) => Task.FromResult<decimal?>(0.05m);
 
-        public Task<IReadOnlyDictionary<string, decimal>> NetPositionsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyDictionary<string, decimal>>(symbols.ToDictionary(s => s, s => Net.GetValueOrDefault(s), StringComparer.Ordinal));
+        public bool NetFails { get; set; }
 
-        public Task<int> CancelOpenDeskOrdersAsync(CancellationToken cancellationToken) => Task.FromResult(0);
+        /// <summary>A contract the desk cannot name at the broker.</summary>
+        public string? Unnamed { get; set; }
+
+        public bool CancelOpenFails { get; set; }
+
+        public Task<IReadOnlyDictionary<string, decimal>> NetPositionsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken) =>
+            NetFails ? throw new HttpRequestException("connection reset")
+            : Task.FromResult<IReadOnlyDictionary<string, decimal>>(symbols.Where(s => s != Unnamed).ToDictionary(s => s, s => Net.GetValueOrDefault(s), StringComparer.Ordinal));
+
+        public Task<int> CancelOpenDeskOrdersAsync(CancellationToken cancellationToken) =>
+            CancelOpenFails ? throw new HttpRequestException("connection reset") : Task.FromResult(0);
     }
 
     private sealed class Notifier(List<(string Title, string Message)> alerts) : ISystemNotifier
@@ -937,7 +1311,9 @@ public class LiveTradingTests
 
     private sealed class FixedClock(DateTime utc) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(utc, DateTimeKind.Utc));
+        public DateTime Now { get; set; } = utc;
+
+        public override DateTimeOffset GetUtcNow() => new(DateTime.SpecifyKind(Now, DateTimeKind.Utc));
     }
 
     private sealed class StaticOptions<T>(T value) : IOptionsMonitor<T>

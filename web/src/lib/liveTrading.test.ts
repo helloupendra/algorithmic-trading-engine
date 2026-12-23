@@ -4,6 +4,7 @@ import {
   downloadPath,
   entrySlip,
   eventTone,
+  exitOwed,
   isProblem,
   kindLabel,
   lastId,
@@ -13,7 +14,7 @@ import {
   parseLots,
   switchText,
 } from './liveTrading'
-import type { LiveEvent } from './liveTrading'
+import type { LiveEvent, LivePosition } from './liveTrading'
 
 const line = (id: number, over: Partial<LiveEvent> = {}): LiveEvent => ({
   id,
@@ -115,5 +116,17 @@ describe('the results', () => {
     ).toEqual(['LIVE', 'SHADOW'])
     expect(entrySlip({ entryPrice: 120.05, paperEntryPrice: 120 })).toBe(0.05)
     expect(entrySlip({ entryPrice: 120, paperEntryPrice: null })).toBeNull()
+  })
+})
+
+describe('an exit that is not finished', () => {
+  const held = (over: Partial<LivePosition>) => ({ id: 1, userId: 1, strategyName: 'TrendRider', status: 'Open', exitReason: null, ...over }) as LivePosition
+  const script = { userId: 1, strategyName: 'TrendRider' }
+
+  it('is an open position whose exit was asked for, of that script only', () => {
+    expect(exitOwed(script, [held({})])).toBeNull()
+    expect(exitOwed(script, [held({ status: 'Closed', exitReason: 'target' })])).toBeNull()
+    expect(exitOwed(script, [held({ exitReason: 'target', userId: 2 }), held({ exitReason: 'target', strategyName: 'GhostV2' })])).toBeNull()
+    expect(exitOwed(script, [held({}), held({ id: 2, exitReason: 'target' })])?.id).toBe(2)
   })
 })

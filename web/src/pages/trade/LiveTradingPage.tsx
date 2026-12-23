@@ -20,6 +20,7 @@ import {
   downloadPath,
   entrySlip,
   eventTone,
+  exitOwed,
   isProblem,
   kindLabel,
   lastId,
@@ -30,7 +31,7 @@ import {
   parseLots,
   switchText,
 } from '../../lib/liveTrading'
-import type { LiveEvent, LiveLogAnswer, LiveOverview, LiveScript, LogFilter, RouteMode } from '../../lib/liveTrading'
+import type { LiveEvent, LiveLogAnswer, LiveOverview, LivePosition, LiveScript, LogFilter, RouteMode } from '../../lib/liveTrading'
 import { formatContract } from '../../lib/symbols'
 import { InlineError } from '../../components/ui'
 import { Chip, Money, Waiting } from '../desk/parts'
@@ -39,7 +40,7 @@ import './trade.css'
 
 const OVERVIEW_KEY = ['live-trading', 'overview']
 
-function ScriptRow({ s, ordersEnabled }: { s: LiveScript; ordersEnabled: boolean }) {
+function ScriptRow({ s, ordersEnabled, owed }: { s: LiveScript; ordersEnabled: boolean; owed: LivePosition | null }) {
   const qc = useQueryClient()
   const [mode, setMode] = useState<RouteMode>(s.mode)
   const [lotsText, setLotsText] = useState(String(s.lots))
@@ -122,6 +123,8 @@ function ScriptRow({ s, ordersEnabled }: { s: LiveScript; ordersEnabled: boolean
               Clear the stop
             </button>
           </>
+        ) : owed ? (
+          <span className="warn">No new entry until its exit of {formatContract(owed.symbol)} is done.</span>
         ) : s.updatedBy ? (
           <span className="dk-t3">
             Set by {s.updatedBy}
@@ -314,7 +317,7 @@ export function LiveTradingPage() {
                 </thead>
                 <tbody>
                   {o.scripts.map((s) => (
-                    <ScriptRow key={`${s.userId}|${s.strategyName}`} s={s} ordersEnabled={o.ordersEnabled} />
+                    <ScriptRow key={`${s.userId}|${s.strategyName}`} s={s} ordersEnabled={o.ordersEnabled} owed={exitOwed(s, o.positions)} />
                   ))}
                 </tbody>
               </table>
@@ -375,7 +378,15 @@ export function LiveTradingPage() {
                           {p.netPnl != null ? <Money value={p.netPnl} /> : <span className="dk-t3">—</span>}
                         </td>
                         <td>
-                          {p.status === 'Open' ? <Chip tone="warn">Open</Chip> : <span className="dk-t3">{p.exitReason ?? 'Closed'}</span>}
+                          {p.status !== 'Open' ? (
+                            <span className="dk-t3">{p.exitReason ?? 'Closed'}</span>
+                          ) : p.exitReason != null ? (
+                            <>
+                              <Chip tone="neg">Closing</Chip> <span className="dk-t3">{p.exitReason}</span>
+                            </>
+                          ) : (
+                            <Chip tone="warn">Open</Chip>
+                          )}
                         </td>
                       </tr>
                     )
@@ -510,7 +521,8 @@ export function LiveTradingPage() {
 
       <p className="dk-note tr-foot">
         Rules: {o.rules.price}; {o.rules.fillWaitSeconds} s to fill, then cancelled and tried again at a fresh price, {o.rules.attempts} tries in all. An
-        entry that does not fill is logged as missed; a missed exit alerts. No new entry after {o.rules.squareOffIst} IST, when every position closes (product{' '}
+        entry that does not fill is logged as missed. An exit that does not fill alerts and is tried again until the position is closed; its script
+        takes no new entry before that. No new entry after {o.rules.squareOffIst} IST, when every position closes (product{' '}
         {o.rules.product}: Upstox also squares off an intraday position near the close). A stale quote (over {o.rules.maxQuoteAgeSeconds} s), no sign-in or
         a refusal sends nothing: a log line and an alert. Broker and desk are matched every {o.rules.reconcileMinutes} min; a difference stops that script’s
         new orders until it is cleared here.

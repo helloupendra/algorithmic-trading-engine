@@ -143,6 +143,11 @@ export function lastId(events: LiveEvent[]): number | null {
   return events.length === 0 ? null : events[events.length - 1].id
 }
 
+/** The contract a script must finish selling before it takes a new entry, or null: an open position whose exit was asked for. */
+export function exitOwed(s: Pick<LiveScript, 'userId' | 'strategyName'>, positions: LivePosition[]): LivePosition | null {
+  return positions.find((p) => p.status === 'Open' && p.exitReason != null && p.userId === s.userId && p.strategyName === s.strategyName) ?? null
+}
+
 /** A line the owner must read: anything not plain info, and every miss, refusal, error and mismatch. */
 export function isProblem(e: LiveEvent): boolean {
   return e.severity !== 'info' || ['Problem', 'Reject', 'Error', 'Miss', 'Reconcile'].includes(e.kind)

@@ -13,7 +13,7 @@ public sealed class LiveTradingOptions
     /// <summary>How often the order is read while it is given that time.</summary>
     public int PollSeconds { get; set; } = 2;
 
-    /// <summary>Tries in all, each at a fresh price.</summary>
+    /// <summary>Tries in one round, each at a fresh price. An entry gets one round; an exit gets rounds until it is closed.</summary>
     public int Attempts { get; set; } = 3;
 
     /// <summary>When every routed position is closed, IST ("HH:mm"). No new entry after it.</summary>
@@ -76,7 +76,7 @@ public interface ILiveBrokerAccount
     /// <summary>The broker's price step for the contract, or null.</summary>
     Task<decimal?> TickSizeAsync(string symbol, CancellationToken cancellationToken);
 
-    /// <summary>Net units the broker account holds per desk symbol (only contracts the desk can name).</summary>
+    /// <summary>Net units the broker account holds per desk symbol. A contract the desk cannot name there is left out.</summary>
     Task<IReadOnlyDictionary<string, decimal>> NetPositionsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken);
 
     /// <summary>Cancels every desk order still open at the broker; returns how many.</summary>
