@@ -46,7 +46,9 @@ public sealed record LivePositionView(
     decimal? NetPnl,
     decimal? Charges,
     DateTime OpenedUtc,
-    DateTime? ClosedUtc);
+    DateTime? ClosedUtc,
+    decimal? SlTrigger,
+    int? SlQuantity);
 
 public sealed record LiveTotalsView(string Mode, int Trades, int Open, decimal NetPnl);
 
@@ -179,6 +181,7 @@ public sealed class LiveTradingDesk(
                 settings.SquareOffIst,
                 settings.MaxQuoteAgeSeconds,
                 settings.ReconcileMinutes,
+                slPercent = settings.BrokerSl ? settings.BrokerSlPercent : (decimal?)null,
                 product = upstox.CurrentValue.Orders.Product,
             });
     }
@@ -338,7 +341,7 @@ public sealed class LiveTradingDesk(
     private static LivePositionView View(LivePosition p) => new(
         p.Id, p.Mode, p.TradingDay, p.UserId, p.RunId, p.StrategyName, StrategyNames.Display(p.StrategyName), p.Symbol, p.LotSize,
         p.Quantity, p.BoughtQuantity, p.SoldQuantity, p.EntryPrice, p.ExitPrice, p.PaperEntryPrice, p.PaperExitPrice, p.Status,
-        p.ExitReason, p.NetPnl, p.Charges, p.OpenedUtc, p.ClosedUtc);
+        p.ExitReason, p.NetPnl, p.Charges, p.OpenedUtc, p.ClosedUtc, p.SlTrigger, p.SlQuantity);
 
     private static LiveEventView View(LiveTradeEvent e) => new(
         e.Id, e.AtUtc, e.Mode, e.Kind, e.Severity, e.UserId, e.RunId, e.StrategyName, StrategyNames.Display(e.StrategyName),

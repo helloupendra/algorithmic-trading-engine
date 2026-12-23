@@ -14,7 +14,7 @@ namespace AlgoTrading.Api.Services.LiveTrading;
 
 /// <summary>One thing for the router to do: a paper fill to mirror, or a position to close.</summary>
 /// <param name="PaperLots">The paper leg's lots (zero for a close the desk starts itself).</param>
-/// <param name="Origin">"signal", "square-off", "owner" or "retry" (an exit asked for earlier and not finished).</param>
+/// <param name="Origin">"signal", "square-off", "owner", "retry" (an exit asked for earlier and not finished), "sl" or "sl-off" (its SL order at the broker).</param>
 /// <param name="PositionId">For a close the desk starts: the live position to close.</param>
 public sealed record LiveIntent(
     long UserId,
@@ -77,10 +77,11 @@ public sealed record LiveIntent(
 /// <item>An order whose outcome is unknown is not sent again: the script stops until the owner clears it.
 /// Only the 15:10 square-off and the owner's "close all" still go, once, after asking Upstox what is held.</item>
 /// <item>Exits follow the live ledger, not the switch: a script switched off with a position open still closes it.</item>
+/// <item>After an entry an SL order rests at the broker, far under it, for when the desk is down; every exit takes it off first.</item>
 /// <item>No new entry after the 15:10 square-off, or while the kill switch is on. Exits always go.</item>
 /// </list>
 /// </remarks>
-public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
+public sealed partial class LiveOrderRouter : ILiveOrderSink, IDisposable
 {
     private readonly IServiceScopeFactory _scopes;
     private readonly ILiveMarket _market;
@@ -132,7 +133,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
     public int Pending => Volatile.Read(ref _pending);
 
     /// <summary>Contracts with an order out whose result is not in the ledger yet: broker and desk may differ in them for a moment.</summary>
-    public IReadOnlyCollection<string> ContractsAtWork() => _unsettled.Values.ToHashSet(StringComparer.Ordinal);
+    public IReadOnlyCollection<string> ContractsAtWork() => _unsettled.Values.Concat(_slWork.Values).ToHashSet(StringComparer.Ordinal);
 
     public void Booked(LiveBookedFill fill)
     {
@@ -212,6 +213,20 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
     public async Task ProcessAsync(LiveIntent intent, CancellationToken cancellationToken)
     {
+        if (intent.Origin is SlOrigin or SlOffOrigin)
+        {
+            try
+            {
+                await WorkSlAsync(intent, cancellationToken);
+            }
+            finally
+            {
+                _slWork.TryRemove(intent.PositionId!.Value, out _);
+            }
+
+            return;
+        }
+
         bool buy = intent.Side == "BUY";
         if (buy && intent.Origin == "signal")
         {
@@ -319,12 +334,9 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         }
 
         var result = await WorkAsync(intent, venue, "BUY", units, lotSize, tick, isExit: false, cancellationToken);
-        if (result.Filled > 0)
-        {
-            await AddToLedgerAsync(intent, mode, lotSize, result, cancellationToken);
-        }
-
+        long? held = result.Filled > 0 ? await AddToLedgerAsync(intent, mode, lotSize, result, cancellationToken) : null;
         _unsettled.TryRemove(intent.Key, out _);
+        if (held is { } positionId) await ProtectAsync(positionId, cancellationToken);
     }
 
     private async Task CloseAsync(LiveIntent intent, CancellationToken cancellationToken)
@@ -378,6 +390,18 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
     private async Task CloseOneAsync(LiveIntent intent, LivePosition position, int keep, CancellationToken cancellationToken)
     {
+        try
+        {
+            await CloseOneWithSlAsync(intent, position, keep, cancellationToken);
+        }
+        finally
+        {
+            _slWork.TryRemove(position.Id, out _);
+        }
+    }
+
+    private async Task CloseOneWithSlAsync(LiveIntent intent, LivePosition position, int keep, CancellationToken cancellationToken)
+    {
         var venue = _venues.For(position.Mode);
         string mode = venue.Mode;
         var now = _log.UtcNow;
@@ -418,6 +442,19 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         if (problem is null && mode == UpstoxVenue.ModeName && again && intent.Origin is "signal" or "retry"
             && SellInDoubt((await RouteAsync(intent.UserId, intent.StrategyName, cancellationToken))?.HaltReason, position.Symbol))
             problem = "The exit waits: what became of the last sell is not known. Check Upstox, then clear the stop on Trade → Live.";
+
+        // Its SL order may have sold it already: booked before the account is asked what is left.
+        if (problem is null && again && position.SlTag is not null && !SlExpired(position))
+        {
+            if (await ReadSlAsync(position, cancellationToken) is { Final: true } sl)
+            {
+                _slWork[position.Id] = position.Symbol;
+                await BookSlAsync(position, sl, cancellationToken);
+                if (await LeftAfterSlAsync(position.Id, exit, cancellationToken) is not { } left) return;
+                position = left;
+                units = position.Quantity - exit.Keep;
+            }
+        }
 
         // An exit that did not finish was alerted, so the owner may have closed it at Upstox by hand since.
         // Looked at before the quote: a stopped feed is a likely reason to close it by hand.
@@ -464,6 +501,27 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             return;
         }
 
+        // Never two sells for the same units: the SL order goes first, and only once that is certain is anything sold.
+        if (position.SlTag is not null)
+        {
+            if (!await TakeOffSlAsync(position, cancellationToken))
+            {
+                exit.Wait(now, BlockedGap);
+                const string waits = "The exit waits: the SL order at Upstox could not be cancelled for certain, and a sell beside it could open a short.";
+                if (exit.Says(waits, now))
+                {
+                    await ProblemAsync(intent, mode, waits + $" {units} units of {position.Symbol} are still held, with the SL order under them. The desk tries again until it is closed.",
+                        alert: true, quote, position.Id);
+                }
+
+                return;
+            }
+
+            if (await LeftAfterSlAsync(position.Id, exit, cancellationToken) is not { } left) return;
+            position = left;
+            units = Math.Min(units, position.Quantity - exit.Keep);
+        }
+
         if (again)
         {
             await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Exit, LiveTradeSeverity.Warn,
@@ -496,6 +554,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                     $"exit-done|{intent.Key}|{position.Id}", position.Symbol, position.RunId);
             }
 
+            if (exit.Keep > 0) await ProtectAsync(position.Id, cancellationToken);
             return;
         }
 
@@ -506,6 +565,17 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             WorkEnd.NoPrice => BlockedGap,
             _ => TimeSpan.Zero,      // not filled: the price moved, so the next round goes at once
         });
+
+        // It waits now, so it is covered again meanwhile.
+        if (result.End is WorkEnd.Refused or WorkEnd.NoPrice) await ProtectAsync(position.Id, cancellationToken);
+    }
+
+    /// <summary>The position after its SL order was booked, or null when nothing is left to sell; its exit is then done.</summary>
+    private async Task<LivePosition?> LeftAfterSlAsync(long positionId, OwedExit exit, CancellationToken cancellationToken)
+    {
+        if (await OpenPositionAsync(positionId, cancellationToken) is { } left && left.Quantity > exit.Keep) return left;
+        _exits.TryRemove(positionId, out _);
+        return null;
     }
 
     // ------------------------------------------------------------------ exits until closed
@@ -673,6 +743,22 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         {
             decimal? share = await ShareAtBrokerAsync(position, cancellationToken);
             if (share is null or > 0) continue;
+
+            // Its SL order must not stay behind: with nothing held it would open a short.
+            if (position.SlTag is not null)
+            {
+                try
+                {
+                    if (!await TakeOffSlAsync(position, cancellationToken)) continue;
+                }
+                finally
+                {
+                    _slWork.TryRemove(position.Id, out _);
+                }
+
+                await db.Entry(position).ReloadAsync(cancellationToken);
+                if (position.Status != "Open") continue;         // the SL order had sold it, and is booked
+            }
 
             position.Status = "Closed";
             position.Quantity = 0;
@@ -1069,7 +1155,8 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
     // ------------------------------------------------------------------ ledger
 
-    private async Task AddToLedgerAsync(LiveIntent intent, string mode, int lotSize, WorkResult result, CancellationToken cancellationToken)
+    /// <summary>Returns the position's id.</summary>
+    private async Task<long> AddToLedgerAsync(LiveIntent intent, string mode, int lotSize, WorkResult result, CancellationToken cancellationToken)
     {
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
@@ -1102,14 +1189,21 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         position.Orders += result.OrdersFilled;
         position.UpdatedUtc = now;
         await db.SaveChangesAsync(CancellationToken.None);
+        return position.Id;
     }
 
-    private async Task ReduceLedgerAsync(LiveIntent intent, long positionId, WorkResult result, CancellationToken cancellationToken)
+    /// <param name="slTag">The units were sold by this SL order: it is taken out of the ledger in the same save, and only once.</param>
+    private async Task ReduceLedgerAsync(LiveIntent intent, long positionId, WorkResult result, CancellationToken cancellationToken, string? slTag = null)
     {
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
         var position = await db.LivePositions.FirstAsync(x => x.Id == positionId, cancellationToken);
         var now = _log.UtcNow;
+        if (slTag is not null)
+        {
+            if (position.SlTag != slTag) return;                 // booked already ("Clear the stop" does not wait for the script's queue)
+            ClearSl(position);
+        }
 
         int sold = Math.Min(result.Filled, position.Quantity);
         decimal soldValue = (position.ExitPrice ?? 0m) * position.SoldQuantity + result.AveragePrice * sold;

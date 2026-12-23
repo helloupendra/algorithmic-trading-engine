@@ -64,8 +64,7 @@ public sealed class LiveTradingClock(
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // Let the API finish starting.
-        await Task.Delay(TimeSpan.FromSeconds(20), stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
+        await Task.Delay(StartDelay, stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
         while (!stoppingToken.IsCancellationRequested)
         {
             try
@@ -111,6 +110,7 @@ public sealed class LiveTradingClock(
         }
 
         _owedExits = await router.RetryExitsAsync(live: _startChecked, cancellationToken);
+        await router.WatchSlAsync(live: _startChecked, cancellationToken);
 
         if (time >= settings.DayEnd && _summarised != today)
         {
@@ -126,6 +126,9 @@ public sealed class LiveTradingClock(
     }
 
     private static readonly TimeOnly MarketOpen = new(9, 15);
+
+    /// <summary>Lets the API finish starting before the first tick.</summary>
+    public TimeSpan StartDelay { get; init; } = TimeSpan.FromSeconds(20);
 
     /// <summary>
     /// A script is Live but Upstox is not ready (no sign-in today, orders off):
@@ -276,7 +279,8 @@ public sealed class LiveTradingClock(
         {
             try
             {
-                account = await broker.ContractsAsync(held.Select(x => x.Symbol).Union(atWork, StringComparer.Ordinal).ToList(), cancellationToken);
+                account = await broker.ContractsAsync(held.Select(x => x.Symbol).Union(atWork, StringComparer.Ordinal).ToList(),
+                    held.Where(x => x.Status == "Open" && x.SlTag is not null).Select(x => x.SlTag!).ToHashSet(StringComparer.Ordinal), cancellationToken);
                 unread = held.Where(x => x.TradingDay == today && x.Status == "Open").Select(x => x.Symbol)
                     .FirstOrDefault(s => account.All(c => c.Name != s)) is { } missing ? $"Upstox's contract list does not have {missing}." : null;
             }
@@ -418,7 +422,10 @@ public sealed class LiveTradingClock(
 
         try
         {
-            int cancelled = await broker.CancelOpenDeskOrdersAsync(cancellationToken);
+            // The SL orders in the ledger stay: they are what held the positions while the desk was down.
+            var keep = await db.LivePositions.AsNoTracking().Where(x => x.Mode == UpstoxVenue.ModeName && x.Status == "Open" && x.SlTag != null)
+                .Select(x => x.SlTag!).ToListAsync(cancellationToken);
+            int cancelled = await broker.CancelOpenDeskOrdersAsync(keep.ToHashSet(StringComparer.Ordinal), cancellationToken);
             if (cancelled > 0)
             {
                 await log.WriteAsync(new LiveTradeEvent

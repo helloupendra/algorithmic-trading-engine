@@ -19,14 +19,30 @@ public sealed class ShadowVenue(ILiveMarket market, TimeProvider time) : ILiveVe
 
     public async Task<VenueOrder> PlaceAsync(string symbol, string side, int lots, int quantity, decimal limit, CancellationToken cancellationToken)
     {
-        string tag = "shadow-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
+        string tag = NewTag();
         var quote = await market.QuoteAsync(symbol, cancellationToken);
         lock (_filledAtPlace) _filledAtPlace[tag] = quote is not null && LivePricing.Crosses(side, limit, quote);
         return new VenueOrder(tag, [], symbol, side, quantity, limit);
     }
 
+    public VenueOrder PrepareSl(string symbol, int quantity, decimal trigger, decimal limit) =>
+        new(NewTag(), [], symbol, "SELL", quantity, limit, trigger);
+
+    public Task<VenueOrder> PlaceSlAsync(VenueOrder sl, int lots, CancellationToken cancellationToken) => Task.FromResult(sl);
+
     public async Task<VenueState> ReadAsync(VenueOrder order, CancellationToken cancellationToken)
     {
+        if (order.Trigger is { } trigger)
+        {
+            // Nothing is kept for an SL order, so a restart loses none: it would have gone off when the quote says so.
+            var now = await market.QuoteAsync(order.Symbol, cancellationToken);
+            if (now is null || (now.Ltp ?? now.Bid) is not { } last || last > trigger)
+                return new VenueState(0, null, Final: false, Rejected: false, "trigger pending (shadow)");
+            if (!LivePricing.Crosses("SELL", order.Limit, now))
+                return new VenueState(0, null, Final: false, Rejected: false, "open (shadow)", Triggered: true);
+            return Filled(order with { Limit = Math.Max(order.Limit, now.Bid is > 0 ? now.Bid.Value : last) }, "would sell: the trigger was reached");
+        }
+
         // A filled order is final: the router reads it no more, so its entry goes.
         bool atPlace;
         lock (_filledAtPlace) atPlace = _filledAtPlace.TryGetValue(order.Tag, out bool f) && f && _filledAtPlace.Remove(order.Tag);
@@ -50,6 +66,8 @@ public sealed class ShadowVenue(ILiveMarket market, TimeProvider time) : ILiveVe
             ? Filled(order, "filled before the cancel")
             : new VenueState(0, null, Final: true, Rejected: false, "cancelled (shadow)"));
     }
+
+    private static string NewTag() => "shadow-" + Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant();
 
     private static VenueState Filled(VenueOrder order, string why) =>
         new(order.Quantity, order.Limit, Final: true, Rejected: false, "complete (shadow)", why);

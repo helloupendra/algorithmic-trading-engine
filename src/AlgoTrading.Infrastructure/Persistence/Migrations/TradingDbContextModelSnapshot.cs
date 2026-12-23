@@ -3855,6 +3855,28 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.Property<long>("RunId")
                         .HasColumnType("bigint");
 
+                    b.Property<decimal?>("SlLimit")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
+                    b.Property<string>("SlOrderId")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)");
+
+                    b.Property<int?>("SlQuantity")
+                        .HasColumnType("integer");
+
+                    b.Property<DateTime?>("SlSentUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("SlTag")
+                        .HasMaxLength(40)
+                        .HasColumnType("character varying(40)");
+
+                    b.Property<decimal?>("SlTrigger")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("numeric(18,4)");
+
                     b.Property<int>("SoldQuantity")
                         .HasColumnType("integer");
 

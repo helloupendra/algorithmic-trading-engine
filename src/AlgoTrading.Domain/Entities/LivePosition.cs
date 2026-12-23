@@ -52,6 +52,21 @@ public class LivePosition
     /// <summary>Why it was closed. On an open position: the exit that was asked for and is not finished.</summary>
     public string? ExitReason { get; set; }
 
+    /// <summary>The desk's tag on the SL order at the broker; null when there is none. Written before the order is sent.</summary>
+    public string? SlTag { get; set; }
+
+    /// <summary>The broker's id(s) of that order; null when its answer was lost (it is then found by its tag).</summary>
+    public string? SlOrderId { get; set; }
+
+    public decimal? SlTrigger { get; set; }
+
+    public decimal? SlLimit { get; set; }
+
+    /// <summary>Units that order sells.</summary>
+    public int? SlQuantity { get; set; }
+
+    public DateTime? SlSentUtc { get; set; }
+
     public decimal? GrossPnl { get; set; }
 
     public decimal? Charges { get; set; }

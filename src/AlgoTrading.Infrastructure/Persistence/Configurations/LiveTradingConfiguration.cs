@@ -61,6 +61,10 @@ public class LivePositionConfiguration : IEntityTypeConfiguration<LivePosition>
         builder.Property(x => x.Symbol).IsRequired().HasMaxLength(64);
         builder.Property(x => x.Status).IsRequired().HasMaxLength(16);
         builder.Property(x => x.ExitReason).HasMaxLength(200);
+        builder.Property(x => x.SlTag).HasMaxLength(40);
+        builder.Property(x => x.SlOrderId).HasMaxLength(200);
+        builder.Property(x => x.SlTrigger).HasPrecision(18, 4);
+        builder.Property(x => x.SlLimit).HasPrecision(18, 4);
         builder.Property(x => x.EntryPrice).HasPrecision(18, 4);
         builder.Property(x => x.ExitPrice).HasPrecision(18, 4);
         builder.Property(x => x.PaperEntryPrice).HasPrecision(18, 4);

@@ -33,7 +33,7 @@ Every Upstox fact below comes from Upstox's API documentation, read on
 | Strategy orders routed to Upstox, per script: Off, Shadow or Live | **Built** (part 3), Trade → Live. The provider descriptor still says `Orders = false`: no provider binding routes orders here, only Trade → Live. |
 | The live log: every signal, try, fill, miss, refusal and owner action; CSV/JSON download | **Built** (part 3) |
 | 15:10 square-off, day-end line, broker/desk match every 2 minutes | **Built** (part 3) |
-| A broker-side stop-loss order | Not built. The strategy's own stops close the position, as on paper. Open before going live. |
+| An SL order at Upstox under every live position | **Built** (part 3, 23 Dec 2026), on by default. Not yet tried against the real Upstox API. |
 
 ## Setting it up
 
@@ -153,17 +153,21 @@ any method other than GET. It also fails if any file in the folder other than
 
 * **Switched off by default.** With `Orders.Enabled` false nothing is sent:
   the client stops before it reads a token or the instrument list.
-* **Limit orders only**, at a price above zero on the contract's tick. A test
-  fails if the client's source names `MARKET`, `SL` or `SL-M`. Upstox refuses
-  market orders from an API app anyway (`UDAPI1158`).
+* **Limit orders only**, at a price above zero on the contract's tick: plain
+  (`LIMIT`) or stop-loss limit (`SL`). A test fails if the client's source names
+  `MARKET` or `SL-M`. Upstox refuses market orders from an API app anyway
+  (`UDAPI1158`), and NSE and BSE take no `SL-M` in options.
+* **An SL order is a SELL** with its limit under its trigger, both on the tick.
+  It never takes the day's last 10 orders: those are for exits.
 * **Index options only**: NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, SENSEX and
   BANKEX calls and puts. Never a future, never a stock.
 * **Whole lots, 1 to `MaxLots`** (default 2), and never above the exchange's
   freeze quantity. Upstox takes the quantity in units, so 2 NIFTY lots go as
   130.
-* **A SELL only closes a long.** Before a sell the client reads the account's
-  positions and refuses to sell more than it holds in that contract. The owner
-  buys options and never sells them short.
+* **A SELL only closes a long.** Before a sell the client reads the order book
+  and the account's positions, and refuses to sell more than the account holds
+  in that contract less what its open SELL orders (an SL order too) would sell.
+  The owner buys options and never sells them short.
 * **At most `MaxOrdersPerDay`** (default 40) in an IST day, counted before
   each order is sent. The count lives in memory, so a restart starts it again.
 * **Never retried.** If the request leaves and no answer comes back, the order
@@ -308,6 +312,45 @@ The owner's design of 22 Dec 2026, built the same day. The code is
 The lots come from the route, not from paper: paper may trade 2 lots while the
 broker gets 1.
 
+### The SL order at Upstox
+
+Right after an entry fills, an SL order for the same units goes to Upstox: a
+stop-loss limit SELL, triggered **50% under the entry**, its limit 20% under the
+trigger (bought at 120: trigger 60, limit 48). It is there for when the desk,
+its server or its line is down. It is far away on purpose, so the script's own
+exits come first: in the 60 days to 23 Dec 2026 no paper exit of a routed script
+was more than 38% under its entry.
+
+* **What it is not.** It is a limit order: when the price falls past the limit
+  at once, it does not fill, and with the desk down nobody sells. It does not
+  follow a strategy's trailing stop. The kill switch and every exit rule work as
+  before.
+* **Never sold twice.** Every exit cancels the SL order first and sells only when
+  Upstox confirms the cancel; what the SL order sold until then is booked and
+  taken off. A cancel that is not confirmed makes the exit wait (alert, again
+  every 10 s), with the SL order still under the position. An exit therefore
+  takes a little longer. The order client's own check (above) stands behind this.
+* **After a part close or an added entry** it is replaced by one for the new
+  units and the new average price. An exit that must wait (refused, no price) gets one again
+  meanwhile.
+* **Looked at at every tick of the clock** (15 s, or 5 s while an exit is owed):
+  * it sold: booked, logged and alerted; paper goes on by its own rules;
+  * it was triggered and did not fill: cancelled, and the desk sells at the bid
+    like any owed exit, round after round;
+  * it is missing, or Upstox cancelled or refused it: alerted, placed again after 1 minute and then every
+    5 minutes, 5 times at most;
+  * Upstox holds fewer units than it would sell, two looks in a row (closed by
+    hand): cancelled, because it would open a short.
+* **Its answer was lost**: its tag is in the ledger before it is sent, so it is
+  looked for and never sent beside itself. No exit goes while it may still turn
+  up; when Upstox does not know the tag after 1 minute it was never taken.
+* **A restart** keeps it: the start cancels the desk's leftover orders except the
+  SL orders in the ledger, and the match does not report those.
+* **None is placed** after 15:10, or when the price is already at its level
+  (alerted). It is good for the day only.
+* **In shadow** nothing is sent: the log says where it would be, and it "would
+  have sold" when the quote reaches it. What happened between two looks is not seen.
+
 ### An exit is owed until it is closed
 
 An exit whose three tries fail is not left for 15:10. The clock looks at the
@@ -353,7 +396,8 @@ market is.
   the live ledger, also when the ledger is empty: see *The match*.
 * **On restart** the queue in memory is lost, the ledger is not: exits still
   find their positions. At start, if any script is Live and Upstox is ready,
-  the desk cancels its own orders (`ofno-` tags) still open at Upstox. Nothing
+  the desk cancels its own orders (`ofno-` tags) still open at Upstox, except the
+  SL orders of open positions. Nothing
   is sent blind: an order in flight at the restart shows up in the match.
 * **The kill switch** stops every run, closes its paper positions **and every
   open position in the live record**, whether or not its paper close went
@@ -384,7 +428,7 @@ tag, so what the desk traded is told from what the owner traded by hand.
 | --- | --- |
 | Upstox holds less than the desk | error, alert, the contract's scripts are stopped for new orders |
 | Upstox holds more, bought by a desk order the ledger does not have (an unknown outcome that did fill, a crash at the wrong moment) | the same. The script is found by the order's tag in the log; when it is not there, every Live script stops. No script sells these units: close them by hand |
-| A desk order is still open at Upstox and no script is working it | the same; a sell of that contract is not sent beside it |
+| A desk order is still open at Upstox and no script is working it (an SL order in the ledger is not one) | the same; a sell of that contract is not sent beside it |
 | Units or contracts traded by hand | one info line a day; nothing is stopped, and exits sell only the desk's own units |
 
 * **Two looks in a row** must show the same difference, the second at the clock's
@@ -400,7 +444,7 @@ tag, so what the desk traded is told from what the owner traded by hand.
 
 Table `live_trade_events`: one line per step, never deleted. Kinds: Signal,
 OrderSent (in shadow, "would send"), Attempt, Fill, Cancel, Miss, Reject,
-Error, Exit, TradeClosed (gross, charges, net, paper on the same units,
+Error, Exit, SL (the SL order placed), TradeClosed (gross, charges, net, paper on the same units,
 slippage), Problem, OwnerAction, Reconcile, DayEnd. Lines carry the bid, ask
 and last price at the time where known (a Signal line the index too), the try
 number, the order id and the tag. Text is cleaned before it is written: anything shaped like a
@@ -417,7 +461,8 @@ an account that cannot be read, a position open at day end.
 
 Tables: `live_routes` (one row per account + strategy), `live_positions` (the
 ledger, per mode), `live_trade_events` (the log). Migration
-`20261222155553_LiveTrading` only adds them.
+`20261222155553_LiveTrading` only adds them; `20261223113000_LiveSlOrder` adds
+the SL order's columns to `live_positions`.
 
 ### Routes
 
@@ -445,14 +490,19 @@ All admin only.
 | `SquareOffIst` | `15:10` | the square-off, and no new entry after it |
 | `DayEndIst` | `15:40` | the day's summary line |
 | `ReconcileMinutes` | `2` | how often the account is matched with the desk |
+| `BrokerSl` | `true` | the SL order at Upstox under every position |
+| `BrokerSlPercent` | `50` | how far under the entry it is triggered |
+| `BrokerSlGapPercent` | `20` | how far its limit is under its trigger |
 | `MaxQuoteAgeSeconds` | `15` | an older quote sends nothing |
 | `AlertsInShadow` | `true` | shadow problems alert too, marked SHADOW |
 
 ### Decided on 22 Dec, and open before live
 
-* **No broker-side stop-loss order** is placed. The strategy's own stops close
-  the position as on paper, through the exit path above. A protective SL at
-  Upstox is open before going live.
+* **The SL order at Upstox** was open on 22 Dec and decided on 23 Dec: every live
+  entry gets one (see *The SL order at Upstox*). Open before live: one small real
+  order with its SL order, watched by the owner, because Upstox does not document
+  how an SL order reads once it is triggered, whether a second SELL needs margin,
+  or what its own square-off does to an open one.
 * **The strategy's own day stop** (−₹4,000 per run) stays as on paper. The
   owner's design has no daily loss cap of its own; the owner presses the kill
   switch.
