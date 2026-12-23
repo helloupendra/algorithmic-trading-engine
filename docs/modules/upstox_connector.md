@@ -291,9 +291,16 @@ The owner's design of 22 Dec 2026, built the same day. The code is
    filled after three tries is an **EXIT MISSED** error and an alert: close it
    at Upstox, or the 15:10 square-off tries again.
 6. **A refusal** (by the desk's guard or by Upstox) is logged and alerted and
-   never sent again. **An unknown outcome** (no answer) is never retried: the
-   script is **stopped** for new orders until the owner clears it on the page;
-   its exits still go. A cancel that cannot be confirmed stops the script too.
+   never sent again. **An unknown outcome** is no answer, a server error (any
+   HTTP 5xx, or a timeout) or an answer that cannot be read: the order may be at
+   the exchange. It is looked up by its tag for a few seconds. Found, it is
+   worked like any other. Not found, it is never sent again: the script is
+   **stopped** for new orders until the owner clears it on the page, with an
+   alert; its exits still go.
+   **A cancel** is sent even when the order cannot be read, and again until
+   Upstox takes it. One that cannot be confirmed stops the script too, with an
+   alert; what is known to have filled goes in the ledger. Any other failure
+   while an order is worked does the same.
 7. **One order at a time per script.** Scripts run side by side.
 8. **A part close on paper** sells the same share of the live position, in
    whole lots. A paper SELL that would open a short is never sent.

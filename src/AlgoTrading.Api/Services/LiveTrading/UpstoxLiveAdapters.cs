@@ -10,13 +10,26 @@ namespace AlgoTrading.Api.Services.LiveTrading;
 /// options only, a SELL only closes a long, never retried, a tag on each order).
 /// </summary>
 /// <remarks>
-/// A placement whose answer was lost is looked up by its tag once. Found, it is
-/// tracked like any other; not found, the outcome stays unknown and the router
-/// stops the script. It is never placed again.
+/// A placement whose answer was lost, or does not say what became of it, is
+/// looked up by its tag for a few seconds. Found, it is tracked like any other;
+/// not found, the outcome stays unknown and the router stops the script. It is
+/// never placed again.
 /// </remarks>
 public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) : ILiveVenue
 {
     public const string ModeName = "LIVE";
+
+    /// <summary>How many times an order with no clear answer is looked up by its tag.</summary>
+    private const int TagLooks = 5;
+
+    /// <summary>How many times an order is read back after its cancel.</summary>
+    private const int CancelLooks = 5;
+
+    /// <summary>Between two looks.</summary>
+    private static readonly TimeSpan Gap = TimeSpan.FromSeconds(1);
+
+    /// <summary>No new look after this, so slow answers cannot hold the script's queue for minutes.</summary>
+    private static readonly TimeSpan SettleLimit = TimeSpan.FromSeconds(20);
 
     public string Mode => ModeName;
 
@@ -35,20 +48,11 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
         }
         catch (UpstoxOrderUnknownException ex)
         {
-            IReadOnlyList<UpstoxOrder> found = [];
-            try
-            {
-                found = await client.FindByTagAsync(ex.Tag, cancellationToken);
-            }
-            catch (UpstoxApiException)
-            {
-                // Still unknown: the lookup failed too.
-            }
+            var ids = await FindIdsAsync(client, ex.Tag, cancellationToken);
+            if (ids.Count == 0)
+                throw new LiveOrderUnknownException($"{ex.Message} The tag was looked up {TagLooks} times and not found.", ex.Tag);
 
-            if (found.Count == 0)
-                throw new LiveOrderUnknownException($"{ex.Message} The tag was looked up and not found yet.", ex.Tag);
-
-            return new VenueOrder(ex.Tag, found.Select(o => o.OrderId).Where(id => id.Length > 0).ToList(), symbol, side, quantity, limit);
+            return new VenueOrder(ex.Tag, ids, symbol, side, quantity, limit);
         }
         catch (UpstoxApiException ex)
         {
@@ -56,45 +60,101 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
         }
     }
 
+    /// <summary>
+    /// The order ids behind a tag, or none. An order can take a moment to show
+    /// in the history, so it is looked up a few times before it counts as not found.
+    /// </summary>
+    private async Task<IReadOnlyList<string>> FindIdsAsync(UpstoxOrderClient client, string tag, CancellationToken cancellationToken)
+    {
+        long started = time.GetTimestamp();
+        for (int look = 1; look <= TagLooks; look++)
+        {
+            if (look > 1) await Task.Delay(Gap, time, cancellationToken);
+            try
+            {
+                var ids = Ids(await client.FindByTagAsync(tag, cancellationToken));
+                if (ids.Count > 0) return ids;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Still unknown: the lookup failed too. Without a sign-in no later one can work.
+                if (ex is UpstoxApiException { IsAuthFailure: true }) break;
+            }
+
+            if (time.GetElapsedTime(started) > SettleLimit) break;
+        }
+
+        return [];
+    }
+
     public async Task<VenueState> ReadAsync(VenueOrder order, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<UpstoxOrderClient>();
-        return await ReadWithAsync(client, order, cancellationToken);
+        return (await ReadWithAsync(client, order, cancellationToken)).State;
     }
 
+    /// <summary>
+    /// Cancels what is left and reads it back. A read or a cancel that fails
+    /// never ends this early: the cancel is still sent, sent again until Upstox
+    /// takes it, and the order comes back as not final when it could not be
+    /// confirmed, so the router stops the script and says so.
+    /// </summary>
     public async Task<VenueState> CancelAsync(VenueOrder order, CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
         var client = scope.ServiceProvider.GetRequiredService<UpstoxOrderClient>();
 
-        var state = await ReadWithAsync(client, order, cancellationToken);
-        if (state.Final) return state;
+        var state = new VenueState(0, null, Final: false, Rejected: false, "not read");
+        var ids = order.OrderIds;
+        var accepted = new HashSet<string>(StringComparer.Ordinal);
+        string? readError = null;
+        bool tried = false;
+        long started = time.GetTimestamp();
 
-        foreach (var id in order.OrderIds)
+        // Read, cancel, then read back until it is final, a few seconds at most.
+        for (int look = 0; look <= CancelLooks; look++)
         {
+            if (look > 0) await Task.Delay(Gap, time, cancellationToken);
             try
             {
-                await client.CancelAsync(id, cancellationToken);
+                var read = await ReadWithAsync(client, order, cancellationToken);
+                readError = null;
+                state = read.State;
+                if (ids.Count == 0) ids = read.Ids;
+                if (state.Final) return state;
             }
-            catch (UpstoxApiException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
-                // Read back below: it may have filled or been cancelled already.
+                readError = ex.Message;
+            }
+
+            // The time limit counts only once a cancel went out: a slow first read must not leave the order open.
+            if (look == CancelLooks || (tried && time.GetElapsedTime(started) > SettleLimit)) break;
+
+            foreach (var id in ids)
+            {
+                if (accepted.Contains(id)) continue;
+                tried = true;
+                try
+                {
+                    await client.CancelAsync(id, cancellationToken);
+                    accepted.Add(id);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    // Read back next: it may have filled or been cancelled already. If not, it is sent again.
+                }
             }
         }
 
-        // Read back until it is final, a few seconds at most.
-        for (int i = 0; i < 5; i++)
-        {
-            await Task.Delay(TimeSpan.FromSeconds(1), time, cancellationToken);
-            state = await ReadWithAsync(client, order, cancellationToken);
-            if (state.Final) return state;
-        }
-
-        return state;
+        return readError is null ? state : state with { Status = $"{state.Status}, and it could not be read back: {readError}" };
     }
 
-    private static async Task<VenueState> ReadWithAsync(UpstoxOrderClient client, VenueOrder order, CancellationToken cancellationToken)
+    private static IReadOnlyList<string> Ids(IReadOnlyList<UpstoxOrder> orders) =>
+        orders.Select(o => o.OrderId).Where(id => id.Length > 0).ToList();
+
+    private static async Task<(VenueState State, IReadOnlyList<string> Ids)> ReadWithAsync(UpstoxOrderClient client, VenueOrder order, CancellationToken cancellationToken)
     {
         IReadOnlyList<UpstoxOrder> orders;
         if (order.OrderIds.Count > 0)
@@ -111,16 +171,17 @@ public sealed class UpstoxVenue(IServiceScopeFactory scopes, TimeProvider time) 
             orders = await client.FindByTagAsync(order.Tag, cancellationToken);
         }
 
-        if (orders.Count == 0) return new VenueState(0, null, Final: false, Rejected: false, "not found yet");
+        if (orders.Count == 0) return (new VenueState(0, null, Final: false, Rejected: false, "not found yet"), []);
 
         decimal filled = orders.Sum(o => o.FilledQuantity ?? (o.Status == "complete" ? o.Quantity : 0));
         decimal value = orders.Sum(o => (o.FilledQuantity ?? (o.Status == "complete" ? o.Quantity : 0)) * (o.AveragePrice ?? 0));
         decimal? average = filled > 0 && value > 0 ? Math.Round(value / filled, 4) : null;
-        bool final = orders.All(o => o.IsFinal);
+        // Final only when every part of it was read: one Upstox did not return may still be open.
+        bool final = orders.Count >= order.OrderIds.Count && orders.All(o => o.IsFinal);
         bool rejected = orders.Any(o => o.Status == "rejected");
         string status = string.Join(", ", orders.Select(o => o.Status).Distinct());
         string? message = orders.Select(o => o.StatusMessage).FirstOrDefault(m => !string.IsNullOrWhiteSpace(m));
-        return new VenueState((int)filled, average, final, rejected, status, message);
+        return (new VenueState((int)filled, average, final, rejected, status, message), Ids(orders));
     }
 }
 

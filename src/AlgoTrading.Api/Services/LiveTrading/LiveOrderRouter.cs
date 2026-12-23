@@ -170,8 +170,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                 catch (Exception ex)
                 {
                     _logger.LogError(ex, "Live router: {Strategy} {Side} {Symbol} failed.", intent.StrategyName, intent.Side, intent.Symbol);
-                    await _log.WriteAsync(Line(intent, string.Empty, LiveTradeEventKinds.Error, LiveTradeSeverity.Error,
-                        $"The router failed on this {intent.Side}: {ex.GetType().Name}: {ex.Message}"));
+                    await FailedAsync(intent, ex);
                 }
                 finally
                 {
@@ -508,7 +507,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
             if (!state.Final)
             {
-                state = await venue.CancelAsync(order, cancellationToken);
+                state = await CancelledAsync(venue, order, state, cancellationToken);
                 if (!state.Final)
                 {
                     if (state.FilledQuantity > 0)
@@ -520,10 +519,12 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
                     await HaltAsync(intent, mode, $"a cancel could not be confirmed (tag {order.Tag})", cancellationToken);
                     await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Error, LiveTradeSeverity.Error,
-                        $"The cancel could not be confirmed ({state.Status}). Nothing more is sent; this script is stopped until it is cleared.",
+                        $"The cancel could not be confirmed ({state.Status}); {state.FilledQuantity} of {remaining} units are known to have filled. "
+                        + "Nothing more is sent; this script is stopped until it is cleared.",
                         attempt: attempt, tag: order.Tag, positionId: positionId));
                     await _log.AlertAsync(mode, error: true, $"{Script(intent)}: cancel not confirmed",
-                        $"{side} {intent.Symbol}, tag {order.Tag}, status {state.Status}. Check Upstox.", $"cancel|{intent.Key}", intent.Symbol, intent.RunId);
+                        $"{side} {intent.Symbol}, tag {order.Tag}, status {state.Status}. The order may still be open: check the order book at Upstox. The script is stopped.",
+                        $"cancel|{intent.Key}", intent.Symbol, intent.RunId);
                     exhausted = false;
                     break;
                 }
@@ -605,6 +606,61 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         }
 
         return new WorkResult(filled, filled > 0 ? Math.Round(value / filled, 4) : 0m, ordersFilled, tries, missed);
+    }
+
+    /// <summary>
+    /// The order after its cancel. A cancel that fails is an order that may still
+    /// be open, never an end to the work: it comes back as not final, with what
+    /// was last known to have filled.
+    /// </summary>
+    private async Task<VenueState> CancelledAsync(ILiveVenue venue, VenueOrder order, VenueState last, CancellationToken cancellationToken)
+    {
+        VenueState state;
+        try
+        {
+            state = await venue.CancelAsync(order, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Live router: the cancel of {Tag} failed.", order.Tag);
+            return last with { Final = false, Status = $"{last.Status}, and the cancel failed: {ex.Message}" };
+        }
+
+        return !state.Final && state.FilledQuantity < last.FilledQuantity
+            ? state with { FilledQuantity = last.FilledQuantity, AveragePrice = last.AveragePrice }
+            : state;
+    }
+
+    /// <summary>
+    /// Something no rule expected went wrong while an order was being worked, so
+    /// what the broker holds is not known. Said aloud, and a live script takes no
+    /// new order until the owner has looked. Each step stands alone: the same
+    /// fault (a database that is down) may stop any of them.
+    /// </summary>
+    private async Task FailedAsync(LiveIntent intent, Exception failure)
+    {
+        // Live until the route says otherwise: when it cannot be read, the louder answer is the safe one.
+        string mode = UpstoxVenue.ModeName;
+        bool routed = true;
+        try
+        {
+            var route = await RouteAsync(intent.UserId, intent.StrategyName, CancellationToken.None);
+            routed = route is not null;
+            if (route?.Mode == LiveRouteModes.Shadow) mode = ShadowVenue.ModeName;
+            if (route?.Mode == LiveRouteModes.Live)
+                await HaltAsync(intent, mode, $"the desk failed while working an order ({failure.GetType().Name})", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Live router: {Strategy} could not be stopped after a failure.", intent.StrategyName);
+        }
+
+        await _log.WriteAsync(Line(intent, routed ? mode : string.Empty, LiveTradeEventKinds.Error, LiveTradeSeverity.Error,
+            $"The router failed on this {intent.Side}: {failure.GetType().Name}: {failure.Message}"));
+        if (!routed) return;   // a script on paper only: nothing of it is at the broker
+        await _log.AlertAsync(mode, error: true, $"{Script(intent)}: the desk failed on an order",
+            $"{intent.Side} {intent.Symbol}: {failure.GetType().Name}. Check the positions and the order book at Upstox against Trade → Live.",
+            $"failed|{intent.Key}|{intent.Symbol}", intent.Symbol, intent.RunId);
     }
 
     // ------------------------------------------------------------------ ledger
