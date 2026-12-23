@@ -168,7 +168,7 @@ public sealed class LiveTradingDesk(
             await broker.WhyNotReadyAsync(cancellationToken),
             await market.KillSwitchOnAsync(cancellationToken),
             "The kill switch stops every run and closes its paper positions; each paper close sends the live exit too, "
-            + "at the bid with the same three tries. No new entry goes while it is on, and an entry order resting at the broker "
+            + "at the bid, tried again until it is closed. No new entry goes while it is on, and an entry order resting at the broker "
             + "is cancelled at once. It is written in this log with who pulled it. \"Close all\" on this page closes the routed "
             + "positions without stopping the runs.",
             new
@@ -237,6 +237,7 @@ public sealed class LiveTradingDesk(
         route.UpdatedUtc = log.UtcNow;
         route.UpdatedBy = Trim(by, 100);
         await db.SaveChangesAsync(cancellationToken);
+        var gone = await router.CloseGoneAsync(userId, strategy, cancellationToken);
 
         await log.WriteAsync(new LiveTradeEvent
         {
@@ -244,7 +245,8 @@ public sealed class LiveTradingDesk(
             Severity = LiveTradeSeverity.Warn,
             UserId = userId,
             StrategyName = strategy,
-            Message = $"{StrategyNames.Display(strategy)}: the stop was cleared by {by} (it was: {was}). New orders go again.",
+            Message = $"{StrategyNames.Display(strategy)}: the stop was cleared by {by} (it was: {was}). New orders go again."
+                + (gone.Count > 0 ? $" Upstox no longer shows {string.Join(", ", gone)}: closed in the desk's record, with no P&L (see Upstox for the price)." : string.Empty),
         }, cancellationToken);
         return true;
     }

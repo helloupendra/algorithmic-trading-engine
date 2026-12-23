@@ -81,7 +81,8 @@ function KillSwitchPanel() {
               <>
                 Pulling this stops every strategy <b>and squares off every open position</b> in every account at the
                 last mark. It is announced to Telegram. Scripts routed to the broker on Trade → Live send no new entry, an
-                entry order resting at the broker is cancelled at once, and each open position is sold at the bid, three tries.
+                entry order resting at the broker is cancelled at once, and each open position is sold at the bid, tried
+                again until it is closed.
               </>
             )}
           </p>

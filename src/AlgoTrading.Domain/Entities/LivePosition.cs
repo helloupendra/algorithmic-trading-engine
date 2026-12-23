@@ -49,6 +49,7 @@ public class LivePosition
     /// <summary>"Open" or "Closed".</summary>
     public string Status { get; set; } = "Open";
 
+    /// <summary>Why it was closed. On an open position: the exit that was asked for and is not finished.</summary>
     public string? ExitReason { get; set; }
 
     public decimal? GrossPnl { get; set; }

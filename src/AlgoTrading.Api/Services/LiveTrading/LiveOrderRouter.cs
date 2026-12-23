@@ -14,7 +14,7 @@ namespace AlgoTrading.Api.Services.LiveTrading;
 
 /// <summary>One thing for the router to do: a paper fill to mirror, or a position to close.</summary>
 /// <param name="PaperLots">The paper leg's lots (zero for a close the desk starts itself).</param>
-/// <param name="Origin">"signal", "square-off" or "owner".</param>
+/// <param name="Origin">"signal", "square-off", "owner" or "retry" (an exit asked for earlier and not finished).</param>
 /// <param name="PositionId">For a close the desk starts: the live position to close.</param>
 public sealed record LiveIntent(
     long UserId,
@@ -70,9 +70,12 @@ public sealed record LiveIntent(
 /// <item>A limit at the touch: a BUY at the ask, a SELL at the bid.</item>
 /// <item>Given 10 s to fill, then cancelled and tried again at a fresh price, three tries in all.
 /// An entry that fills in part keeps what filled; an exit keeps selling the rest.</item>
+/// <item>An exit is owed until the position is closed: when its tries fail it goes again, round after
+/// round (<see cref="RetryExitsAsync"/>), and the script takes no new entry before that.</item>
 /// <item>One order at a time per script; scripts run side by side.</item>
 /// <item>When something is wrong (no sign-in, a stale feed, a refusal) no order is sent: a log line and an alert.</item>
-/// <item>An order whose outcome is unknown is never sent again: the script stops until the owner clears it.</item>
+/// <item>An order whose outcome is unknown is not sent again: the script stops until the owner clears it.
+/// Only the 15:10 square-off and the owner's "close all" still go, once, after asking Upstox what is held.</item>
 /// <item>Exits follow the live ledger, not the switch: a script switched off with a position open still closes it.</item>
 /// <item>No new entry after the 15:10 square-off, or while the kill switch is on. Exits always go.</item>
 /// </list>
@@ -88,6 +91,18 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
     private readonly ILogger<LiveOrderRouter> _logger;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
     private readonly ConcurrentDictionary<string, Channel<LiveIntent>> _queues = new(StringComparer.Ordinal);
+
+    /// <summary>Intents taken and not finished, per script.</summary>
+    private readonly ConcurrentDictionary<string, int> _busy = new(StringComparer.Ordinal);
+
+    /// <summary>Exits asked for and not finished, by live position.</summary>
+    private readonly ConcurrentDictionary<long, OwedExit> _exits = new();
+
+    /// <summary>Scripts with an order out whose result is not in the ledger yet.</summary>
+    private readonly ConcurrentDictionary<string, byte> _unsettled = new(StringComparer.Ordinal);
+
+    /// <summary>Open positions whose paper leg was already closed at the last look.</summary>
+    private readonly ConcurrentDictionary<long, byte> _paperFlat = new();
     private readonly CancellationTokenSource _stopping = new();
     private int _pending;
     private int _disposed;
@@ -143,7 +158,14 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         });
 
         Interlocked.Increment(ref _pending);
-        if (!queue.Writer.TryWrite(intent)) Interlocked.Decrement(ref _pending);
+        _busy.AddOrUpdate(intent.Key, 1, (_, n) => n + 1);
+        if (!queue.Writer.TryWrite(intent)) Finished(intent);
+    }
+
+    private void Finished(LiveIntent intent)
+    {
+        _busy.AddOrUpdate(intent.Key, 0, (_, n) => n - 1);
+        Interlocked.Decrement(ref _pending);
     }
 
     /// <summary>Waits until every queued intent is finished (tests, and a clean shutdown).</summary>
@@ -174,7 +196,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                 }
                 finally
                 {
-                    Interlocked.Decrement(ref _pending);
+                    Finished(intent);
                 }
             }
         }
@@ -228,6 +250,10 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         {
             problem = $"This script is stopped: {halt}. New orders wait until it is cleared on Trade → Live.";
             alert = true;
+        }
+        else if (await OwedExitOfAsync(intent, cancellationToken) is { } owed)
+        {
+            problem = $"No new entry: the exit of {owed} is not finished. The script goes on when that position is closed.";
         }
         else if (await _market.KillSwitchOnAsync(cancellationToken))
         {
@@ -294,6 +320,8 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         {
             await AddToLedgerAsync(intent, mode, lotSize, result, cancellationToken);
         }
+
+        _unsettled.TryRemove(intent.Key, out _);
     }
 
     private async Task CloseAsync(LiveIntent intent, CancellationToken cancellationToken)
@@ -327,27 +355,40 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
         foreach (var position in open)
         {
-            int units = position.Quantity;
+            // What is to be left of it: nothing, unless paper closed only a part.
+            int keep = _exits.TryGetValue(position.Id, out var owed) && intent.Origin == "retry" ? owed.Keep : 0;
             if (intent.Origin == "signal" && !intent.ClosedPosition && intent.PaperLots > 0)
             {
                 // A part close: sell the same share of the live position, in whole lots.
+                // An earlier part still being sold is counted as gone already.
                 int paperAfter = Math.Max(0, await _market.PaperOpenLotsAsync(intent.RunId, intent.Symbol, cancellationToken));
                 int paperBefore = paperAfter + intent.PaperLots;
-                int lotsHeld = position.Quantity / Math.Max(1, position.LotSize);
+                int lotsHeld = Math.Min(position.Quantity, owed?.Keep ?? position.Quantity) / Math.Max(1, position.LotSize);
                 int lotsToSell = paperBefore <= 0 ? lotsHeld : (int)Math.Floor((decimal)lotsHeld * intent.PaperLots / paperBefore);
-                lotsToSell = Math.Clamp(lotsToSell, 1, lotsHeld);
-                units = lotsToSell * position.LotSize;
+                lotsToSell = Math.Clamp(lotsToSell, Math.Min(1, lotsHeld), lotsHeld);
+                keep = (lotsHeld - lotsToSell) * position.LotSize;
             }
 
-            await CloseOneAsync(intent, position, units, cancellationToken);
+            await CloseOneAsync(intent, position, keep, cancellationToken);
         }
     }
 
-    private async Task CloseOneAsync(LiveIntent intent, LivePosition position, int units, CancellationToken cancellationToken)
+    private async Task CloseOneAsync(LiveIntent intent, LivePosition position, int keep, CancellationToken cancellationToken)
     {
         var venue = _venues.For(position.Mode);
         string mode = venue.Mode;
         var now = _log.UtcNow;
+        var exit = _exits.GetOrAdd(position.Id, _ => new OwedExit(intent, mode, keep));
+        if (keep < exit.Keep) (exit.Intent, exit.Keep) = (intent, keep);
+        int units = position.Quantity - exit.Keep;
+        if (units <= 0)
+        {
+            _exits.TryRemove(position.Id, out _);
+            return;
+        }
+
+        bool again = exit.Rounds > 0 || intent.Origin == "retry";
+        if (exit.Keep == 0) await MarkExitAskedAsync(intent, position, cancellationToken);
         var quote = await _market.QuoteAsync(position.Symbol, cancellationToken);
         decimal? index = await IndexAsync(intent.RunSymbol, cancellationToken);
         int lots = units / Math.Max(1, position.LotSize);
@@ -358,19 +399,73 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             "owner" => "the owner's close",
             _ => "paper SELL",
         };
-        await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Signal, LiveTradeSeverity.Info,
-            $"{Script(intent)}: {what} {position.Symbol}{Because(intent)}. The broker sells {lots} lot ({units} units)"
-            + (intent.PaperPrice is { } p ? $"; paper filled at {Rs(p)}." : "."),
-            quote, index, lots: lots, quantity: units, price: intent.PaperPrice, positionId: position.Id));
+        if (intent.Origin != "retry")
+        {
+            await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Signal, LiveTradeSeverity.Info,
+                $"{Script(intent)}: {what} {position.Symbol}{Because(intent)}. The broker sells {lots} lot ({units} units)"
+                + (intent.PaperPrice is { } p ? $"; paper filled at {Rs(p)}." : "."),
+                quote, index, lots: lots, quantity: units, price: intent.PaperPrice, positionId: position.Id));
+        }
 
-        string? problem = _market.WhyClosed(position.Symbol, now) is { } closed ? $"The exit cannot go: {closed}." : StaleQuote(quote, now) is { } stale ? $"The exit cannot go: {stale}." : null;
+        string? problem = _market.WhyClosed(position.Symbol, now) is { } closed ? $"The exit cannot go: {closed}." : null;
         if (problem is null && mode == UpstoxVenue.ModeName && await _broker.WhyNotReadyAsync(cancellationToken) is { } notReady)
             problem = $"The exit cannot go: {notReady}";
 
+        // Paper asks for more of a contract whose last sell may still be out: owed, and it waits for the owner like that one.
+        if (problem is null && mode == UpstoxVenue.ModeName && again && intent.Origin == "signal"
+            && SellInDoubt((await RouteAsync(intent.UserId, intent.StrategyName, cancellationToken))?.HaltReason, position.Symbol))
+            problem = "The exit waits: what became of the last sell is not known. Check Upstox, then clear the stop on Trade → Live.";
+
+        // An exit that did not finish was alerted, so the owner may have closed it at Upstox by hand since.
+        // Looked at before the quote: a stopped feed is a likely reason to close it by hand.
+        if (problem is null && mode == UpstoxVenue.ModeName && again)
+        {
+            decimal? share = await ShareAtBrokerAsync(position, cancellationToken);
+            if (share is null)
+            {
+                problem = "The exit waits: Upstox did not say what the account holds, and nothing is sold blind.";
+            }
+            else if (share <= 0)
+            {
+                problem = "The exit waits: Upstox shows none of it left for this script.";
+                if (++exit.Gone >= GoneLooks)
+                {
+                    await HaltAsync(intent, mode, InDoubt("Upstox no longer shows a position the desk still has open", intent, "closed outside the desk?"), cancellationToken);
+                    await ProblemAsync(intent, mode,
+                        $"Upstox shows none of {position.Symbol} left, but the desk still has {units} units open. Was it closed at Upstox by hand? "
+                        + "Check there, then press \"Clear the stop\" on Trade → Live: the desk looks once more and closes its own record. Nothing more is sent until then.",
+                        alert: true, quote, position.Id);
+                    exit.Gone = 0;
+                    exit.Wait(now, BlockedGap);
+                    return;
+                }
+            }
+            else
+            {
+                exit.Gone = 0;
+                int sellable = (int)Math.Floor(share.Value / Math.Max(1, position.LotSize)) * position.LotSize;
+                if (sellable > 0 && sellable < units) units = sellable;
+            }
+        }
+
+        if (problem is null && StaleQuote(quote, now) is { } stale) problem = $"The exit cannot go: {stale}.";
         if (problem is not null)
         {
-            await ProblemAsync(intent, mode, problem + $" {units} units of {position.Symbol} are still held. Upstox squares an intraday position off near the close.", alert: true, quote, position.Id);
+            exit.Wait(now, BlockedGap);
+            if (exit.Says(problem, now))
+            {
+                await ProblemAsync(intent, mode, problem + $" {units} units of {position.Symbol} are still held. The desk tries again until it is closed; "
+                    + "this script takes no new entry before that.", alert: true, quote, position.Id);
+            }
+
             return;
+        }
+
+        if (again)
+        {
+            await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Exit, LiveTradeSeverity.Warn,
+                $"{Script(intent)}: exit of {position.Symbol} tried again (round {exit.Rounds + 1}){Because(intent)}: {units} units.",
+                quote, lots: units / Math.Max(1, position.LotSize), quantity: units, positionId: position.Id));
         }
 
         if (mode == ShadowVenue.ModeName && await _broker.WhyNotReadyAsync(cancellationToken) is { } shadowNotReady)
@@ -385,14 +480,277 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         {
             await ReduceLedgerAsync(intent, position.Id, result, cancellationToken);
         }
+
+        _unsettled.TryRemove(intent.Key, out _);
+
+        if (position.Quantity - result.Filled <= exit.Keep)
+        {
+            _exits.TryRemove(position.Id, out _);
+            if (again)
+            {
+                await _log.AlertAsync(mode, error: false, $"{Script(intent)}: exit done",
+                    $"{position.Symbol} is sold after {exit.Rounds + 1} rounds, the last at {Rs(result.AveragePrice)}.",
+                    $"exit-done|{intent.Key}|{position.Id}", position.Symbol, position.RunId);
+            }
+
+            return;
+        }
+
+        exit.Rounds++;
+        exit.Wait(_log.UtcNow, result.End switch
+        {
+            WorkEnd.Refused => RefusedGap,
+            WorkEnd.NoPrice => BlockedGap,
+            _ => TimeSpan.Zero,      // not filled: the price moved, so the next round goes at once
+        });
     }
 
+    // ------------------------------------------------------------------ exits until closed
+
+    /// <summary>Between two rounds of an exit that could not be sent (no quote, no sign-in).</summary>
+    private static readonly TimeSpan BlockedGap = TimeSpan.FromSeconds(10);
+
+    /// <summary>Between two rounds of an exit that was refused.</summary>
+    private static readonly TimeSpan RefusedGap = TimeSpan.FromSeconds(30);
+
+    /// <summary>An exit that waits for the same reason says so this often.</summary>
+    private static readonly TimeSpan SayAgainAfter = TimeSpan.FromMinutes(5);
+
+    /// <summary>Looks in a row that must show nothing left at Upstox before the desk believes it.</summary>
+    private const int GoneLooks = 3;
+
+    /// <summary>An exit asked for and not finished. Touched by its script's worker only, and by the clock while that is idle.</summary>
+    private sealed class OwedExit(LiveIntent intent, string mode, int keep)
+    {
+        private string? _said;
+        private DateTime _saidUtc;
+
+        public LiveIntent Intent { get; set; } = intent;
+
+        public string Mode { get; } = mode;
+
+        /// <summary>Units to be left: more than zero only when paper closed a part.</summary>
+        public int Keep { get; set; } = keep;
+
+        /// <summary>Rounds that ended with units still held.</summary>
+        public int Rounds { get; set; }
+
+        /// <summary>Looks in a row that showed nothing left at the broker.</summary>
+        public int Gone { get; set; }
+
+        public DateTime NextUtc { get; private set; }
+
+        public void Wait(DateTime now, TimeSpan gap) => NextUtc = now + gap;
+
+        /// <summary>Whether this reason is to be said now: it is new (numbers aside), or was last said a while ago.</summary>
+        public bool Says(string problem, DateTime now)
+        {
+            string text = new(problem.Where(c => !char.IsDigit(c)).ToArray());
+            if (text == _said && now - _saidUtc < SayAgainAfter) return false;
+            (_said, _saidUtc) = (text, now);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Queues another round for every exit that is owed: asked for and not
+    /// finished, a position paper has left, or any position after the
+    /// square-off time. Read from the ledger, so a restart loses none of them.
+    /// Returns how many are owed; the clock looks more often while there are any.
+    /// </summary>
+    /// <param name="live">False while live positions must wait (a restart's leftover orders are not cancelled yet).</param>
+    public async Task<int> RetryExitsAsync(bool live, CancellationToken cancellationToken)
+    {
+        var now = _log.UtcNow;
+        var today = _log.TodayIst;
+        bool afterSquareOff = TimeOnly.FromDateTime(IstTime.ToIst(now)) >= _options.CurrentValue.SquareOff;
+
+        List<LivePosition> open;
+        List<LiveRoute> halted;
+        await using (var scope = _scopes.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+            // A shadow position left from an earlier day holds nothing at the broker: the 15:10 square-off looks at it.
+            open = await db.LivePositions.AsNoTracking()
+                .Where(x => x.Status == "Open" && x.Quantity > 0 && (x.Mode == UpstoxVenue.ModeName || x.TradingDay == today))
+                .OrderBy(x => x.Id).ToListAsync(cancellationToken);
+            halted = await db.LiveRoutes.AsNoTracking().Where(x => x.HaltReason != null).ToListAsync(cancellationToken);
+        }
+
+        int owed = 0;
+        foreach (var position in open)
+        {
+            string key = $"{position.UserId}|{position.StrategyName}";
+            bool known = _exits.TryGetValue(position.Id, out var exit);
+            if (_busy.GetValueOrDefault(key) > 0)
+            {
+                if (known || position.ExitReason is not null) owed++;
+                continue;                                        // its script is at work: look again next time
+            }
+
+            if (_market.WhyClosed(position.Symbol, now) is not null) continue;
+
+            string? why = known || position.ExitReason is not null ? exit?.Intent.Reason ?? position.ExitReason
+                : afterSquareOff ? $"square-off at {_options.CurrentValue.SquareOffIst} IST"
+                : null;
+            if (!known && why is null)
+            {
+                // Paper is out and the broker is not: the exit was lost (a restart, a failure). Believed at the second look.
+                if (await _market.PaperOpenLotsAsync(position.RunId, position.Symbol, cancellationToken) > 0)
+                {
+                    _paperFlat.TryRemove(position.Id, out _);
+                    continue;
+                }
+
+                if (_paperFlat.TryAdd(position.Id, 0)) continue;
+                why = "paper is out of it";
+            }
+
+            owed++;
+            if (exit is not null && now < exit.NextUtc) continue;
+            if (position.Mode == UpstoxVenue.ModeName
+                && (!live || halted.Any(r => r.UserId == position.UserId && r.StrategyName == position.StrategyName && SellInDoubt(r.HaltReason, position.Symbol))))
+                continue;                                        // an order may still be out: the owner looks first
+
+            Enqueue((exit?.Intent ?? new LiveIntent(position.UserId, position.StrategyName, position.RunId, string.Empty, position.Symbol, "SELL",
+                    0, null, ClosedPosition: true, "retry", why, null))
+                with { PositionId = position.Id, Origin = "retry", PaperLots = 0, ClosedPosition = true });
+        }
+
+        var ids = open.Select(x => x.Id).ToHashSet();
+        foreach (long id in _exits.Keys.Where(id => !ids.Contains(id))) _exits.TryRemove(id, out _);
+        foreach (long id in _paperFlat.Keys.Where(id => !ids.Contains(id))) _paperFlat.TryRemove(id, out _);
+        return owed;
+    }
+
+    /// <summary>
+    /// The owner cleared a script's stop. A position whose exit was asked for
+    /// and that Upstox no longer shows is closed in the desk's record; its
+    /// price is not known here, so it has no P&amp;L. Returns the contracts.
+    /// </summary>
+    public async Task<IReadOnlyList<string>> CloseGoneAsync(long userId, string strategy, CancellationToken cancellationToken)
+    {
+        var closed = new List<string>();
+        if (_busy.GetValueOrDefault($"{userId}|{strategy}") > 0) return closed;
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+        var asked = await db.LivePositions
+            .Where(x => x.UserId == userId && x.StrategyName == strategy && x.Mode == UpstoxVenue.ModeName && x.Status == "Open" && x.ExitReason != null)
+            .ToListAsync(cancellationToken);
+        foreach (var position in asked)
+        {
+            decimal? share = await ShareAtBrokerAsync(position, cancellationToken);
+            if (share is null or > 0) continue;
+
+            position.Status = "Closed";
+            position.Quantity = 0;
+            position.ClosedUtc = position.UpdatedUtc = _log.UtcNow;
+            position.ExitReason = "closed at Upstox, not by the desk";
+            _exits.TryRemove(position.Id, out _);
+            closed.Add(position.Symbol);
+        }
+
+        if (closed.Count > 0) await db.SaveChangesAsync(CancellationToken.None);
+        return closed;
+    }
+
+    /// <summary>
+    /// What Upstox holds of a contract for this position: the account's net,
+    /// less what the desk's other positions in it still need. Among positions
+    /// that are all being closed the older ones come first, so two scripts
+    /// never sell the same lot. Null when Upstox did not say. A contract of an
+    /// earlier day that Upstox no longer lists has expired: none is held.
+    /// </summary>
+    private async Task<decimal?> ShareAtBrokerAsync(LivePosition position, CancellationToken cancellationToken)
+    {
+        decimal others;
+        await using (var scope = _scopes.CreateAsyncScope())
+        {
+            // The ledger first, then the broker: a sale landing in between makes the share smaller, never larger.
+            var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+            others = await db.LivePositions.AsNoTracking()
+                .Where(x => x.Symbol == position.Symbol && x.Mode == position.Mode && x.Status == "Open" && x.Id != position.Id
+                            && (x.Id < position.Id || x.ExitReason == null))
+                .SumAsync(x => x.Quantity, cancellationToken);
+        }
+
+        try
+        {
+            var net = await _broker.NetPositionsAsync([position.Symbol], cancellationToken);
+            if (net.TryGetValue(position.Symbol, out decimal held)) return held - others;
+            return position.TradingDay < _log.TodayIst ? 0m : null;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning(ex, "Live router: what Upstox holds of {Symbol} was not read.", position.Symbol);
+            return null;
+        }
+    }
+
+    /// <summary>The contract of this script whose exit is not finished, or null.</summary>
+    private async Task<string?> OwedExitOfAsync(LiveIntent intent, CancellationToken cancellationToken)
+    {
+        if (_exits.Values.FirstOrDefault(x => x.Intent.Key == intent.Key) is { } exit) return exit.Intent.Symbol;
+
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+        var today = _log.TodayIst;
+        return await db.LivePositions.AsNoTracking()
+            .Where(x => x.UserId == intent.UserId && x.StrategyName == intent.StrategyName && x.Status == "Open" && x.Quantity > 0
+                        && x.ExitReason != null && (x.Mode == UpstoxVenue.ModeName || x.TradingDay == today))
+            .Select(x => x.Symbol)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    /// <summary>Writes on the open position that its exit was asked for, and why, so a restart still knows it. Never holds the exit up.</summary>
+    private async Task MarkExitAskedAsync(LiveIntent intent, LivePosition position, CancellationToken cancellationToken)
+    {
+        if (position.ExitReason is not null) return;
+        try
+        {
+            await using var scope = _scopes.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+            var row = await db.LivePositions.FirstAsync(x => x.Id == position.Id, cancellationToken);
+            row.ExitReason = ExitReasonOf(intent);
+            row.PaperExitPrice ??= intent.PaperPrice;
+            row.UpdatedUtc = _log.UtcNow;
+            await db.SaveChangesAsync(CancellationToken.None);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogError(ex, "Live router: the exit asked for position {Id} could not be noted; it goes on.", position.Id);
+        }
+    }
+
+    private static string ExitReasonOf(LiveIntent intent) =>
+        Trim(intent.Origin == "signal" ? intent.Reason ?? intent.SignalType ?? "strategy exit" : intent.Reason ?? intent.Origin, 200);
+
+    /// <summary>A stop's reason that names the order it is about; <see cref="SellInDoubt"/> reads it back, also after a restart.</summary>
+    private static string InDoubt(string what, LiveIntent intent, string detail) => $"{what} ({intent.Side} {intent.Symbol}, {detail})";
+
+    /// <summary>Whether a sell of this contract may still be out at the broker: it is not sent again until the owner clears the stop.</summary>
+    private static bool SellInDoubt(string? haltReason, string symbol) =>
+        haltReason?.Contains($"(SELL {symbol},", StringComparison.Ordinal) == true;
+
     // ------------------------------------------------------------------ the loop
+
+    /// <summary>Why the tries ended.</summary>
+    public enum WorkEnd
+    {
+        Done,
+        Missed,
+        NoPrice,
+        Refused,
+
+        /// <summary>What became of the last order is not known.</summary>
+        InDoubt,
+    }
 
     /// <summary>What one order's tries came to.</summary>
     /// <param name="Filled">Units filled across the tries.</param>
     /// <param name="OrdersFilled">Orders that filled something: each pays brokerage.</param>
-    public sealed record WorkResult(int Filled, decimal AveragePrice, int OrdersFilled, int Tries, bool Missed);
+    public sealed record WorkResult(int Filled, decimal AveragePrice, int OrdersFilled, int Tries, WorkEnd End);
 
     private async Task<WorkResult> WorkAsync(
         LiveIntent intent, ILiveVenue venue, string side, int units, int lotSize, decimal tick, bool isExit,
@@ -410,6 +768,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         int ordersFilled = 0;
         int tries = 0;
         bool exhausted = true;
+        var end = WorkEnd.Done;
         decimal? lastLimit = null;
 
         for (int attempt = 1; attempt <= attempts && remaining > 0; attempt++)
@@ -431,6 +790,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                     + (isExit ? $" {remaining} units of {intent.Symbol} are still held." : string.Empty),
                     alert: true, quote, positionId);
                 exhausted = false;
+                end = WorkEnd.NoPrice;
                 break;
             }
 
@@ -443,6 +803,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                 quote, lots: lots, quantity: remaining, price: limit, attempt: attempt, positionId: positionId));
 
             VenueOrder order;
+            _unsettled[intent.Key] = 0;
             try
             {
                 order = await venue.PlaceAsync(intent.Symbol, side, lots, remaining, limit, cancellationToken);
@@ -451,16 +812,17 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             {
                 string by = ex.ByDesk ? "the desk's rules" : "Upstox";
                 await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Reject, LiveTradeSeverity.Error,
-                    $"Refused by {by}: {ex.Message} It is not sent again." + (isExit ? $" {remaining} units are still held." : string.Empty),
+                    $"Refused by {by}: {ex.Message} " + (isExit ? $"{remaining} units are still held; the desk tries again." : "It is not sent again."),
                     quote, attempt: attempt, positionId: positionId));
                 await _log.AlertAsync(mode, error: true, $"{Script(intent)}: order refused", $"{side} {intent.Symbol}: {ex.Message}",
                     $"reject|{intent.Key}|{intent.Symbol}", intent.Symbol, intent.RunId);
                 exhausted = false;
+                end = WorkEnd.Refused;
                 break;
             }
             catch (LiveOrderUnknownException ex)
             {
-                await HaltAsync(intent, mode, $"an order's outcome is unknown (tag {ex.Tag})", cancellationToken);
+                await HaltAsync(intent, mode, InDoubt("an order's outcome is unknown", intent, $"tag {ex.Tag}"), cancellationToken);
                 await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Error, LiveTradeSeverity.Error,
                     $"No answer from the broker: {ex.Message} It is not sent again; this script is stopped until it is cleared.",
                     quote, attempt: attempt, tag: ex.Tag, positionId: positionId));
@@ -468,6 +830,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                     $"{side} {intent.Symbol}, tag {ex.Tag}. Check the order book at Upstox. The script is stopped.",
                     $"unknown|{intent.Key}", intent.Symbol, intent.RunId);
                 exhausted = false;
+                end = WorkEnd.InDoubt;
                 break;
             }
 
@@ -517,7 +880,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                         ordersFilled++;
                     }
 
-                    await HaltAsync(intent, mode, $"a cancel could not be confirmed (tag {order.Tag})", cancellationToken);
+                    await HaltAsync(intent, mode, InDoubt("a cancel could not be confirmed", intent, $"tag {order.Tag}"), cancellationToken);
                     await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Error, LiveTradeSeverity.Error,
                         $"The cancel could not be confirmed ({state.Status}); {state.FilledQuantity} of {remaining} units are known to have filled. "
                         + "Nothing more is sent; this script is stopped until it is cleared.",
@@ -526,6 +889,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                         $"{side} {intent.Symbol}, tag {order.Tag}, status {state.Status}. The order may still be open: check the order book at Upstox. The script is stopped.",
                         $"cancel|{intent.Key}", intent.Symbol, intent.RunId);
                     exhausted = false;
+                    end = WorkEnd.InDoubt;
                     break;
                 }
             }
@@ -548,16 +912,18 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             if (state.Rejected)
             {
                 await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Reject, LiveTradeSeverity.Error,
-                    $"Upstox rejected it: {state.Message ?? state.Status}. It is not sent again."
-                    + (isExit && remaining > 0 ? $" {remaining} units are still held." : string.Empty),
+                    $"Upstox rejected it: {state.Message ?? state.Status}. "
+                    + (isExit ? $"{remaining} units are still held; the desk tries again." : "It is not sent again."),
                     attempt: attempt, tag: order.Tag, positionId: positionId));
                 await _log.AlertAsync(mode, error: true, $"{Script(intent)}: order rejected", $"{side} {intent.Symbol}: {state.Message ?? state.Status}",
                     $"reject|{intent.Key}|{intent.Symbol}", intent.Symbol, intent.RunId);
                 exhausted = false;
+                end = WorkEnd.Refused;
                 break;
             }
 
             if (remaining <= 0) break;
+            if (filled == 0) _unsettled.TryRemove(intent.Key, out _);     // cancelled with nothing filled: nothing is out
 
             if (killed)
             {
@@ -588,13 +954,14 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         bool missed = remaining > 0 && exhausted && tries >= attempts;
         if (missed)
         {
+            end = WorkEnd.Missed;
             if (isExit)
             {
                 await _log.WriteAsync(Line(intent, mode, LiveTradeEventKinds.Miss, LiveTradeSeverity.Error,
-                    $"EXIT MISSED after {attempts} tries (last price {Rs(lastLimit)}): {remaining} units of {intent.Symbol} are still held.",
+                    $"EXIT MISSED after {attempts} tries (last price {Rs(lastLimit)}): {remaining} units of {intent.Symbol} are still held. The desk tries again until it is closed.",
                     price: lastLimit, quantity: remaining, positionId: positionId));
                 await _log.AlertAsync(mode, error: true, $"{Script(intent)}: exit missed",
-                    $"{remaining} units of {intent.Symbol} are still held after {attempts} tries. Close it at Upstox, or the 15:10 square-off tries again.",
+                    $"{remaining} units of {intent.Symbol} are still held after {attempts} tries. The desk goes on trying at a fresh price until it is closed, and this script takes no new entry before that.",
                     $"miss|{intent.Key}|{intent.Symbol}", intent.Symbol, intent.RunId);
             }
             else
@@ -605,7 +972,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             }
         }
 
-        return new WorkResult(filled, filled > 0 ? Math.Round(value / filled, 4) : 0m, ordersFilled, tries, missed);
+        return new WorkResult(filled, filled > 0 ? Math.Round(value / filled, 4) : 0m, ordersFilled, tries, end);
     }
 
     /// <summary>
@@ -634,7 +1001,8 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
     /// <summary>
     /// Something no rule expected went wrong while an order was being worked, so
     /// what the broker holds is not known. Said aloud, and a live script takes no
-    /// new order until the owner has looked. Each step stands alone: the same
+    /// new order until the owner has looked. An exit with no order out is only
+    /// said: it is still owed, and goes again. Each step stands alone: the same
     /// fault (a database that is down) may stop any of them.
     /// </summary>
     private async Task FailedAsync(LiveIntent intent, Exception failure)
@@ -642,13 +1010,18 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         // Live until the route says otherwise: when it cannot be read, the louder answer is the safe one.
         string mode = UpstoxVenue.ModeName;
         bool routed = true;
+        bool sell = intent.Side == "SELL";
+        bool orderOut = _unsettled.TryRemove(intent.Key, out _);
+        var exits = _exits.Values.Where(x => x.Intent.Key == intent.Key && x.Intent.Symbol == intent.Symbol).ToList();
+        bool holdsLive = exits.Any(x => x.Mode == UpstoxVenue.ModeName);
+        foreach (var exit in exits) exit.Wait(_log.UtcNow, RefusedGap);
         try
         {
             var route = await RouteAsync(intent.UserId, intent.StrategyName, CancellationToken.None);
             routed = route is not null;
-            if (route?.Mode == LiveRouteModes.Shadow) mode = ShadowVenue.ModeName;
-            if (route?.Mode == LiveRouteModes.Live)
-                await HaltAsync(intent, mode, $"the desk failed while working an order ({failure.GetType().Name})", CancellationToken.None);
+            if (route?.Mode == LiveRouteModes.Shadow && !holdsLive) mode = ShadowVenue.ModeName;
+            if ((route?.Mode == LiveRouteModes.Live || holdsLive) && (orderOut || !sell))
+                await HaltAsync(intent, mode, InDoubt("the desk failed while working an order", intent, failure.GetType().Name), CancellationToken.None);
         }
         catch (Exception ex)
         {
@@ -727,7 +1100,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             position.Quantity = 0;
             position.Status = "Closed";
             position.ClosedUtc = now;
-            position.ExitReason = Trim(intent.Origin == "signal" ? intent.Reason ?? intent.SignalType ?? "strategy exit" : intent.Reason ?? intent.Origin, 200);
+            position.ExitReason ??= ExitReasonOf(intent);
 
             decimal buyTurnover = position.EntryPrice * position.BoughtQuantity;
             decimal sellTurnover = position.ExitPrice.Value * position.SoldQuantity;
@@ -807,8 +1180,9 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
         var route = await db.LiveRoutes.FirstOrDefaultAsync(x => x.UserId == intent.UserId && x.StrategyName == intent.StrategyName, CancellationToken.None);
-        if (route is null || route.HaltReason is not null) return;
-        route.HaltReason = Trim($"{mode}: {reason}", 500);
+        if (route is null || route.HaltReason?.Contains(reason, StringComparison.Ordinal) == true) return;
+        // The newest first: a sell in doubt must be readable here even when the script was stopped before.
+        route.HaltReason = Trim(route.HaltReason is { } before ? $"{mode}: {reason}; {before}" : $"{mode}: {reason}", 500);
         route.HaltedUtc = _log.UtcNow;
         await db.SaveChangesAsync(CancellationToken.None);
     }
