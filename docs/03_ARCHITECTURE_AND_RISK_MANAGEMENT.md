@@ -29,7 +29,8 @@ If the market is crashing or your strategy is behaving unexpectedly, you can tri
 **What it does:**
 1. It immediately sets the global `_isKillSwitchActive` flag to `true`.
 2. It rejects ANY incoming signal from ANY strategy.
-3. It iterates through **every single open position** in `PaperTradingService.FlattenAllPositionsAsync()` and automatically emits market orders to close them out.
+3. It iterates through **every single open position** in `PaperTradingService.FlattenAllPositionsAsync()` and automatically emits market orders to close them out. A run that fails does not keep the others open.
+4. It closes every open position in the live record too (see `docs/modules/upstox_connector.md`), waits up to 20 s for them, and answers with what the records still show open: 200 when nothing is, 503 naming the runs, paper positions and real positions that are. The desk goes on closing those.
 
 **Kill Switch Deactivation Endpoint:**
 `POST http://localhost:5025/api/Risk/killswitch/deactivate`

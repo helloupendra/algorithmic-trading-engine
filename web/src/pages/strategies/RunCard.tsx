@@ -876,7 +876,7 @@ export function RunCard({
         </div>
       )}
       {stopResult && (
-        <p className="small-note" style={{ margin: '0 0 10px' }} role="status">
+        <p className={`small-note${stopResult.stillOpen === 0 ? '' : ' neg'}`} style={{ margin: '0 0 10px' }} role="status">
           {stopResult.message}
           {stopResult.flattened > 0 ? ` · squared off ${stopResult.flattened}` : ''}
         </p>

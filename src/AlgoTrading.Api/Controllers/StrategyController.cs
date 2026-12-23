@@ -304,7 +304,8 @@ public class StrategyController : ControllerBase
 
         HttpContext.Describe(
             $"Stopped {running.Name} on {running.Underlying} — run #{running.RunId}, "
-                + (flatten ? $"squared off {result.Flattened} position(s)." : "positions left open."),
+                + (flatten ? $"squared off {result.Flattened} position(s)." : "positions left open.")
+                + (result.Warning is { } said ? $" {said}" : string.Empty),
             "run",
             running.RunId.ToString());
 
@@ -313,7 +314,7 @@ public class StrategyController : ControllerBase
             NotificationSeverity.Warning,
             $"{running.Name} stopped on {running.Underlying}",
             flatten
-                ? $"Run #{running.RunId} stopped by {userName}; squared off {result.Flattened} open position(s)."
+                ? $"Run #{running.RunId} stopped by {userName}; squared off {result.Flattened} open position(s)." + (result.Warning is { } left ? $" {left}" : string.Empty)
                 : $"Run #{running.RunId} stopped by {userName}; positions left open.",
             underlying: running.Underlying,
             simulationRunId: running.RunId,
@@ -322,9 +323,10 @@ public class StrategyController : ControllerBase
         return Ok(new
         {
             message = flatten
-                ? $"Stopped {running.Name} on {running.Underlying}; squared off {result.Flattened} open position(s)."
+                ? $"Stopped {running.Name} on {running.Underlying}; squared off {result.Flattened} open position(s)." + (result.Warning is { } open ? $" {open}" : string.Empty)
                 : $"Stopped {running.Name} on {running.Underlying}.",
             flattened = result.Flattened,
+            stillOpen = result.StillOpen,
             runId = running.RunId,
             underlying = running.Underlying
         });
@@ -366,9 +368,11 @@ public class StrategyController : ControllerBase
         return Ok(new
         {
             message = flatten
-                ? $"Closed {run.StrategyName} run {runId} (no runner process was found); squared off {result.Flattened} open position(s)."
+                ? $"{(result.Closed ? "Closed" : "Not closed:")} {run.StrategyName} run {runId} (no runner process was found); squared off {result.Flattened} open position(s)."
+                    + (result.Warning is { } open ? $" {open}" : string.Empty)
                 : $"Closed {run.StrategyName} run {runId} (no runner process was found).",
             flattened = result.Flattened,
+            stillOpen = result.StillOpen,
             runId
         });
     }

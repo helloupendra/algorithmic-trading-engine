@@ -45,8 +45,8 @@ public sealed class LiveRunStartupReconciler : IHostedService
             }
             var kill = await scope.ServiceProvider.GetRequiredService<KillSwitchControl>().ResumeAsync(cancellationToken);
             if (kill is { Complete: false })
-                _logger.LogError("Persisted kill switch remains active with {Runs} runs and {Positions} positions still open.",
-                    kill.RemainingRuns.Length, kill.OpenPositions);
+                _logger.LogError("Persisted kill switch remains active with {Runs} runs, {Positions} paper and {Live} real positions still open.",
+                    kill.RemainingRuns.Length, kill.OpenPositions, kill.LivePositions.Length);
         }
         catch (Exception ex)
         {

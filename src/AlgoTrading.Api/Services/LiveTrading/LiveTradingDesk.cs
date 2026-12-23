@@ -167,7 +167,7 @@ public sealed class LiveTradingDesk(
             upstox.CurrentValue.Orders.Enabled,
             await broker.WhyNotReadyAsync(cancellationToken),
             await market.KillSwitchOnAsync(cancellationToken),
-            "The kill switch stops every run and closes its paper positions; each paper close sends the live exit too, "
+            "The kill switch stops every run, closes its paper positions and every routed position in the live record, "
             + "at the bid, tried again until it is closed. No new entry goes while it is on, and an entry order resting at the broker "
             + "is cancelled at once. It is written in this log with who pulled it. \"Close all\" on this page closes the routed "
             + "positions without stopping the runs.",

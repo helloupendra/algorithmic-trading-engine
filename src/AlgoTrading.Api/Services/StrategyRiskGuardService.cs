@@ -97,8 +97,29 @@ public sealed class StrategyRiskGuardService : BackgroundService
     /// <summary>One pass of the loop, for the tests.</summary>
     internal Task SweepOnceAsync(CancellationToken cancellationToken) => CheckAllAsync(cancellationToken);
 
+    /// <summary>The unfinished stops being worked now; completed when none are.</summary>
+    internal Task UnfinishedStopsWork { get; private set; } = Task.CompletedTask;
+
+    private async Task WorkUnfinishedStopsAsync()
+    {
+        try
+        {
+            using var scope = _scopeFactory.CreateScope();
+            await scope.ServiceProvider.GetRequiredService<StrategyRunControl>().RetryUnfinishedStopsAsync();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Unfinished stops could not be worked.");
+        }
+    }
+
     private async Task CheckAllAsync(CancellationToken cancellationToken)
     {
+        // A stop that left positions open has no registry entry any more: nothing else would go on with it.
+        // Beside the sweep, never in it: a slow one must not keep the other runs' rules waiting.
+        if (!_registry.UnfinishedStops.IsEmpty && UnfinishedStopsWork.IsCompleted)
+            UnfinishedStopsWork = Task.Run(WorkUnfinishedStopsAsync, CancellationToken.None);
+
         var guarded = _registry.List()
             .Where(x => x.Risk.HasAnyRule && !x.StopRequested)
             .ToList();
@@ -349,7 +370,7 @@ public sealed class StrategyRiskGuardService : BackgroundService
             var stop = await control.StopAsync(runId, reason, flatten: true, by: By, cancellationToken);
             if (stop.WasRunning)
             {
-                PublishRisk(deskEvents, runId, current.UserId, symbol: null, $"Run stopped — {reason}");
+                PublishRisk(deskEvents, runId, current.UserId, symbol: null, $"Run stopped — {reason}" + (stop.Warning is { } left ? $". {left}" : string.Empty));
             }
         }
     }

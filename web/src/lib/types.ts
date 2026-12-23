@@ -418,6 +418,8 @@ export interface StartStrategyResponse {
 export interface StopStrategyResponse {
   message: string
   flattened: number
+  /** Positions the stop could not close (the message says so); null when that is not known. */
+  stillOpen?: number | null
 }
 
 export interface LiveContract {

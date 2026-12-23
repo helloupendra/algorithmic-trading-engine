@@ -415,7 +415,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             problem = $"The exit cannot go: {notReady}";
 
         // Paper asks for more of a contract whose last sell may still be out: owed, and it waits for the owner like that one.
-        if (problem is null && mode == UpstoxVenue.ModeName && again && intent.Origin == "signal"
+        if (problem is null && mode == UpstoxVenue.ModeName && again && intent.Origin is "signal" or "retry"
             && SellInDoubt((await RouteAsync(intent.UserId, intent.StrategyName, cancellationToken))?.HaltReason, position.Symbol))
             problem = "The exit waits: what became of the last sell is not known. Check Upstox, then clear the stop on Trade → Live.";
 
@@ -558,7 +558,8 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
     /// <summary>
     /// Queues another round for every exit that is owed: asked for and not
     /// finished, a position paper has left, or any position after the
-    /// square-off time. Read from the ledger, so a restart loses none of them.
+    /// square-off time or while the kill switch is on. Read from the ledger, so
+    /// a restart loses none of them.
     /// Returns how many are owed; the clock looks more often while there are any.
     /// </summary>
     /// <param name="live">False while live positions must wait (a restart's leftover orders are not cancelled yet).</param>
@@ -580,6 +581,17 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             halted = await db.LiveRoutes.AsNoTracking().Where(x => x.HaltReason != null).ToListAsync(cancellationToken);
         }
 
+        bool killed = false;
+        try
+        {
+            killed = open.Count > 0 && await _market.KillSwitchOnAsync(cancellationToken);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+        {
+            // Not known is not "on": nothing is sold for it, and the exits owed for another reason still go.
+            _logger.LogWarning(ex, "The kill switch could not be read; looking again at the next pass.");
+        }
+
         int owed = 0;
         foreach (var position in open)
         {
@@ -587,13 +599,14 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
             bool known = _exits.TryGetValue(position.Id, out var exit);
             if (_busy.GetValueOrDefault(key) > 0)
             {
-                if (known || position.ExitReason is not null) owed++;
+                if (known || killed || position.ExitReason is not null) owed++;
                 continue;                                        // its script is at work: look again next time
             }
 
             if (_market.WhyClosed(position.Symbol, now) is not null) continue;
 
             string? why = known || position.ExitReason is not null ? exit?.Intent.Reason ?? position.ExitReason
+                : killed ? "kill switch"
                 : afterSquareOff ? $"square-off at {_options.CurrentValue.SquareOffIst} IST"
                 : null;
             if (!known && why is null)
@@ -624,6 +637,21 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         foreach (long id in _exits.Keys.Where(id => !ids.Contains(id))) _exits.TryRemove(id, out _);
         foreach (long id in _paperFlat.Keys.Where(id => !ids.Contains(id))) _paperFlat.TryRemove(id, out _);
         return owed;
+    }
+
+    /// <summary>
+    /// Notes on a run's open live positions that their exit is asked for; the
+    /// clock's next look sends it. Not sent from here, so the rules for a sell
+    /// in doubt and for a restart's leftover orders hold. Returns how many.
+    /// </summary>
+    public async Task<int> AskExitsAsync(long runId, string reason)
+    {
+        await using var scope = _scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+        var open = await db.LivePositions.Where(x => x.RunId == runId && x.Status == "Open" && x.Quantity > 0).ToListAsync(CancellationToken.None);
+        foreach (var position in open) position.ExitReason ??= Trim(reason, 200);
+        await db.SaveChangesAsync(CancellationToken.None);
+        return open.Count;
     }
 
     /// <summary>

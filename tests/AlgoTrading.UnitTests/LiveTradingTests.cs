@@ -394,6 +394,105 @@ public class LiveTradingTests
         Assert.Equal("Closed", Assert.Single(desk.Positions()).Status);
     }
 
+    // ------------------------------------------------------------------ the kill switch reads the live record
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_kill_switch_sells_a_live_position_whose_paper_leg_is_still_open(bool restart)
+    {
+        using var desk = await HoldingAsync();
+        if (restart) desk.Restart();
+        Assert.Equal(0, await desk.SweepAsync());                // paper holds it, nothing is owed
+
+        desk.Market.KillSwitch = true;
+        desk.Live.Script(Rest(), Rest(), Rest(), Fill());
+        Assert.Equal(1, await desk.SweepAsync());                // missed at three prices
+        Assert.Equal("Open", Assert.Single(desk.Positions()).Status);
+        await desk.SweepAsync();
+
+        var closed = Assert.Single(desk.Positions());
+        Assert.Equal(("Closed", 0, "kill switch"), (closed.Status, closed.Quantity, closed.ExitReason));
+        Assert.Equal(0, await desk.SweepAsync());
+        Assert.Equal(5, desk.Live.Placed);
+    }
+
+    [Fact]
+    public async Task The_kill_switch_does_not_sell_past_a_sell_in_doubt()
+    {
+        using var desk = await HoldingAsync();
+        desk.Live.UnknownNext = true;
+        desk.Live.Script(Rest());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        int sent = desk.Live.Attempts;
+
+        desk.Market.KillSwitch = true;
+        await desk.SweepAsync();
+        desk.Advance(TimeSpan.FromMinutes(5));
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        await desk.SweepAsync();
+        Assert.Equal(sent, desk.Live.Attempts);
+
+        // A round queued before the doubt was written is held at the door too.
+        var held = Assert.Single(desk.Positions());
+        await desk.Router.ProcessAsync(desk.Sell() with { Origin = "retry", PositionId = held.Id, PaperLots = 0 }, CancellationToken.None);
+        Assert.Equal(sent, desk.Live.Attempts);
+    }
+
+    [Fact]
+    public async Task A_kill_switch_that_cannot_be_read_sells_nothing_and_keeps_no_owed_exit_waiting()
+    {
+        using var desk = await HoldingAsync();
+        desk.Market.KillSwitchFails = true;
+        Assert.Equal(0, await desk.SweepAsync());
+        Assert.Equal(1, desk.Live.Placed);
+
+        Assert.Equal(1, await desk.Router.AskExitsAsync(10, "Stopped by admin"));
+        desk.Live.Script(Fill());
+        Assert.Equal(1, await desk.SweepAsync());
+        Assert.Equal(("Closed", "Stopped by admin"), (desk.Positions()[0].Status, desk.Positions()[0].ExitReason));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Pulling_the_kill_switch_answers_with_what_the_live_record_shows(bool fills)
+    {
+        using var desk = await HoldingAsync();
+        desk.Market.KillSwitch = true;
+        if (fills) desk.Live.Script(Fill());
+        else desk.Broker.NotReady = "Upstox is not signed in";
+
+        using var scope = desk.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+        (await db.SimulationRuns.SingleAsync()).Status = "Stopped";
+        await db.SaveChangesAsync();
+        using var runner = new RunnerDesk();
+        var risk = System.Reflection.DispatchProxy.Create<IRiskManagementService, KillSwitchControlTests.DatabaseRisk>();
+        ((KillSwitchControlTests.DatabaseRisk)(object)risk).Db = db;
+        var control = new AlgoTrading.Api.Services.KillSwitchControl(risk, RecapClockTests.Inert<IPaperTradingService>.Create(), runner.RunControl(db), runner.Registry, db,
+            desk.Services.GetRequiredService<LiveTradeLog>(), desk.Clock) { LiveWait = TimeSpan.FromSeconds(fills ? 20 : 2) };
+
+        await desk.Clock.StartAsync(CancellationToken.None);
+        try
+        {
+            var result = await control.ActivateAsync("admin", "test", CancellationToken.None);
+
+            Assert.Equal(fills, result.Complete);
+            Assert.Equal(fills ? "Closed" : "Open", Assert.Single(desk.Positions()).Status);
+            Assert.Equal(fills, !desk.Lines().Any(x => x.Message.StartsWith("The kill switch is on and 1 real position(s) are still open")));
+            if (!fills)
+            {
+                Assert.StartsWith($"{LotSize} units of {Call} (", Assert.Single(result.LivePositions));
+                Assert.StartsWith("REAL POSITIONS OPEN at Upstox: ", result.Left);
+            }
+        }
+        finally
+        {
+            await desk.Clock.StopAsync(CancellationToken.None);
+        }
+    }
+
     [Fact]
     public async Task Paper_asking_for_the_rest_does_not_sell_past_a_sell_in_doubt()
     {
@@ -1410,6 +1509,8 @@ public class LiveTradingTests
 
     private sealed class FakeMarket(TimeProvider clock) : ILiveMarket
     {
+        public bool KillSwitchFails { get; set; }
+
         private readonly Dictionary<string, LiveQuote> _quotes = new(StringComparer.Ordinal);
 
         public bool KillSwitch { get; set; }
@@ -1431,7 +1532,8 @@ public class LiveTradingTests
 
         public string? WhyClosed(string symbol, DateTime utcNow) => null;
 
-        public Task<bool> KillSwitchOnAsync(CancellationToken cancellationToken) => Task.FromResult(KillSwitch);
+        public Task<bool> KillSwitchOnAsync(CancellationToken cancellationToken) => 
+            KillSwitchFails ? throw new InvalidOperationException("database down") : Task.FromResult(KillSwitch);
 
         public Task<int> PaperOpenLotsAsync(long runId, string symbol, CancellationToken cancellationToken) => Task.FromResult(PaperLots);
     }

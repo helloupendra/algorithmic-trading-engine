@@ -130,6 +130,7 @@ public sealed class IraDeskHands(
         }
 
         if (!result.WasRunning) return IraOutcome.AlreadyClosed($"run {target.RunId} is not running any more, so there was nothing to stop");
+        if (result.Warning is { } warning) return IraOutcome.Refused($"run {target.RunId}'s strategy is stopped, but it is not closed. {warning}");
 
         decimal? net = null;
         if (pnl is not null)
