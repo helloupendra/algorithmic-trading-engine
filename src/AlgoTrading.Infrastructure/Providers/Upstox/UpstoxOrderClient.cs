@@ -36,6 +36,9 @@ public sealed record UpstoxOrder(
 {
     /// <summary>Finished: nothing more can happen to it.</summary>
     public bool IsFinal => Status is "complete" or "rejected" or "cancelled";
+
+    /// <summary>At the exchange as a plain limit order: for a stop-loss order, that it was triggered ("trigger pending" before).</summary>
+    public bool IsWorking => Status == "open";
 }
 
 /// <summary>One fill.</summary>
@@ -60,7 +63,7 @@ public sealed class UpstoxOrderUnknownException(string message, string tag) : Ex
 }
 
 /// <summary>
-/// Upstox orders: limit orders placed, cancelled, and read back. Every order
+/// Upstox orders: limit and stop-loss limit orders placed, cancelled, and read back. Every order
 /// passes <see cref="UpstoxOrderGuard"/> first; nothing here retries a placement.
 /// </summary>
 /// <remarks>
@@ -119,7 +122,22 @@ public sealed class UpstoxOrderClient
     /// <exception cref="UpstoxOrderRefusedException">A desk rule refused it; nothing was sent.</exception>
     /// <exception cref="UpstoxApiException">Upstox refused it, or the sign-in is gone.</exception>
     /// <exception cref="UpstoxOrderUnknownException">It was sent, and no answer came back or the answer does not settle it (a server error, or one that cannot be read).</exception>
-    public async Task<UpstoxPlacedOrder> PlaceLimitAsync(UpstoxOrderRequest request, CancellationToken cancellationToken)
+    public Task<UpstoxPlacedOrder> PlaceLimitAsync(UpstoxOrderRequest request, CancellationToken cancellationToken) =>
+        request.Trigger is null ? PlaceAsync(request, NewTag(), cancellationToken)
+            : throw new UpstoxOrderRefusedException("A stop-loss order is placed by PlaceStopLossAsync. Nothing was sent.");
+
+    /// <summary>
+    /// Places one stop-loss limit SELL. NSE and BSE take no stop-loss market
+    /// order in options, so it carries a limit; NSE checks that limit against
+    /// its price range when the order is triggered, not when it is placed.
+    /// </summary>
+    /// <param name="tag">From <see cref="NewTag"/>, noted by the caller first: how the order is found when its answer is lost.</param>
+    /// <inheritdoc cref="PlaceLimitAsync" path="/exception"/>
+    public Task<UpstoxPlacedOrder> PlaceStopLossAsync(UpstoxOrderRequest request, string tag, CancellationToken cancellationToken) =>
+        request.Trigger is null ? throw new UpstoxOrderRefusedException("A stop-loss order needs a trigger. Nothing was sent.")
+            : PlaceAsync(request, tag, cancellationToken);
+
+    private async Task<UpstoxPlacedOrder> PlaceAsync(UpstoxOrderRequest request, string tag, CancellationToken cancellationToken)
     {
         var settings = _settings.CurrentValue.Orders;
         // The switch first, so an order with orders off costs no call at all.
@@ -131,13 +149,17 @@ public sealed class UpstoxOrderClient
 
         if (side == "SELL")
         {
+            // The orders first, then the positions: a SELL that fills in between counts as held no more, never as neither.
+            var orders = await GetOrderBookAsync(cancellationToken);
+            decimal openSells = orders
+                .Where(o => !o.IsFinal && o.InstrumentToken == instrument!.InstrumentKey && string.Equals(o.TransactionType, "SELL", StringComparison.OrdinalIgnoreCase))
+                .Sum(o => Math.Max(0, o.Quantity - (o.FilledQuantity ?? 0)));
             var positions = await _account.PositionsAsync(cancellationToken);
             decimal held = positions.Where(p => p.InstrumentToken == instrument!.InstrumentKey).Sum(p => p.Quantity);
-            UpstoxOrderGuard.CheckSell(quantity, held, request.Symbol);
+            UpstoxOrderGuard.CheckSell(quantity, held, request.Symbol, openSells);
         }
 
         var (token, _) = await _account.ResolveTokenAsync(cancellationToken);
-        string tag = NewTag();
         var body = new Dictionary<string, object>
         {
             ["quantity"] = quantity,
@@ -146,16 +168,16 @@ public sealed class UpstoxOrderClient
             ["price"] = request.LimitPrice,
             ["tag"] = tag,
             ["instrument_token"] = instrument!.InstrumentKey,
-            ["order_type"] = "LIMIT",
+            ["order_type"] = request.Trigger is null ? "LIMIT" : "SL",
             ["transaction_type"] = side,
             ["disclosed_quantity"] = 0,
-            ["trigger_price"] = 0,
+            ["trigger_price"] = request.Trigger ?? 0,
             ["is_amo"] = false,
             ["slice"] = false,
         };
 
         _counter.Add();
-        _logger.LogInformation("Upstox order {Tag}: {Side} {Quantity} {Symbol} at {Price} (limit).", tag, side, quantity, instrument.TradingSymbol, request.LimitPrice);
+        _logger.LogInformation("Upstox order {Tag}: {Side} {Quantity} {Symbol} at {Price} (limit), trigger {Trigger}.", tag, side, quantity, instrument.TradingSymbol, request.LimitPrice, request.Trigger);
 
         using var doc = await SendAsync(HttpMethod.Post, _settings.CurrentValue.OrderApiBaseUrl, PlacePath, body, token, "the order", tag, cancellationToken);
         var data = UpstoxApiClient.Data(doc.RootElement);
