@@ -524,8 +524,9 @@ export function LiveTradingPage() {
         entry that does not fill is logged as missed. An exit that does not fill alerts and is tried again until the position is closed; its script
         takes no new entry before that. No new entry after {o.rules.squareOffIst} IST, when every position closes (product{' '}
         {o.rules.product}: Upstox also squares off an intraday position near the close). A stale quote (over {o.rules.maxQuoteAgeSeconds} s), no sign-in or
-        a refusal sends nothing: a log line and an alert. Broker and desk are matched every {o.rules.reconcileMinutes} min; a difference stops that script’s
-        new orders until it is cleared here.
+        a refusal sends nothing: a log line and an alert. The whole Upstox account is matched with the desk every {o.rules.reconcileMinutes} min: a
+        difference, or a position the desk bought and has no record of, alerts and stops that script’s new orders until it is cleared here. What you
+        trade there by hand is noted in the log and left alone.
       </p>
     </div>
   )
