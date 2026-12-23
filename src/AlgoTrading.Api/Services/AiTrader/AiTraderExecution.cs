@@ -182,7 +182,7 @@ public sealed class AiTraderRuns(
 
         var result = await control.StopAsync(runId, reason, flatten: true, by: AiTraderAccount.UserName, cancellationToken);
         return result.WasRunning
-            ? new AiTraderRunStop(true, result.Flattened, $"Stopped run {runId}; squared off {result.Flattened} position(s).")
+            ? new AiTraderRunStop(true, result.Flattened, $"Stopped run {runId}; squared off {result.Flattened} position(s)." + (result.Warning is { } open ? $" {open}" : string.Empty))
             : new AiTraderRunStop(false, 0, $"Run {runId} was no longer running.");
     }
 }

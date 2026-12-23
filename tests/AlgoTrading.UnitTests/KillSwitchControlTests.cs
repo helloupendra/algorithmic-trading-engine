@@ -20,7 +20,7 @@ public sealed class KillSwitchControlTests
         var risk = DispatchProxy.Create<IRiskManagementService, DatabaseRisk>();
         ((DatabaseRisk)(object)risk).Db = db;
         var paper = RecapClockTests.Inert<IPaperTradingService>.Create();
-        return (new KillSwitchControl(risk, paper, desk.RunControl(db), desk.Registry, db), risk, paper);
+        return (new KillSwitchControl(risk, paper, desk.RunControl(db), desk.Registry, db) { RetryDelays = [TimeSpan.Zero] }, risk, paper);
     }
 
     public class DatabaseRisk : DispatchProxy
@@ -188,6 +188,7 @@ public sealed class KillSwitchControlTests
         };
         var response = Assert.IsType<ObjectResult>(await endpoint.ActivateKillSwitch("Stop", control, CancellationToken.None));
         Assert.Equal(503, response.StatusCode);
+        Assert.Contains("1 paper position(s) are still open.", System.Text.Json.JsonSerializer.Serialize(response.Value));
         Assert.True((await risk.GetKillSwitchStateAsync(CancellationToken.None)).IsActive);
         Assert.Equal("Running", desk.Runs().Single().Status); // A manual book is not a strategy process.
     }

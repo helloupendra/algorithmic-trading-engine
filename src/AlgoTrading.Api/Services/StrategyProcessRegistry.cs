@@ -22,7 +22,7 @@ internal sealed class RunSharedState
     /// <summary>Trailing-stop peaks of the run, its groups and its open legs. Never persisted.</summary>
     public readonly RiskTrailState Trail = new();
 
-    public readonly TaskCompletionSource<int> StopCompletion =
+    public readonly TaskCompletionSource<StrategyRunControl.StopResult> StopCompletion =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     // 0 = running, 1 = a stop (deliberate or runner exit) has been claimed.
@@ -125,11 +125,11 @@ public sealed record RunningStrategy(
     }
 
     /// <summary>
-    /// Completed (with the number of positions flattened) once whoever owns the
+    /// Completed (with what the stop came to) once whoever owns the
     /// stop has finished its bookkeeping. Concurrent stoppers await this instead
     /// of flattening a second time.
     /// </summary>
-    internal TaskCompletionSource<int> StopCompletion => Shared.StopCompletion;
+    internal TaskCompletionSource<StrategyRunControl.StopResult> StopCompletion => Shared.StopCompletion;
 
     /// <summary>
     /// True once a stop has been claimed, whether by StrategyRunControl or by the
@@ -145,6 +145,11 @@ public sealed record RunningStrategy(
     /// </summary>
     internal bool TryClaimStop() => Interlocked.CompareExchange(ref Shared.StopState, 1, 0) == 0;
 }
+
+/// <summary>A stop that has not closed every position yet: what is needed to go on with it.</summary>
+/// <param name="NextUtc">Not worked again before this.</param>
+/// <param name="ToldUtc">When the owner was last told; MinValue when never.</param>
+internal sealed record UnfinishedStop(string Reason, string By, string? LastError, DateTime NextUtc, DateTime ToldUtc);
 
 /// <summary>
 /// Why and when a run of a strategy ended, kept in memory after the entry is
@@ -225,6 +230,17 @@ public sealed class StrategyProcessRegistry
     /// and a lock cannot be held across an await.
     /// </summary>
     public SemaphoreSlim StartGate { get; } = new(1, 1);
+
+    /// <summary>
+    /// Stops whose runner is gone but whose positions are not all closed, by
+    /// run. Taking one out is the claim to work it. In memory only: after a
+    /// restart the row, still "Stopping", is found by the startup reconcile.
+    /// </summary>
+    internal ConcurrentDictionary<long, UnfinishedStop> UnfinishedStops { get; } = new();
+
+    /// <summary>Queues a stop that broke off before it could look at what is open; nobody was told yet.</summary>
+    internal void LeaveUnfinished(long runId, string reason, string by, string? lastError) =>
+        UnfinishedStops.TryAdd(runId, new UnfinishedStop(reason, by, lastError, DateTime.UtcNow, DateTime.MinValue));
 
     public int Count => _running.Count;
 
@@ -681,7 +697,8 @@ public sealed class StrategyProcessRegistry
             // Never leave the registry pointing at a dead process.
             RecordExit(entry, reason);
             Remove(entry.RunId);
-            entry.StopCompletion.TrySetResult(0);
+            if (entry.StopCompletion.TrySetResult(new StrategyRunControl.StopResult(true, 0, StillOpen: null)))
+                LeaveUnfinished(entry.RunId, reason, "runner", reason);
             try { process.Dispose(); } catch { /* already gone */ }
         }
     }

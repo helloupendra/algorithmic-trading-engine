@@ -77,7 +77,9 @@ public interface IPaperTradingService
 
     /// <summary>
     /// Squares off every open position of every run (global kill switch).
-    /// Delegates to <see cref="FlattenRunAsync"/> per run.
+    /// Delegates to <see cref="FlattenRunAsync"/> per run. A run that fails never
+    /// keeps the others open: every run is tried, then the failures are thrown
+    /// together as an <see cref="AggregateException"/>.
     /// </summary>
     Task FlattenAllPositionsAsync(CancellationToken cancellationToken = default);
 
@@ -85,7 +87,8 @@ public interface IPaperTradingService
     /// Squares off every open position of one run at the latest live quote
     /// (falling back to the last mark price, then the entry price), recording a
     /// CLOSE_GROUP signal per group whose metadata carries <paramref name="reason"/>.
-    /// Returns the number of positions closed.
+    /// Returns the number of positions closed. When a position cannot be closed the
+    /// others still are, and then the first failure is thrown.
     /// </summary>
     Task<int> FlattenRunAsync(
         long simulationRunId,

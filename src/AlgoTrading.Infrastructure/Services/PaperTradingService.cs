@@ -974,16 +974,42 @@ public class PaperTradingService : IPaperTradingService
             .Distinct()
             .ToListAsync(cancellationToken);
 
+        List<Exception>? failures = null;
         foreach (var runId in runIds)
         {
-            int flattened = await FlattenRunAsync(runId, "GLOBAL_KILL_SWITCH", cancellationToken);
-            if (flattened > 0)
+            try
             {
-                await PublishAsync(runId, DeskEventKinds.Risk, symbol: null,
-                    $"Kill switch: {Plural(flattened, "position")} squared off");
+                int flattened = await FlattenRunAsync(runId, "GLOBAL_KILL_SWITCH", cancellationToken);
+                if (flattened > 0)
+                {
+                    await PublishAsync(runId, DeskEventKinds.Risk, symbol: null,
+                        $"Kill switch: {Plural(flattened, "position")} squared off");
+                }
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                (failures ??= []).Add(new InvalidOperationException($"Run {runId} was not fully squared off: {ex.Message}", ex));
             }
         }
+
+        if (failures is not null) throw new AggregateException(failures);
     }
+
+    /// <summary>
+    /// Forgets what a failed save left in the context: the next save would send
+    /// it again and fail for the same reason, and a position read before the
+    /// failure would be believed over the database.
+    /// </summary>
+    private void ForgetFailed(HashSet<object> before)
+    {
+        foreach (var entry in _dbContext.ChangeTracker.Entries().ToList())
+        {
+            if (!before.Contains(entry.Entity) || entry.Entity is PaperPosition) entry.State = EntityState.Detached;
+        }
+    }
+
+    private HashSet<object> Tracked() =>
+        _dbContext.ChangeTracker.Entries().Select(x => x.Entity).ToHashSet(ReferenceEqualityComparer.Instance);
 
     public async Task<int> FlattenRunAsync(
         long simulationRunId,
@@ -1058,6 +1084,11 @@ public class PaperTradingService : IPaperTradingService
     /// because its feed stalled at 11:27 is worse than a leg closed at 11:27's
     /// price. The fill says so ("priced on a stale quote (N s old)"), and like
     /// any live market fill it crosses the spread.
+    /// <para>
+    /// Each leg stands alone, its order and its position saved together or not
+    /// at all: one that fails never keeps the others open. The first failure is
+    /// thrown once every leg was tried.
+    /// </para>
     /// </remarks>
     private async Task<int> CloseOpenPositionsAsync(
         SimulationRun run,
@@ -1088,6 +1119,7 @@ public class PaperTradingService : IPaperTradingService
             : recapNow ?? now;
 
         int closed = 0;
+        System.Runtime.ExceptionServices.ExceptionDispatchInfo? failure = null;
 
         // One CLOSE_GROUP signal per group, carrying a closing leg for each open
         // position in that group — the same shape the runner emits when it exits
@@ -1105,8 +1137,18 @@ public class PaperTradingService : IPaperTradingService
                 CreatedUtc = now
             };
 
-            await _dbContext.SimulationSignals.AddAsync(signal, cancellationToken);
-            await _dbContext.SaveChangesAsync(cancellationToken);
+            var before = Tracked();
+            try
+            {
+                await _dbContext.SimulationSignals.AddAsync(signal, cancellationToken);
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+            {
+                failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                ForgetFailed(before);
+                continue;
+            }
 
             var booked = new List<BookedLeg>();
             foreach (var pos in group)
@@ -1126,16 +1168,35 @@ public class PaperTradingService : IPaperTradingService
                 // Reduce-only: if another stopper closed this position between the
                 // snapshot above and now, the closing leg is skipped instead of
                 // opening a reverse position on a run that is being stopped.
-                bool closedLeg = await CreateOrderAndApplyPositionAsync(
-                    signal, leg, fill, cancellationToken, bypassRiskCheck: true, reduceOnly: true,
-                    atUtc: replay || recapNow.HasValue ? atUtc : null, booked: booked);
-                if (closedLeg) closed++;
+                before = Tracked();
+                try
+                {
+                    var bookedLeg = new List<BookedLeg>();
+                    bool closedLeg;
+                    await using (var transaction = _dbContext.Database.IsRelational() && _dbContext.Database.CurrentTransaction is null
+                        ? await _dbContext.Database.BeginTransactionAsync(cancellationToken) : null)
+                    {
+                        closedLeg = await CreateOrderAndApplyPositionAsync(
+                            signal, leg, fill, cancellationToken, bypassRiskCheck: true, reduceOnly: true,
+                            atUtc: replay || recapNow.HasValue ? atUtc : null, booked: bookedLeg);
+                        if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+                    }
+
+                    booked.AddRange(bookedLeg);
+                    if (closedLeg) closed++;
+                }
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
+                {
+                    failure ??= System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(ex);
+                    ForgetFailed(before);
+                }
             }
 
             // Each leg was saved on its own above, so the group's fills are all in.
             PublishBooked(run, signal, booked, reason);
         }
 
+        failure?.Throw();
         return closed;
     }
 

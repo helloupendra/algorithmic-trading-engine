@@ -52,10 +52,17 @@ public class RiskController : ControllerBase
         if (!result.Complete)
         {
             PublishKillSwitch("Kill switch active; stopping is incomplete and needs attention");
+            HttpContext.Describe($"Pulled the kill switch, but not everything is closed. {result.Left}", "killswitch");
+            await _notifier.NotifyAsync(
+                NotificationCategory.Risk,
+                NotificationSeverity.Error,
+                result.LivePositions.Length > 0 ? "Kill switch ACTIVE — REAL POSITIONS STILL OPEN" : "Kill switch ACTIVE — not everything is closed",
+                $"{result.Left} By {User.GetUserName() ?? "admin"}.",
+                cancellationToken: CancellationToken.None);
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new
             {
-                message = "Kill switch is active, but some runs or positions could not be stopped. Retry the stop and inspect the remaining runs.",
-                result.RemainingRuns, result.OpenPositions,
+                message = $"Kill switch is active, but not everything is closed. {result.Left}",
+                result.RemainingRuns, result.OpenPositions, result.LivePositions,
             });
         }
         PublishKillSwitch($"Kill switch activated by {User.GetUserName() ?? "admin"}: strategies stopped and every position flattened");

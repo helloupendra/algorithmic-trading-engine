@@ -41,6 +41,26 @@ public sealed class LiveTradingClock(
     private DateTime _blindToldUtc = DateTime.MinValue;
     private bool _startChecked;
     private int _owedExits;
+    private readonly SemaphoreSlim _wake = new(0, 1);
+
+    /// <summary>Looks now instead of at the next tick.</summary>
+    public void Wake()
+    {
+        try
+        {
+            _wake.Release();
+        }
+        catch (SemaphoreFullException)
+        {
+            // Already asked to look.
+        }
+    }
+
+    /// <summary>Closes a run's live positions whatever became of its paper ones: asked for in the ledger, then worked like every owed exit.</summary>
+    public async Task ExitRunAsync(long runId, string reason)
+    {
+        if (await router.AskExitsAsync(runId, reason) > 0) Wake();
+    }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -61,7 +81,7 @@ public sealed class LiveTradingClock(
                 logger.LogError(ex, "Live trading clock failed a tick.");
             }
 
-            await Task.Delay(TimeSpan.FromSeconds(_owedExits > 0 ? 5 : 15), stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
+            await _wake.WaitAsync(TimeSpan.FromSeconds(_owedExits > 0 ? 5 : 15), stoppingToken).ContinueWith(_ => { }, CancellationToken.None);
         }
     }
 

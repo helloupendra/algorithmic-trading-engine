@@ -55,8 +55,10 @@ public sealed class StrategyRunControl
     private readonly ISystemNotifier _notifier;
     private readonly ILogger<StrategyRunControl> _logger;
     private readonly IDeskEventPublisher? _deskEvents;
+    private readonly LiveTrading.LiveTradingClock? _live;
 
     /// <param name="deskEvents">Tells the console a run changed; null where nobody is watching (tests).</param>
+    /// <param name="live">Closes the run's live positions when its paper ones cannot be closed.</param>
     public StrategyRunControl(
         TradingDbContext dbContext,
         IPaperTradingService paperTradingService,
@@ -68,8 +70,10 @@ public sealed class StrategyRunControl
         ISystemNotifier notifier,
         ILogger<StrategyRunControl> logger,
         IDeskEventPublisher? deskEvents = null,
-        IMarketReplayBook? replayBook = null)
+        IMarketReplayBook? replayBook = null,
+        LiveTrading.LiveTradingClock? live = null)
     {
+        _live = live;
         _dbContext = dbContext;
         _paperTradingService = paperTradingService;
         _processSettings = processSettings;
@@ -91,8 +95,34 @@ public sealed class StrategyRunControl
     public IReadOnlyList<TimeSpan> UnknownProbeRetryDelays { get; init; } =
         new[] { TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8) };
 
+    /// <summary>The waits before a square-off that did not close everything is tried again, inside one stop.</summary>
+    public IReadOnlyList<TimeSpan> SquareOffRetryDelays { get; init; } = new[] { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(3) };
+
+    /// <summary>How long an unfinished stop waits before the desk works it again.</summary>
+    private static readonly TimeSpan UnfinishedGap = TimeSpan.FromSeconds(10);
+
+    /// <summary>The owner is told of a stop that stays unfinished this often.</summary>
+    private static readonly TimeSpan UnfinishedReminder = TimeSpan.FromMinutes(10);
+
     /// <param name="Carried">Legs moved to the owner's manual book (a stop at the market close only).</param>
-    public sealed record StopResult(bool WasRunning, int Flattened, int Carried = 0);
+    /// <param name="StillOpen">
+    /// Positions still open although a square-off was asked for; null when that could not be read. The run then
+    /// stays "Stopping" and the desk goes on (<see cref="RetryUnfinishedStopsAsync"/>).
+    /// </param>
+    public sealed record StopResult(bool WasRunning, int Flattened, int Carried = 0, int? StillOpen = 0)
+    {
+        /// <summary>Nothing was left behind.</summary>
+        public bool Closed => StillOpen == 0;
+
+        /// <summary>What the person who stopped it must know, or null when all is closed.</summary>
+        public string? Warning => StillOpen switch
+        {
+            0 => null,
+            null => "Whether its positions are closed could not be confirmed. The run stays \"Stopping\" and the desk tries again until they are.",
+            1 => "1 position is STILL OPEN. The run stays \"Stopping\" and the desk tries again until it is closed.",
+            { } n => $"{n} positions are STILL OPEN. The run stays \"Stopping\" and the desk tries again until they are closed.",
+        };
+    }
 
     /// <param name="Unverified">Runs whose runner could be neither confirmed nor ruled out: left as they were, and reported.</param>
     public sealed record ReconcileResult(int Adopted, int Closed, int Unverified = 0);
@@ -127,8 +157,7 @@ public sealed class StrategyRunControl
         {
             _logger.LogInformation("Stop of run {RunId} ({Name} on {Underlying}) already in progress; waiting for it ({Reason}).",
                 runId, entry.Name, entry.Underlying, reason);
-            int flattenedByOwner = await entry.StopCompletion.Task.ConfigureAwait(false);
-            return new StopResult(true, flattenedByOwner);
+            return await entry.StopCompletion.Task.ConfigureAwait(false);
         }
 
         return await FinishStopAsync(entry, reason, by, lastError: null, flatten, runnerAlreadyExited: false);
@@ -165,8 +194,7 @@ public sealed class StrategyRunControl
         {
             _logger.LogInformation("Stop of run {RunId} ({Name} on {Underlying}) already in progress; waiting for it ({Reason}).",
                 runId, entry.Name, entry.Underlying, reason);
-            int flattenedByOwner = await entry.StopCompletion.Task.ConfigureAwait(false);
-            return new StopResult(true, flattenedByOwner);
+            return await entry.StopCompletion.Task.ConfigureAwait(false);
         }
 
         return await FinishStopAsync(entry, reason, MarketCloseBy, lastError: null, flatten: true,
@@ -185,7 +213,10 @@ public sealed class StrategyRunControl
     /// <paramref name="noteMissingRunner"/> the reason gets "(runner process was
     /// not found)" appended; pass false when the reason already says so.
     /// </summary>
-    public async Task<StopResult> StopOrphanAsync(long runId, string reason, bool flatten, string by, bool noteMissingRunner = true)
+    public Task<StopResult> StopOrphanAsync(long runId, string reason, bool flatten, string by, bool noteMissingRunner = true)
+        => StopOrphanAsync(runId, reason, flatten, by, noteMissingRunner, earlier: null);
+
+    private async Task<StopResult> StopOrphanAsync(long runId, string reason, bool flatten, string by, bool noteMissingRunner, UnfinishedStop? earlier)
     {
         var run = await _dbContext.SimulationRuns.AsNoTracking()
             .FirstOrDefaultAsync(x => x.Id == runId && x.Mode == LivePaperMode);
@@ -197,25 +228,160 @@ public sealed class StrategyRunControl
         _logger.LogWarning("Strategy run {RunId} ({Strategy}) is {Status} but has no runner process; closing it without a process to stop.",
             runId, run.StrategyName, run.Status);
 
+        // Taken out while it is worked here, so the retry loop leaves it alone.
+        if (_registry.UnfinishedStops.TryRemove(runId, out var waiting)) earlier ??= waiting;
+
         await MarkRunStoppingAsync(runId, run.UserId, reason);
 
+        var recorded = noteMissingRunner ? $"{reason} (runner process was not found)" : reason;
+        var (flattened, left) = flatten ? await SquareOffAsync(runId, reason) : (0, 0);
+        if (left != 0)
+        {
+            var unfinished = new StopResult(true, flattened, StillOpen: left);
+            await LeaveUnfinishedAsync(runId, run.UserId, run.StrategyName, recorded, by, earlier?.LastError, unfinished, earlier);
+            return unfinished;
+        }
+
+        // Another stop of the same run may have finished it meanwhile; one is recorded.
+        string? status = await _dbContext.SimulationRuns.AsNoTracking()
+            .Where(x => x.Id == runId).Select(x => x.Status).FirstOrDefaultAsync(CancellationToken.None);
+        if (IsOpenStatus(status))
+        {
+            await RecordRunStoppedAsync(runId, run.StrategyName, recorded, by, earlier?.LastError, CancellationToken.None);
+            await ClearRunnerPidAsync(runId);
+        }
+
+        return new StopResult(true, flattened);
+    }
+
+    /// <summary>
+    /// Squares the run off and looks at what is left, a few times over: a
+    /// failure here is nearly always the database busy for a moment.
+    /// </summary>
+    /// <returns>Positions closed, and positions still open (null when that could not be read).</returns>
+    private async Task<(int Flattened, int? Left)> SquareOffAsync(long runId, string reason)
+    {
         int flattened = 0;
-        if (flatten)
+        int? before = await OpenPositionsAsync(runId);
+        for (int attempt = 0; ; attempt++)
         {
             try
             {
-                flattened = await _paperTradingService.FlattenRunAsync(runId, reason, CancellationToken.None);
+                flattened += await _paperTradingService.FlattenRunAsync(runId, reason, CancellationToken.None);
             }
             catch (Exception ex)
             {
-                _logger.LogError(ex, "Flatten failed for orphaned strategy run {RunId}.", runId);
+                _logger.LogError(ex, "Flatten failed for strategy run {RunId} (try {Attempt}).", runId, attempt + 1);
+                _registry.AppendLog(runId, $"flatten failed: {ex.Message}");
+            }
+
+            int? left = await OpenPositionsAsync(runId);
+            if (left == 0 || attempt >= SquareOffRetryDelays.Count)
+            {
+                // A try that failed half way does not say how many it closed.
+                if (before is { } had && left is { } has) flattened = Math.Max(flattened, had - has);
+                return (flattened, left);
+            }
+
+            await Task.Delay(SquareOffRetryDelays[attempt]);
+        }
+    }
+
+    private async Task<int?> OpenPositionsAsync(long runId)
+    {
+        try
+        {
+            return await _dbContext.PaperPositions.AsNoTracking()
+                .CountAsync(x => x.SimulationRunId == runId && x.Status == "Open", CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "The open positions of strategy run {RunId} could not be read.", runId);
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The runner is gone and positions are not: the run keeps its "Stopping"
+    /// row (so it can be stopped again, and a restart finds it), its live
+    /// positions are closed without waiting for the paper ones, the owner is
+    /// told, and <see cref="RetryUnfinishedStopsAsync"/> goes on. Never throws.
+    /// </summary>
+    private async Task LeaveUnfinishedAsync(
+        long runId, long ownerUserId, string strategyName, string reason, string by, string? lastError, StopResult result, UnfinishedStop? earlier)
+    {
+        var now = DateTime.UtcNow;
+        bool tell = earlier is null || now - earlier.ToldUtc >= UnfinishedReminder;
+        _registry.UnfinishedStops[runId] = new UnfinishedStop(reason, by, lastError, now + UnfinishedGap, tell ? now : earlier!.ToldUtc);
+        _logger.LogError("Strategy run {RunId} ({Strategy}) is not closed: {Left} position(s) still open. Tried again in {Seconds} s.",
+            runId, strategyName, result.StillOpen?.ToString() ?? "unknown", UnfinishedGap.TotalSeconds);
+
+        if (_live is not null)
+        {
+            try
+            {
+                await _live.ExitRunAsync(runId, reason);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "The live positions of strategy run {RunId} could not be asked to close.", runId);
             }
         }
 
-        var recorded = noteMissingRunner ? $"{reason} (runner process was not found)" : reason;
-        await RecordRunStoppedAsync(runId, run.StrategyName, recorded, by, lastError: null, CancellationToken.None);
-        await ClearRunnerPidAsync(runId);
-        return new StopResult(true, flattened);
+        if (!tell) return;
+        PublishRunEvent(runId, ownerUserId, $"Stopping: {result.Warning}");
+        try
+        {
+            await _notifier.NotifyAsync(
+                NotificationCategory.StrategyRun,
+                NotificationSeverity.Error,
+                $"Run #{runId}: stopped, but not closed",
+                $"{strategyName}: {result.Warning} ({reason})",
+                simulationRunId: runId,
+                cancellationToken: CancellationToken.None);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Could not send the alert for unfinished strategy run {RunId}.", runId);
+        }
+    }
+
+    /// <summary>
+    /// Works again on the stops that left positions open. Called on every pass
+    /// of the risk guard (and by the kill switch with <paramref name="all"/>,
+    /// which does not wait for their time). Returns how many were finished.
+    /// </summary>
+    public async Task<int> RetryUnfinishedStopsAsync(bool all = false)
+    {
+        int finished = 0;
+        foreach (var (runId, stop) in _registry.UnfinishedStops.ToArray())
+        {
+            if (!all && DateTime.UtcNow < stop.NextUtc) continue;
+            if (!_registry.UnfinishedStops.TryRemove(new KeyValuePair<long, UnfinishedStop>(runId, stop))) continue; // being worked elsewhere
+            bool closed = false;
+            try
+            {
+                var result = await StopOrphanAsync(runId, stop.Reason, flatten: true, stop.By, noteMissingRunner: false, stop);
+                closed = !result.WasRunning || result.Closed;
+                if (!result.WasRunning || !result.Closed) continue;
+                finished++;
+                if (stop.ToldUtc == DateTime.MinValue) continue; // nobody heard it was open
+                await _notifier.NotifyAsync(
+                    NotificationCategory.StrategyRun,
+                    NotificationSeverity.Warning,
+                    $"Run #{runId}: now closed",
+                    $"Every position of the run is closed and it is stopped ({stop.Reason}).",
+                    simulationRunId: runId,
+                    cancellationToken: CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, "Unfinished stop of strategy run {RunId} failed again.", runId);
+                if (!closed) _registry.UnfinishedStops.TryAdd(runId, stop with { NextUtc = DateTime.UtcNow + UnfinishedGap });
+            }
+        }
+
+        return finished;
     }
 
     public static bool IsOpenStatus(string? status)
@@ -382,6 +548,7 @@ public sealed class StrategyRunControl
         {
             var result = await StopOrphanAsync(run.Id, RestartReason, flatten: true, by: "api", noteMissingRunner: false);
             if (!result.WasRunning) return Adoption.Skipped;
+            if (!result.Closed) return Adoption.Skipped;         // said by the stop itself, which goes on with it
 
             _logger.LogWarning("Strategy run {RunId} ({Strategy}) was {Status} with no live runner; closed as Stopped ({Flattened} position(s) squared off).",
                 run.Id, run.StrategyName, run.Status, result.Flattened);
@@ -522,6 +689,8 @@ public sealed class StrategyRunControl
     /// mark the run Stopping → stop the runner → flatten → persist RUN_STOPPED →
     /// registry bookkeeping → dispose. Every step is isolated so a failure in one
     /// never skips the rest, and the entry's StopCompletion is always resolved.
+    /// RUN_STOPPED is written only when the flatten left nothing open; else the
+    /// run stays Stopping (<see cref="LeaveUnfinishedAsync"/>).
     /// </summary>
     private async Task<StopResult> FinishStopAsync(
         RunningStrategy entry,
@@ -536,6 +705,7 @@ public sealed class StrategyRunControl
         long runId = entry.RunId;
         int flattened = 0;
         int carried = 0;
+        StopResult? outcome = null;
 
         try
         {
@@ -574,35 +744,37 @@ public sealed class StrategyRunControl
                 }
             }
 
+            int? left = 0;
             if (flatten)
             {
-                try
+                (flattened, left) = await SquareOffAsync(runId, reason);
+                if (flattened > 0)
                 {
-                    flattened = await _paperTradingService.FlattenRunAsync(entry.RunId, reason, CancellationToken.None);
-                    if (flattened > 0)
+                    _registry.AppendLog(runId, $"squared off {flattened} open position(s) at last mark");
+                    if (runnerAlreadyExited)
                     {
-                        _registry.AppendLog(runId, $"squared off {flattened} open position(s) at last mark");
-                        if (runnerAlreadyExited)
-                        {
-                            _logger.LogWarning("Strategy {StrategyId} run {RunId}: runner exited with {Count} open position(s); squared off.",
-                                strategyId, entry.RunId, flattened);
-                        }
+                        _logger.LogWarning("Strategy {StrategyId} run {RunId}: runner exited with {Count} open position(s); squared off.",
+                            strategyId, entry.RunId, flattened);
                     }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogError(ex, "Flatten failed for strategy {StrategyId} run {RunId}.", strategyId, entry.RunId);
-                    _registry.AppendLog(runId, $"flatten failed: {ex.Message}");
                 }
             }
 
-            try
+            outcome = new StopResult(true, flattened, carried, left);
+            if (!outcome.Closed)
             {
-                await RecordRunStoppedAsync(entry.RunId, entry.Name, reason, by, lastError, CancellationToken.None);
+                _registry.AppendLog(runId, outcome.Warning!);
+                await LeaveUnfinishedAsync(runId, entry.UserId, entry.Name, reason, by, lastError, outcome, earlier: null);
             }
-            catch (Exception ex)
+            else
             {
-                _logger.LogError(ex, "Failed to persist stop of strategy {StrategyId} run {RunId}.", strategyId, entry.RunId);
+                try
+                {
+                    await RecordRunStoppedAsync(entry.RunId, entry.Name, reason, by, lastError, CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogError(ex, "Failed to persist stop of strategy {StrategyId} run {RunId}.", strategyId, entry.RunId);
+                }
             }
 
             await ClearRunnerPidAsync(runId);
@@ -612,14 +784,21 @@ public sealed class StrategyRunControl
 
             await DisposeProcessAsync(entry, runnerAlreadyExited);
 
-            _logger.LogInformation("Strategy {StrategyId} ({Name}) run {RunId} on {Underlying} stopped: {Reason} (by {By}, flattened {Flattened}, carried {Carried})",
-                strategyId, entry.Name, runId, entry.Underlying, reason, by, flattened, carried);
+            _logger.LogInformation("Strategy {StrategyId} ({Name}) run {RunId} on {Underlying} stopped: {Reason} (by {By}, flattened {Flattened}, carried {Carried}, still open {Left})",
+                strategyId, entry.Name, runId, entry.Underlying, reason, by, flattened, carried, left?.ToString() ?? "unknown");
 
-            return new StopResult(true, flattened, carried);
+            return outcome;
         }
         finally
         {
-            entry.StopCompletion.TrySetResult(flattened);
+            if (outcome is null)
+            {
+                // Broke off before the square-off was looked at: nobody may read it as closed, and it is gone on with.
+                outcome = new StopResult(true, flattened, carried, StillOpen: null);
+                if (flatten) _registry.LeaveUnfinished(runId, reason, by, lastError);
+            }
+
+            entry.StopCompletion.TrySetResult(outcome);
         }
     }
 
