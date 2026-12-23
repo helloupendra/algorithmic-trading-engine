@@ -3,6 +3,7 @@ using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Contracts.Simulator;
 using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Persistence;
+using AlgoTrading.Infrastructure.Providers.Upstox;
 using AlgoTrading.Infrastructure.Services;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -817,15 +818,192 @@ public class LiveTradingTests
         await desk.Router.ProcessAsync(desk.Buy(), CancellationToken.None);
 
         desk.Broker.Net[Call] = 0m;                              // Upstox shows nothing; the desk holds 65
-        bool matched = await desk.Clock.ReconcileAsync(CancellationToken.None);
+        Assert.True(await desk.Clock.ReconcileAsync(CancellationToken.None));
+        Assert.Null(desk.RouteRow().HaltReason);                 // one look is not enough
+        Assert.False(await desk.Clock.ReconcileAsync(CancellationToken.None));
 
-        Assert.False(matched);
         Assert.Contains("disagree", desk.RouteRow().HaltReason);
         Assert.Contains(desk.Lines(), x => x.Kind == "Reconcile");
         Assert.Contains(desk.Alerts, a => a.Title.Contains("disagree"));
 
         desk.Broker.Net[Call] = 65m;
         Assert.True(await desk.Clock.ReconcileAsync(CancellationToken.None));
+        Assert.Contains(desk.Lines(), x => x.Kind == "Reconcile" && x.Severity == "info" && x.Message.StartsWith("No longer so"));
+    }
+
+    private const string AtUpstox = "NIFTY 25500 CE 23 DEC 26";
+
+    [Theory]
+    [InlineData(LiveRouteModes.Live)]
+    [InlineData(LiveRouteModes.Off)]                             // switched off after the order: still looked at
+    public async Task A_position_the_desk_bought_and_has_no_record_of_is_found_with_an_empty_ledger(string now)
+    {
+        using var desk = new LiveDesk();
+        desk.Route(LiveRouteModes.Live, 1, "SpotRunnerV2");
+        desk.Route(LiveRouteModes.Live, 1);
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Live.UnknownNext = true;                            // no answer; it did fill
+        await desk.Router.ProcessAsync(desk.Buy(), CancellationToken.None);
+        Assert.Empty(desk.Positions());
+        await desk.ClearAsync();
+        desk.Route(now, 1);
+        if (now == LiveRouteModes.Off) desk.Route(LiveRouteModes.Off, 1, "SpotRunnerV2");
+
+        desk.Broker.Others.Add(new BrokerContract(AtUpstox, 65m, 65m, ["ofno-0123456789ab"], null));
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        Assert.False(await desk.Clock.ReconcileAsync(CancellationToken.None));
+
+        Assert.Contains("no record here", desk.RouteRow().HaltReason);
+        Assert.Null(desk.RouteRow("SpotRunnerV2").HaltReason);   // the tag in the log names the script
+        Assert.Single(desk.Alerts, a => a.Title.Contains("disagree") && a.Message.Contains("close them at Upstox by hand"));
+    }
+
+    [Fact]
+    public async Task A_lost_position_no_line_names_stops_every_live_script()
+    {
+        using var desk = new LiveDesk();
+        desk.Route(LiveRouteModes.Live, 1);
+        desk.Route(LiveRouteModes.Live, 1, "SpotRunnerV2");
+        desk.Broker.Others.Add(new BrokerContract(AtUpstox, 65m, 65m, ["ofno-ffffffffffff"], null));
+
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        Assert.False(await desk.Clock.ReconcileAsync(CancellationToken.None));
+        Assert.NotNull(desk.RouteRow().HaltReason);
+        Assert.NotNull(desk.RouteRow("SpotRunnerV2").HaltReason);
+    }
+
+    [Fact]
+    public async Task What_the_owner_trades_by_hand_is_noted_once_and_stops_nothing()
+    {
+        using var desk = await HoldingAsync();
+        desk.Broker.DeskNet[Call] = 65m;
+        desk.Broker.Net[Call] = 130m;                            // one lot more in the desk's own contract
+        desk.Broker.Others.Add(new BrokerContract("RELIANCE", 10m, 0m, [], null));
+        desk.Broker.Others.Add(new BrokerContract("NIFTY 26000 CE 23 DEC 26", -65m, 0m, [], null));
+
+        for (int i = 0; i < 4; i++) Assert.True(await desk.Clock.ReconcileAsync(CancellationToken.None));
+
+        Assert.Null(desk.RouteRow().HaltReason);
+        Assert.Empty(desk.Alerts);
+        var lines = desk.Lines().Where(x => x.Kind == "Reconcile").ToList();
+        Assert.Equal(3, lines.Count);
+        Assert.All(lines, x => Assert.Equal("info", x.Severity));
+        Assert.Contains(lines, x => x.Message.Contains($"{Call}: 65 units"));
+    }
+
+    [Fact]
+    public async Task A_fill_that_is_not_in_the_ledger_yet_is_no_difference()
+    {
+        using var desk = new LiveDesk();
+        desk.Route(LiveRouteModes.Live, 1);
+        desk.Market.PaperLots = 2;
+        desk.Market.Quote(Call, 120m, 119.9m, 120m);
+        desk.Broker.Net[Call] = 65m;                             // Upstox shows it at once
+        int looks = 0;
+        desk.Live.OnRead = () =>
+        {
+            for (int i = 0; i < 2; i++, looks++)
+                Assert.True(desk.Clock.ReconcileAsync(CancellationToken.None).GetAwaiter().GetResult());
+        };
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Buy(), CancellationToken.None);
+
+        desk.Broker.Net[Call] = 0m;                              // and the sale too
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+
+        Assert.True(looks >= 4);
+        Assert.Null(desk.RouteRow().HaltReason);
+        Assert.DoesNotContain(desk.Lines(), x => x.Kind == "Reconcile");
+    }
+
+    [Fact]
+    public async Task A_difference_that_stays_is_said_again_but_the_owners_clear_holds()
+    {
+        using var desk = await HoldingAsync();
+        desk.Broker.Net[Call] = 0m;
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        Assert.True(await desk.ClearAsync());
+
+        desk.Advance(TimeSpan.FromMinutes(5));
+        Assert.False(await desk.Clock.ReconcileAsync(CancellationToken.None));
+        Assert.Single(desk.Alerts, a => a.Title.Contains("disagree"));
+        desk.Advance(TimeSpan.FromMinutes(5));
+        Assert.False(await desk.Clock.ReconcileAsync(CancellationToken.None));
+        Assert.Equal(2, desk.Alerts.Count(a => a.Title.Contains("disagree")));
+        Assert.Null(desk.RouteRow().HaltReason);
+    }
+
+    [Fact]
+    public async Task No_exit_goes_beside_a_desk_sell_still_open_at_upstox()
+    {
+        using var desk = await HoldingAsync();
+        desk.Broker.Open[Call] = $"SELL {Call}, 65 units at ₹119.90, tag ofno-aaaaaaaaaaaa";
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        Assert.False(await desk.Clock.ReconcileAsync(CancellationToken.None));
+        Assert.Contains("no script is working it", desk.RouteRow().HaltReason);
+
+        desk.Market.PaperLots = 0;
+        int sent = desk.Live.Attempts;
+        await desk.SweepAsync();
+        Assert.Equal(1, await desk.SweepAsync());                // owed, and waiting
+        Assert.Equal(sent, desk.Live.Attempts);
+    }
+
+    [Fact]
+    public async Task An_account_that_cannot_be_read_with_a_position_open_is_said_after_five_minutes()
+    {
+        using var desk = await HoldingAsync();
+        desk.Broker.NetFails = true;
+        Assert.True(await desk.Clock.ReconcileAsync(CancellationToken.None));
+        desk.Advance(TimeSpan.FromMinutes(4));
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        Assert.Empty(desk.Alerts);
+
+        desk.Advance(TimeSpan.FromMinutes(2));
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        await desk.Clock.ReconcileAsync(CancellationToken.None);
+        Assert.Single(desk.Alerts, a => a.Title.Contains("account not read") && a.Message.Contains("for 6 min"));
+        Assert.Null(desk.RouteRow().HaltReason);
+    }
+
+    [Fact]
+    public async Task The_clock_takes_its_second_look_at_the_next_tick()
+    {
+        using var desk = await HoldingAsync();
+        desk.Broker.Net[Call] = 0m;
+        await desk.Clock.TickAsync(CancellationToken.None);
+        desk.Advance(TimeSpan.FromSeconds(15));
+        await desk.Clock.TickAsync(CancellationToken.None);
+        Assert.Contains("disagree", desk.RouteRow().HaltReason);
+    }
+
+    [Fact]
+    public void The_account_is_put_together_from_positions_and_the_desks_own_orders()
+    {
+        static UpstoxPosition Held(string key, string name, decimal quantity) => new(key, name, "NFO", "I", quantity, null, null, null, null, null, null, null, null);
+        static UpstoxOrder Order(string key, string name, string side, decimal quantity, decimal? filled, string status, string tag) =>
+            new("1", "2", key, name, side, "LIMIT", "I", quantity, 120m, 120m, filled, null, status, string.Empty, tag, string.Empty);
+
+        var contracts = UpstoxLiveAccount.Contracts(
+            new Dictionary<string, string> { ["NSE_FO|1"] = Call, ["NSE_FO|9"] = "NSE:NIFTY26D2326000CE" },
+            [Held("NSE_FO|1", "NIFTY 25500 CE", 130m), Held("NSE_FO|2", "NIFTY 25400 PE", 65m), Held("NSE_EQ|3", "RELIANCE", 10m), Held("NSE_EQ|4", "TCS", 0m)],
+            [
+                Order("NSE_FO|1", "NIFTY 25500 CE", "BUY", 130m, 130m, "complete", "ofno-1"),
+                Order("NSE_FO|1", "NIFTY 25500 CE", "SELL", 65m, 0m, "open", "ofno-2"),
+                Order("NSE_FO|1", "NIFTY 25500 CE", "SELL", 65m, 65m, "complete", ""),           // by hand
+                Order("NSE_FO|2", "NIFTY 25400 PE", "BUY", 65m, null, "complete", "ofno-3"),
+                Order("NSE_FO|2", "NIFTY 25400 PE", "BUY", 65m, 0m, "cancelled", "ofno-4"),
+            ]).ToDictionary(c => c.Name);
+
+        Assert.Equal(4, contracts.Count);                        // the one closed by hand today holds nothing and is not the desk's
+        Assert.Equal((130m, 130m), (contracts[Call].Net, contracts[Call].DeskNet));
+        Assert.Equal($"SELL {Call}, 65 units at ₹120.00, tag ofno-2", contracts[Call].OpenDeskOrder);
+        Assert.Equal(["ofno-1", "ofno-2"], contracts[Call].DeskTags);
+        Assert.Equal((65m, 65m, null), (contracts["NIFTY 25400 PE"].Net, contracts["NIFTY 25400 PE"].DeskNet, contracts["NIFTY 25400 PE"].OpenDeskOrder));
+        Assert.Equal((10m, 0m), (contracts["RELIANCE"].Net, contracts["RELIANCE"].DeskNet));
+        Assert.Equal((0m, 0m), (contracts["NSE:NIFTY26D2326000CE"].Net, contracts["NSE:NIFTY26D2326000CE"].DeskNet));
     }
 
     [Fact]
@@ -1125,10 +1303,10 @@ public class LiveTradingTests
             db.SaveChanges();
         }
 
-        public LiveRoute RouteRow()
+        public LiveRoute RouteRow(string strategy = Opener)
         {
             using var scope = _services.CreateScope();
-            return scope.ServiceProvider.GetRequiredService<TradingDbContext>().LiveRoutes.AsNoTracking().Single(x => x.StrategyName == Opener);
+            return scope.ServiceProvider.GetRequiredService<TradingDbContext>().LiveRoutes.AsNoTracking().Single(x => x.StrategyName == strategy);
         }
 
         public List<LiveTradeEvent> Lines()
@@ -1278,6 +1456,20 @@ public class LiveTradingTests
         public string? Unnamed { get; set; }
 
         public bool CancelOpenFails { get; set; }
+
+        /// <summary>What the desk's own orders came to, where that is not all of <see cref="Net"/>.</summary>
+        public Dictionary<string, decimal> DeskNet { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Desk orders still open, by contract.</summary>
+        public Dictionary<string, string> Open { get; } = new(StringComparer.Ordinal);
+
+        /// <summary>Contracts the desk did not ask about.</summary>
+        public List<BrokerContract> Others { get; } = [];
+
+        public Task<IReadOnlyList<BrokerContract>> ContractsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken) =>
+            NetFails ? throw new HttpRequestException("connection reset")
+            : Task.FromResult<IReadOnlyList<BrokerContract>>([.. symbols.Where(s => s != Unnamed).Select(s =>
+                new BrokerContract(s, Net.GetValueOrDefault(s), DeskNet.GetValueOrDefault(s, Net.GetValueOrDefault(s)), [], Open.GetValueOrDefault(s))), .. Others]);
 
         public Task<IReadOnlyDictionary<string, decimal>> NetPositionsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken) =>
             NetFails ? throw new HttpRequestException("connection reset")
