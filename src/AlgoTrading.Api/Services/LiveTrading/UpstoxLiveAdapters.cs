@@ -227,22 +227,65 @@ public sealed class UpstoxLiveAccount(IServiceScopeFactory scopes, IOptionsMonit
         await using var scope = scopes.CreateAsyncScope();
         var account = scope.ServiceProvider.GetRequiredService<UpstoxApiClient>();
         var positions = await account.PositionsAsync(cancellationToken);
-
-        var keys = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var symbol in symbols)
-        {
-            if (await instruments.ResolveAsync(symbol, cancellationToken) is { } i) keys[i.InstrumentKey] = symbol;
-        }
+        var keys = await KeysAsync(symbols, cancellationToken);
 
         // A contract the desk cannot name at Upstox is left out: "not known" must not read as "none held".
         var result = keys.Values.Distinct(StringComparer.Ordinal).ToDictionary(s => s, _ => 0m, StringComparer.Ordinal);
         foreach (var p in positions)
         {
             if (keys.TryGetValue(p.InstrumentToken, out var symbol)) result[symbol] += p.Quantity;
-            else if (p.Quantity != 0) result[$"(other) {p.TradingSymbol}"] = p.Quantity;
         }
 
         return result;
+    }
+
+    public async Task<IReadOnlyList<BrokerContract>> ContractsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var orders = await scope.ServiceProvider.GetRequiredService<UpstoxOrderClient>().GetOrderBookAsync(cancellationToken);
+        var positions = await scope.ServiceProvider.GetRequiredService<UpstoxApiClient>().PositionsAsync(cancellationToken);
+        return Contracts(await KeysAsync(symbols, cancellationToken), positions, orders);
+    }
+
+    /// <summary>The account's positions and the day's order book, put together per contract.</summary>
+    /// <param name="keys">Upstox's instrument key to the desk's symbol, for the contracts the desk asks about.</param>
+    public static IReadOnlyList<BrokerContract> Contracts(
+        IReadOnlyDictionary<string, string> keys, IReadOnlyList<UpstoxPosition> positions, IReadOnlyList<UpstoxOrder> orders)
+    {
+        var held = positions.ToLookup(p => p.InstrumentToken.Length > 0 ? p.InstrumentToken : p.TradingSymbol, StringComparer.Ordinal);
+        var desk = orders.Where(IsDesk).ToLookup(o => o.InstrumentToken.Length > 0 ? o.InstrumentToken : o.TradingSymbol, StringComparer.Ordinal);
+
+        var result = new List<BrokerContract>();
+        foreach (var key in keys.Keys.Union(held.Where(g => g.Sum(p => p.Quantity) != 0).Select(g => g.Key)).Union(desk.Select(g => g.Key)))
+        {
+            string name = keys.TryGetValue(key, out var symbol) ? symbol
+                : held[key].Select(p => p.TradingSymbol).Concat(desk[key].Select(o => o.TradingSymbol)).FirstOrDefault(n => n.Length > 0) ?? key;
+            var traded = desk[key].Where(o => Filled(o) > 0 || !o.IsFinal).ToList();
+            var open = desk[key].FirstOrDefault(o => !o.IsFinal);
+            result.Add(new BrokerContract(
+                name,
+                held[key].Sum(p => p.Quantity),
+                traded.Sum(o => string.Equals(o.TransactionType, "SELL", StringComparison.OrdinalIgnoreCase) ? -Filled(o) : Filled(o)),
+                traded.Select(o => o.Tag).Distinct(StringComparer.Ordinal).ToList(),
+                open is null ? null : $"{open.TransactionType.ToUpperInvariant()} {name}, {open.Quantity:0} units at {LiveOrderRouter.Rs(open.Price)}, tag {open.Tag}"));
+        }
+
+        return result;
+
+        static decimal Filled(UpstoxOrder o) => o.FilledQuantity ?? (o.Status == "complete" ? o.Quantity : 0);
+    }
+
+    private static bool IsDesk(UpstoxOrder order) => order.Tag.StartsWith("ofno-", StringComparison.Ordinal);
+
+    private async Task<Dictionary<string, string>> KeysAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken)
+    {
+        var keys = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var symbol in symbols)
+        {
+            if (await instruments.ResolveAsync(symbol, cancellationToken) is { } i) keys[i.InstrumentKey] = symbol;
+        }
+
+        return keys;
     }
 
     public async Task<int> CancelOpenDeskOrdersAsync(CancellationToken cancellationToken)
@@ -251,7 +294,7 @@ public sealed class UpstoxLiveAccount(IServiceScopeFactory scopes, IOptionsMonit
         var client = scope.ServiceProvider.GetRequiredService<UpstoxOrderClient>();
         var book = await client.GetOrderBookAsync(cancellationToken);
         int cancelled = 0;
-        foreach (var order in book.Where(o => !o.IsFinal && o.Tag.StartsWith("ofno-", StringComparison.Ordinal)))
+        foreach (var order in book.Where(o => !o.IsFinal && IsDesk(o)))
         {
             try
             {

@@ -349,10 +349,8 @@ market is.
 * **15:40 IST day end**: one line per script and mode (trades, net after
   charges, orders, fills, misses, problems). A position still open is an error
   line and an alert.
-* **Every 2 minutes** (live only): what Upstox holds is matched against the
-  live ledger, for every contract the desk holds or held today. A difference is
-  a Reconcile line and an alert, and the scripts in that contract are stopped
-  for new orders until cleared.
+* **Every 2 minutes** (live only) the whole Upstox account is matched against
+  the live ledger, also when the ledger is empty: see *The match*.
 * **On restart** the queue in memory is lost, the ledger is not: exits still
   find their positions. At start, if any script is Live and Upstox is ready,
   the desk cancels its own orders (`ofno-` tags) still open at Upstox. Nothing
@@ -365,6 +363,29 @@ market is.
   are owner lines in the live log, with who and why. The Risk page says this
   beside the switch. Trade → Live also has **Close all** per mode (type
   `CLOSE ALL`), which closes the routed positions without stopping the runs.
+
+### The match
+
+`LiveMatch` compares the account's positions and its order book with the ledger,
+contract by contract. It runs while a script is Live, a live position is open or
+from today, or a live order was sent today. The desk's orders carry the `ofno-`
+tag, so what the desk traded is told from what the owner traded by hand.
+
+| Found | What happens |
+| --- | --- |
+| Upstox holds less than the desk | error, alert, the contract's scripts are stopped for new orders |
+| Upstox holds more, bought by a desk order the ledger does not have (an unknown outcome that did fill, a crash at the wrong moment) | the same. The script is found by the order's tag in the log; when it is not there, every Live script stops. No script sells these units: close them by hand |
+| A desk order is still open at Upstox and no script is working it | the same; a sell of that contract is not sent beside it |
+| Units or contracts traded by hand | one info line a day; nothing is stopped, and exits sell only the desk's own units |
+
+* **Two looks in a row** must show the same difference, the second at the clock's
+  next tick. A contract with an order out is left for the next look: its fill is
+  at Upstox a moment before it is in the ledger.
+* A difference that stays is alerted again every 10 minutes, and a line says when
+  it is gone. The stop is set once: cleared by the owner, it is not set again for
+  the same difference.
+* When the account cannot be read for 5 minutes in market hours with a live
+  position open, that is a Problem line and an alert.
 
 ### The log
 
@@ -383,7 +404,7 @@ through the desk's alert path (Telegram and the alerts table), titled
 `SHADOW ·` or `LIVE ·`, the same alert quiet for 2 minutes. Alerts are sent on:
 a missed exit and its end, a refusal, an unknown outcome, a Live script with Upstox not
 ready, a sign-in or stale feed that stops an order, a broker/desk difference,
-a position open at day end.
+an account that cannot be read, a position open at day end.
 
 Tables: `live_routes` (one row per account + strategy), `live_positions` (the
 ledger, per mode), `live_trade_events` (the log). Migration
@@ -414,7 +435,7 @@ All admin only.
 | `Attempts` | `3` | tries per round: an entry gets one round, an exit as many as it needs |
 | `SquareOffIst` | `15:10` | the square-off, and no new entry after it |
 | `DayEndIst` | `15:40` | the day's summary line |
-| `ReconcileMinutes` | `2` | the broker/desk match |
+| `ReconcileMinutes` | `2` | how often the account is matched with the desk |
 | `MaxQuoteAgeSeconds` | `15` | an older quote sends nothing |
 | `AlertsInShadow` | `true` | shadow problems alert too, marked SHADOW |
 

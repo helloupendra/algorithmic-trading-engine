@@ -16,8 +16,8 @@ public sealed class LiveVenues(ShadowVenue shadow, UpstoxVenue live) : ILiveVenu
 
 /// <summary>
 /// The live desk's clock: the 15:10 square-off, another round for every exit
-/// that is not finished, the day's summary line, the broker/desk match every few
-/// minutes, and, once at start, the cancel of any desk order a restart left open
+/// that is not finished, the day's summary line, the match of the whole broker
+/// account with the desk every few minutes, and, once at start, the cancel of any desk order a restart left open
 /// at the broker.
 /// </summary>
 public sealed class LiveTradingClock(
@@ -33,7 +33,12 @@ public sealed class LiveTradingClock(
     private DateOnly? _summarised;
     private DateOnly? _signInChecked;
     private DateTime _lastReconcileUtc = DateTime.MinValue;
-    private string? _lastMismatch;
+    private bool _lookAgain;
+    private HashSet<string> _seenOnce = [];
+    private readonly Dictionary<string, (string Contract, DateTime AtUtc)> _told = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _byHandSaid = new(StringComparer.Ordinal);
+    private DateTime? _blindSince;
+    private DateTime _blindToldUtc = DateTime.MinValue;
     private bool _startChecked;
     private int _owedExits;
 
@@ -93,7 +98,7 @@ public sealed class LiveTradingClock(
             await SummariseAsync(today, cancellationToken);
         }
 
-        if (now - _lastReconcileUtc >= TimeSpan.FromMinutes(Math.Max(1, settings.ReconcileMinutes)))
+        if (_lookAgain || now - _lastReconcileUtc >= TimeSpan.FromMinutes(Math.Max(1, settings.ReconcileMinutes)))
         {
             _lastReconcileUtc = now;
             await ReconcileAsync(cancellationToken);
@@ -211,77 +216,174 @@ public sealed class LiveTradingClock(
         }
     }
 
+    /// <summary>A difference that stays is said again this often.</summary>
+    private static readonly TimeSpan RemindAfter = TimeSpan.FromMinutes(10);
+
+    /// <summary>How long the match may fail to run, with a live position open, before the owner is told.</summary>
+    private static readonly TimeSpan BlindLimit = TimeSpan.FromMinutes(5);
+
     /// <summary>
-    /// Matches what Upstox holds against the live ledger, for every contract
-    /// the desk holds or held today. A difference is logged, alerted, and the
-    /// scripts in that contract stop taking new orders until the owner clears them.
+    /// Matches the whole Upstox account against the live ledger
+    /// (<see cref="LiveMatch"/>), also when the ledger is empty: a position
+    /// nobody recorded is the one that matters most. A difference is believed
+    /// when two looks in a row show it, never in a contract with an order out.
+    /// Then it is logged, alerted, and its scripts stop taking new orders until
+    /// the owner clears them. True while nothing is wrong.
     /// </summary>
     public async Task<bool> ReconcileAsync(CancellationToken cancellationToken)
     {
+        _lookAgain = false;
         await using var scope = scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
+        var now = log.UtcNow;
         var today = log.TodayIst;
-        var held = await db.LivePositions.AsNoTracking()
-            .Where(x => x.Mode == UpstoxVenue.ModeName && (x.Status == "Open" || x.TradingDay == today))
-            .ToListAsync(cancellationToken);
-        bool anyLiveRoute = await db.LiveRoutes.AsNoTracking().AnyAsync(x => x.Mode == LiveRouteModes.Live, cancellationToken);
-        if (held.Count == 0 && !anyLiveRoute) return true;
-        if (held.Count == 0) return true;
-        if (await broker.WhyNotReadyAsync(cancellationToken) is not null) return true;
+        var ledger = db.LivePositions.AsNoTracking().Where(x => x.Mode == UpstoxVenue.ModeName && (x.Status == "Open" || x.TradingDay == today));
 
-        var symbols = held.Select(x => x.Symbol).Distinct(StringComparer.Ordinal).ToList();
-        IReadOnlyDictionary<string, decimal> atBroker;
-        try
+        var held = await ledger.ToListAsync(cancellationToken);
+        if (held.Count == 0)
         {
-            atBroker = await broker.NetPositionsAsync(symbols, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogWarning(ex, "Live reconcile: Upstox positions not read.");
-            return true;
+            if (market.WhyClosed(IndexSymbol, now) is not null) return true;
+            // An order sent today counts too: its script may have been switched off since.
+            if (!await db.LiveRoutes.AsNoTracking().AnyAsync(x => x.Mode == LiveRouteModes.Live, cancellationToken)
+                && !await db.LiveTradeEvents.AsNoTracking().AnyAsync(x => x.TradingDay == today && x.Mode == UpstoxVenue.ModeName && x.Tag != null, cancellationToken))
+                return true;
         }
 
-        var differences = new List<string>();
-        foreach (var symbol in symbols)
+        var atWork = router.ContractsAtWork();
+        IReadOnlyList<BrokerContract> account = [];
+        string? unread = await broker.WhyNotReadyAsync(cancellationToken);
+        if (unread is null)
         {
-            decimal desk = held.Where(x => x.Symbol == symbol && x.Status == "Open").Sum(x => x.Quantity);
-            decimal at = atBroker.TryGetValue(symbol, out var q) ? q : 0m;
-            if (desk != at) differences.Add($"{symbol}: Upstox holds {at:0}, the desk {desk:0}");
-        }
-
-        if (differences.Count == 0)
-        {
-            _lastMismatch = null;
-            return true;
-        }
-
-        string signature = string.Join("; ", differences);
-        if (signature == _lastMismatch) return false;
-        _lastMismatch = signature;
-
-        var scripts = held.Where(x => differences.Any(d => d.StartsWith(x.Symbol + ":", StringComparison.Ordinal)))
-            .Select(x => (x.UserId, x.StrategyName)).Distinct().ToList();
-        foreach (var (userId, strategy) in scripts)
-        {
-            var route = await db.LiveRoutes.FirstOrDefaultAsync(x => x.UserId == userId && x.StrategyName == strategy, cancellationToken);
-            if (route is not null && route.HaltReason is null)
+            try
             {
-                route.HaltReason = $"LIVE: broker and desk disagree ({signature})";
-                if (route.HaltReason.Length > 500) route.HaltReason = route.HaltReason[..500];
-                route.HaltedUtc = log.UtcNow;
+                account = await broker.ContractsAsync(held.Select(x => x.Symbol).Union(atWork, StringComparer.Ordinal).ToList(), cancellationToken);
+                unread = held.Where(x => x.TradingDay == today && x.Status == "Open").Select(x => x.Symbol)
+                    .FirstOrDefault(s => account.All(c => c.Name != s)) is { } missing ? $"Upstox's contract list does not have {missing}." : null;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+            {
+                logger.LogWarning(ex, "Live match: the Upstox account was not read.");
+                unread = $"the account could not be read ({ex.Message}).";
             }
         }
-        await db.SaveChangesAsync(CancellationToken.None);
 
+        if (unread is not null)
+        {
+            await BlindAsync(held.Count(x => x.Status == "Open"), unread, now, cancellationToken);
+            return true;
+        }
+
+        _blindSince = null;
+        held = await ledger.ToListAsync(cancellationToken);      // after the account: what was booked meanwhile counts
+        // A position of an earlier day in a contract Upstox no longer lists: it has expired, so none is held.
+        account = [.. account, .. held.Where(x => x.TradingDay < today && account.All(c => c.Name != x.Symbol)).Select(x => x.Symbol).Distinct()
+            .Select(s => new BrokerContract(s, 0m, 0m, [], null))];
+        var moving = atWork.Union(router.ContractsAtWork(), StringComparer.Ordinal).ToHashSet(StringComparer.Ordinal);
+        var found = LiveMatch.Compare(account.Where(c => !moving.Contains(c.Name)), held, today).ToList();
+
+        var sure = found.Where(x => _seenOnce.Contains(x.Text)).ToList();
+        _seenOnce = found.Select(x => x.Text).ToHashSet(StringComparer.Ordinal);
+        _lookAgain = moving.Count > 0 || sure.Count < found.Count;
+
+        foreach (var hand in sure.Where(x => !x.Wrong && _byHandSaid.Add($"{today}|{x.Contract}")))
+        {
+            await log.WriteAsync(new LiveTradeEvent
+            {
+                Kind = LiveTradeEventKinds.Reconcile,
+                Severity = LiveTradeSeverity.Info,
+                Mode = UpstoxVenue.ModeName,
+                Message = hand.Text + ".",
+            }, cancellationToken);
+        }
+
+        var wrong = sure.Where(x => x.Wrong).ToList();
+        foreach (var gone in _told.Where(t => !moving.Contains(t.Value.Contract) && found.All(x => x.Text != t.Key)).Select(t => t.Key).ToList())
+        {
+            _told.Remove(gone);
+            await log.WriteAsync(new LiveTradeEvent
+            {
+                Kind = LiveTradeEventKinds.Reconcile,
+                Severity = LiveTradeSeverity.Info,
+                Mode = UpstoxVenue.ModeName,
+                Message = $"No longer so: {gone}. A script stopped for it goes on once it is cleared on Trade → Live.",
+            }, cancellationToken);
+        }
+
+        var say = wrong.Where(x => !_told.TryGetValue(x.Text, out var last) || now - last.AtUtc >= RemindAfter).ToList();
+        if (say.Count == 0) return wrong.Count == 0;
+
+        var stopped = new List<string>();
+        foreach (var difference in say.Where(x => !_told.ContainsKey(x.Text)))
+        {
+            // Stopped once: when the owner clears it with the difference still there, that is the owner's decision.
+            foreach (var (userId, strategy) in await ScriptsOfAsync(db, difference, held, today, cancellationToken))
+            {
+                await router.HaltAsync(userId, strategy, UpstoxVenue.ModeName, $"broker and desk disagree: {difference.Text}");
+                stopped.Add(Domain.Constants.StrategyNames.Display(strategy));
+            }
+        }
+
+        foreach (var difference in say) _told[difference.Text] = (difference.Contract, now);
+
+        string text = string.Join("; ", say.Select(x => x.Text));
+        string todo = string.Join(" ", say.Select(x => x.Todo).Distinct());
         await log.WriteAsync(new LiveTradeEvent
         {
             Kind = LiveTradeEventKinds.Reconcile,
             Severity = LiveTradeSeverity.Error,
             Mode = UpstoxVenue.ModeName,
-            Message = $"Broker and desk disagree: {signature}. New orders of {string.Join(", ", scripts.Select(s => s.StrategyName))} wait until it is cleared on Trade → Live.",
+            Message = $"Broker and desk disagree: {text}. {todo}"
+                + (stopped.Count > 0 ? $" New orders of {string.Join(", ", stopped.Distinct())} wait until cleared on Trade → Live." : string.Empty),
         }, cancellationToken);
-        await log.AlertAsync(UpstoxVenue.ModeName, error: true, "Broker and desk disagree", signature, "reconcile");
+        await log.AlertAsync(UpstoxVenue.ModeName, error: true, "Broker and desk disagree", $"{text}. {todo}", $"reconcile|{text}");
         return false;
+    }
+
+    /// <summary>The scripts a difference belongs to: by the ledger, by the tags in the log, else every Live script.</summary>
+    private static async Task<List<(long UserId, string Strategy)>> ScriptsOfAsync(
+        TradingDbContext db, MatchNote difference, List<LivePosition> held, DateOnly today, CancellationToken cancellationToken)
+    {
+        var scripts = held.Where(x => x.Symbol == difference.Contract).Select(x => (x.UserId, x.StrategyName)).ToList();
+        if (difference.Tags.Count > 0)
+        {
+            var tags = difference.Tags;
+            var sent = await db.LiveTradeEvents.AsNoTracking()
+                .Where(x => x.TradingDay == today && x.Tag != null && tags.Contains(x.Tag) && x.UserId != null && x.StrategyName != string.Empty)
+                .Select(x => new { x.UserId, x.StrategyName }).Distinct().ToListAsync(cancellationToken);
+            scripts.AddRange(sent.Select(x => (x.UserId!.Value, x.StrategyName)));
+        }
+
+        if (scripts.Count == 0)
+        {
+            var live = await db.LiveRoutes.AsNoTracking().Where(x => x.Mode == LiveRouteModes.Live)
+                .Select(x => new { x.UserId, x.StrategyName }).ToListAsync(cancellationToken);
+            scripts.AddRange(live.Select(x => (x.UserId, x.StrategyName)));
+        }
+
+        return scripts.Distinct().ToList();
+    }
+
+    /// <summary>The match could not run. Said when a live position is open and it stays so for minutes.</summary>
+    private async Task BlindAsync(int open, string why, DateTime now, CancellationToken cancellationToken)
+    {
+        if (open == 0 || market.WhyClosed(IndexSymbol, now) is not null)
+        {
+            _blindSince = null;
+            return;
+        }
+
+        _blindSince ??= now;
+        if (now - _blindSince < BlindLimit || now - _blindToldUtc < RemindAfter) return;
+        _blindToldUtc = now;
+        string message = $"{open} live position(s) are open and have not been matched with Upstox for {(now - _blindSince.Value).TotalMinutes:0} min: {why}";
+        await log.WriteAsync(new LiveTradeEvent
+        {
+            Kind = LiveTradeEventKinds.Problem,
+            Severity = LiveTradeSeverity.Error,
+            Mode = UpstoxVenue.ModeName,
+            Message = message,
+        }, cancellationToken);
+        await log.AlertAsync(UpstoxVenue.ModeName, error: true, "Upstox account not read", message, "reconcile-blind");
     }
 
     /// <summary>True when this is done; false to look again at the next tick. Live exits are not tried again before it is.</summary>

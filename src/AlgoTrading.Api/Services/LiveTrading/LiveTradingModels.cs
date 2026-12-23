@@ -79,9 +79,23 @@ public interface ILiveBrokerAccount
     /// <summary>Net units the broker account holds per desk symbol. A contract the desk cannot name there is left out.</summary>
     Task<IReadOnlyDictionary<string, decimal>> NetPositionsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Every contract the account holds or the desk traded in today, and each of
+    /// <paramref name="symbols"/> (one the desk cannot name there is left out).
+    /// </summary>
+    Task<IReadOnlyList<BrokerContract>> ContractsAsync(IReadOnlyCollection<string> symbols, CancellationToken cancellationToken);
+
     /// <summary>Cancels every desk order still open at the broker; returns how many.</summary>
     Task<int> CancelOpenDeskOrdersAsync(CancellationToken cancellationToken);
 }
+
+/// <summary>One contract as the broker account shows it.</summary>
+/// <param name="Name">The desk's symbol when it was asked for, else the broker's own name.</param>
+/// <param name="Net">Units held now, whoever traded them.</param>
+/// <param name="DeskNet">What the desk's own orders (by their tag) bought less sold today.</param>
+/// <param name="DeskTags">The tags of those orders.</param>
+/// <param name="OpenDeskOrder">A desk order still open, as "SELL NAME, 65 units at ₹120.00, tag …"; or null.</param>
+public sealed record BrokerContract(string Name, decimal Net, decimal DeskNet, IReadOnlyList<string> DeskTags, string? OpenDeskOrder);
 
 /// <summary>One order as the router tracks it.</summary>
 /// <param name="Quantity">Units.</param>

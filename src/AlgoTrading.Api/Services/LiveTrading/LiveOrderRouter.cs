@@ -98,8 +98,8 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
     /// <summary>Exits asked for and not finished, by live position.</summary>
     private readonly ConcurrentDictionary<long, OwedExit> _exits = new();
 
-    /// <summary>Scripts with an order out whose result is not in the ledger yet.</summary>
-    private readonly ConcurrentDictionary<string, byte> _unsettled = new(StringComparer.Ordinal);
+    /// <summary>Scripts with an order out whose result is not in the ledger yet, and its contract.</summary>
+    private readonly ConcurrentDictionary<string, string> _unsettled = new(StringComparer.Ordinal);
 
     /// <summary>Open positions whose paper leg was already closed at the last look.</summary>
     private readonly ConcurrentDictionary<long, byte> _paperFlat = new();
@@ -130,6 +130,9 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
 
     /// <summary>Intents taken and not yet finished.</summary>
     public int Pending => Volatile.Read(ref _pending);
+
+    /// <summary>Contracts with an order out whose result is not in the ledger yet: broker and desk may differ in them for a moment.</summary>
+    public IReadOnlyCollection<string> ContractsAtWork() => _unsettled.Values.ToHashSet(StringComparer.Ordinal);
 
     public void Booked(LiveBookedFill fill)
     {
@@ -803,7 +806,7 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
                 quote, lots: lots, quantity: remaining, price: limit, attempt: attempt, positionId: positionId));
 
             VenueOrder order;
-            _unsettled[intent.Key] = 0;
+            _unsettled[intent.Key] = intent.Symbol;
             try
             {
                 order = await venue.PlaceAsync(intent.Symbol, side, lots, remaining, limit, cancellationToken);
@@ -1175,14 +1178,21 @@ public sealed class LiveOrderRouter : ILiveOrderSink, IDisposable
         return await db.LiveRoutes.AsNoTracking().FirstOrDefaultAsync(x => x.UserId == userId && x.StrategyName == strategy, cancellationToken);
     }
 
-    private async Task HaltAsync(LiveIntent intent, string mode, string reason, CancellationToken cancellationToken)
+    private Task HaltAsync(LiveIntent intent, string mode, string reason, CancellationToken cancellationToken) =>
+        HaltAsync(intent.UserId, intent.StrategyName, mode, reason);
+
+    /// <summary>Stops a script's new orders until the owner clears it.</summary>
+    public async Task HaltAsync(long userId, string strategy, string mode, string reason)
     {
         await using var scope = _scopes.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
-        var route = await db.LiveRoutes.FirstOrDefaultAsync(x => x.UserId == intent.UserId && x.StrategyName == intent.StrategyName, CancellationToken.None);
+        var route = await db.LiveRoutes.FirstOrDefaultAsync(x => x.UserId == userId && x.StrategyName == strategy, CancellationToken.None);
         if (route is null || route.HaltReason?.Contains(reason, StringComparison.Ordinal) == true) return;
-        // The newest first: a sell in doubt must be readable here even when the script was stopped before.
-        route.HaltReason = Trim(route.HaltReason is { } before ? $"{mode}: {reason}; {before}" : $"{mode}: {reason}", 500);
+        // The newest first, but a sell in doubt before all: it must stay readable here when the text is cut.
+        string text = $"{mode}: {reason}";
+        route.HaltReason = Trim(route.HaltReason is not { } before ? text
+            : before.Contains("(SELL ", StringComparison.Ordinal) && !reason.Contains("(SELL ", StringComparison.Ordinal) ? $"{before}; {text}"
+            : $"{text}; {before}", 500);
         route.HaltedUtc = _log.UtcNow;
         await db.SaveChangesAsync(CancellationToken.None);
     }
