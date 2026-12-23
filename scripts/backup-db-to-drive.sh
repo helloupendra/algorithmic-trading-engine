@@ -47,8 +47,11 @@ fail() {
   rclone lsf "$REMOTE" >/dev/null 2>&1 || { echo "cannot reach $REMOTE"; exit 3; }
 } >>"$LOG" 2>&1 || fail "Drive cannot be reached (token?)"
 
+# Files only: rclone lists every folder whatever --include says, and a folder
+# beside the dumps (extra/, 2 Dec 2026) read as "today's dump is there" for three
+# weeks, so no dump was made.
 today="algotrading-$(date +%Y%m%d)-"
-if grep -q . < <(rclone lsf "$REMOTE" --include "${today}*.tar" 2>>"$LOG"); then
+if grep -q . < <(rclone lsf "$REMOTE" --files-only --include "${today}*.tar" 2>>"$LOG"); then
   echo "today's dump is already on Drive; nothing to do" >>"$LOG"
   exit 0
 fi
@@ -77,7 +80,7 @@ rm -f "$file"
 echo "verified $file (md5 $local_md5); the server copy was removed" >>"$LOG"
 
 # Keep the newest KEEP dumps; the names sort by date (algotrading-YYYYMMDD-HHMM.tar).
-old="$(rclone lsf "$REMOTE" --include 'algotrading-*.tar' 2>>"$LOG" | sort -r | tail -n +"$((KEEP + 1))")"
+old="$(rclone lsf "$REMOTE" --files-only --include 'algotrading-*.tar' 2>>"$LOG" | sort -r | tail -n +"$((KEEP + 1))")"
 for f in $old; do
   rclone deletefile "$REMOTE/$f" >>"$LOG" 2>&1 && echo "removed old dump $f" >>"$LOG"
 done
