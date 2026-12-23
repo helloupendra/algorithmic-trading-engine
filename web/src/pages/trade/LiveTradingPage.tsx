@@ -21,6 +21,7 @@ import {
   entrySlip,
   eventTone,
   exitOwed,
+  goLiveQuestion,
   isProblem,
   kindLabel,
   lastId,
@@ -29,6 +30,7 @@ import {
   modeTone,
   orderTotals,
   parseLots,
+  positionPnl,
   switchText,
   slNote,
 } from '../../lib/liveTrading'
@@ -66,6 +68,11 @@ function ScriptRow({ s, ordersEnabled, owed }: { s: LiveScript; ordersEnabled: b
   const dirty = lots != null && changed(s, mode, lots)
   const goingLive = dirty && mode === 'Live'
 
+  function submit() {
+    const question = goLiveQuestion(s, mode, lots ?? 1, ordersEnabled)
+    if (question == null || window.confirm(question)) save.mutate()
+  }
+
   return (
     <tr className={s.haltReason ? 'lt-halted' : undefined}>
       <td>
@@ -101,10 +108,10 @@ function ScriptRow({ s, ordersEnabled, owed }: { s: LiveScript; ordersEnabled: b
               type="button"
               className={`btn btn--sm ${goingLive ? 'btn--danger' : 'btn--primary'}`}
               disabled={save.isPending}
-              onClick={() => save.mutate()}
+              onClick={submit}
               title={switchText(s, mode, lots ?? 1, ordersEnabled)}
             >
-              {save.isPending ? 'Saving…' : goingLive ? 'Go LIVE' : 'Save'}
+              {save.isPending ? 'Saving…' : goingLive ? 'Go LIVE…' : 'Save'}
             </button>
             <span className={`tr-sub ${goingLive ? 'warn' : 'dk-t3'} lt-wrap`}>{switchText(s, mode, lots ?? 1, ordersEnabled)}</span>
           </>
@@ -271,14 +278,18 @@ export function LiveTradingPage() {
         <Chip tone={o.brokerNotReady ? 'warn' : 'pos'} title={o.brokerNotReady ?? 'Signed in today'}>
           {o.brokerNotReady ? 'Upstox not ready' : 'Upstox ready'}
         </Chip>
-        <Chip tone={o.killSwitchOn ? 'neg' : undefined}>Kill switch {o.killSwitchOn ? 'ON' : 'off'}</Chip>
+        <Chip tone={o.killSwitchOn ? 'neg' : o.killSwitchOn == null ? 'warn' : undefined}>
+          Kill switch {o.killSwitchOn == null ? 'not read' : o.killSwitchOn ? 'ON' : 'off'}
+        </Chip>
         <span className="tr-summary">
           <b>{routed}</b> of {o.scripts.length} script{o.scripts.length === 1 ? '' : 's'} routed
         </span>
         {orderTotals(o.totals).map((t) => (
           <span key={t.mode} className="tr-summary">
-            <Chip tone={modeTone(t.mode) ?? undefined}>{t.mode}</Chip> {t.trades} trade{t.trades === 1 ? '' : 's'}, {t.open} open · net{' '}
-            <Money value={t.netPnl} /> after charges
+            <Chip tone={modeTone(t.mode) ?? undefined}>{t.mode}</Chip> {t.trades} trade{t.trades === 1 ? '' : 's'}, {t.open} open · closed{' '}
+            <Money value={t.grossPnl} />
+            {t.open > 0 && <> · open {t.openPnl != null ? <Money value={t.openPnl} /> : <span className="dk-t3">no price</span>}</>}
+            {t.trades > 0 && <span className="dk-t3"> · charges {formatPrice(t.charges)}</span>}
           </span>
         ))}
         <span className="tr-grow" />
@@ -330,7 +341,8 @@ export function LiveTradingPage() {
           <div className="tr-acct__head">
             <h2>Positions</h2>
             <span className="dk-t3">
-              Today’s and any still open. Entry and exit against paper on the same units; net after charges.
+              Today’s and any still open. Entry and exit against paper on the same units. P&L is exit − entry, before charges; an open one’s is at the
+              last price.
             </span>
             <span className="tr-grow" />
             <CloseAll mode="LIVE" open={openOf('LIVE')} />
@@ -351,7 +363,13 @@ export function LiveTradingPage() {
                       Entry · paper
                     </th>
                     <th className="r">Exit · paper</th>
-                    <th className="r">Net</th>
+                    <th className="r" title="The contract's last price, for a position still open">
+                      Last
+                    </th>
+                    <th className="r" title="Exit − entry, before charges; at the last price while it is open">
+                      P&L
+                    </th>
+                    <th className="r">Charges</th>
                     <th>Status</th>
                   </tr>
                 </thead>
@@ -359,6 +377,8 @@ export function LiveTradingPage() {
                   {o.positions.map((p) => {
                     const slip = entrySlip(p)
                     const sl = slNote(p, o.rules.slPercent)
+                    const pnl = positionPnl(p, o.rules.maxQuoteAgeSeconds)
+                    const old = pnl.stale ? `The last price is ${Math.round(p.lastPriceAgeSeconds ?? 0)} s old: this is not now.` : undefined
                     return (
                       <tr key={p.id}>
                         <td>
@@ -376,9 +396,14 @@ export function LiveTradingPage() {
                           {p.exitPrice != null ? formatPrice(p.exitPrice) : '—'}{' '}
                           <span className="dk-t3">· {p.paperExitPrice != null ? formatPrice(p.paperExitPrice) : '—'}</span>
                         </td>
-                        <td className="r" title={p.charges != null ? `charges ${formatPrice(p.charges)}` : undefined}>
-                          {p.netPnl != null ? <Money value={p.netPnl} /> : <span className="dk-t3">—</span>}
+                        <td className={`r dk-n ${old ? 'warn' : ''}`} title={old}>
+                          {p.status === 'Open' ? (p.lastPrice != null ? formatPrice(p.lastPrice) : 'no price') : ''}
+                          {old && ' old'}
                         </td>
+                        <td className="r" title={old}>
+                          {pnl.value != null ? <Money value={pnl.value} /> : <span className="dk-t3">—</span>}
+                        </td>
+                        <td className="r dk-n dk-t3">{p.charges != null ? formatPrice(p.charges) : ''}</td>
                         <td>
                           {p.status !== 'Open' ? (
                             <span className="dk-t3">{p.exitReason ?? 'Closed'}</span>

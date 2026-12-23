@@ -76,6 +76,7 @@ import type {
   TodayTrading,
 } from '../../lib/today'
 import { Badge, EmptyState, InlineError, Loading, Panel } from '../../components/ui'
+import { PaperMark } from '../../components/PaperMark'
 import { IconAlert, IconCandles, IconChip, IconInfo, IconLayers, IconPen, IconServer, IconSwitch, IconWarning } from '../../components/icons'
 import { StatusPill } from '../ai/parts'
 import { AiTraderVerdict } from '../ai/AiTraderParts'
@@ -1299,6 +1300,7 @@ export function TodayPage() {
   return (
     <div className="page hp tdy">
       <Header d={d} updatedAt={today.dataUpdatedAt} refreshFailed={today.isError} now={now} />
+      <PaperMark what="The trades and P&L on this page" />
 
       {today.isPending ? (
         <Loading label="Reading today…" />

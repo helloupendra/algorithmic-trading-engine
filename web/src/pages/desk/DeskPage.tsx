@@ -49,6 +49,7 @@ import { StatusStrip } from './StatusStrip'
 import { PlanGrid, RunsGrid } from './RunsGrid'
 import { DayPnl } from './DayPnl'
 import { Indices } from './Indices'
+import { PaperMark } from '../../components/PaperMark'
 import { Legs } from './Legs'
 import { Timeline } from './Timeline'
 import { News } from './News'
@@ -254,6 +255,7 @@ export function DeskPage() {
   return (
     <div className="dk">
       {slot ? createPortal(bar, slot) : bar}
+      {strategies && <PaperMark what="The runs and P&L on this desk" />}
       {view.day !== today && (
         <p className="dk-note" role="status">
           No session today: the desk shows {dayLabel(day)}, the last day with runs.

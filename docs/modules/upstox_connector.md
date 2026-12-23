@@ -383,6 +383,8 @@ market is.
 
 ### The day
 
+* **From 08:45 IST** (a trading day), if a script is Live and Upstox is not ready,
+  a warning line and an alert once, with time left to sign in before the open.
 * **From 09:15 IST**, if a script is Live and Upstox is not ready (no sign-in
   today, or orders off), a Problem line and an alert once a day, before any
   order is blocked by it.
@@ -470,6 +472,7 @@ All admin only.
 
 | Method | Route | Purpose |
 | --- | --- | --- |
+| GET | `/api/LiveTrading/summary` | not admin only: which of the caller's scripts are Shadow or Live, what they hold, and today's real P&L before charges (an admin: every account's; a Viewer is refused) |
 | GET | `/api/LiveTrading/overview` | scripts and their mode, today's positions and totals, orders on, Upstox readiness, the kill switch and what it does, the rules |
 | PUT | `/api/LiveTrading/routes` | `{userId, strategyName, mode, lots}`: sets a script's mode (Off, Shadow, Live) and lots (1 or more) |
 | POST | `/api/LiveTrading/routes/clear-halt` | clears a script's stop |
@@ -477,6 +480,23 @@ All admin only.
 | GET | `/api/LiveTrading/log?day=&strategy=&mode=&afterId=` | the day's lines (up to 5,000), or only those after `afterId` |
 | GET | `/api/LiveTrading/log/days` | the days that have lines |
 | GET | `/api/LiveTrading/log/download?day=&format=csv\|json` | one day as a file |
+
+### In the console
+
+* **Going Live asks first**, naming the script, the account and the lots; so does
+  changing the lots of a script that is Live.
+* **Positions** on Trade → Live show an open position's last price and running
+  P&L, marked old when the price is. P&L there is exit − entry; charges stand in
+  their own column.
+* **Paper pages say so.** Today, the Desk, Positions and Risk carry a PAPER mark,
+  with the real money beside it: scripts Live, positions open at Upstox, today's
+  real P&L. When that cannot be read the mark says so.
+* **Every sell button of a paper run** (Square off, Sell, Stop) says in its
+  question whether a real position is sold too, and the Start button of a script
+  that is Live says real money.
+* **The kill switch can be pulled when its state cannot be read**, on the Risk page
+  and in the top bar. Releasing it waits for a known state.
+* **Disconnect asks first**, and names the positions open at Upstox.
 
 ### Settings
 
@@ -489,6 +509,7 @@ All admin only.
 | `Attempts` | `3` | tries per round: an entry gets one round, an exit as many as it needs |
 | `SquareOffIst` | `15:10` | the square-off, and no new entry after it |
 | `DayEndIst` | `15:40` | the day's summary line |
+| `SignInReminderIst` | `08:45` | the first alert when a Live script has no Upstox sign-in |
 | `ReconcileMinutes` | `2` | how often the account is matched with the desk |
 | `BrokerSl` | `true` | the SL order at Upstox under every position |
 | `BrokerSlPercent` | `50` | how far under the entry it is triggered |

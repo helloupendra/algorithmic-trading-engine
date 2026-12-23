@@ -75,7 +75,7 @@ public class ViewOnlyAccessTests
     /// <summary>
     /// GETs a Viewer is refused: each changes something when read (a write, a feed subscription, a stored mark, a dead
     /// process's id cleared) or reads the desk's own machinery (broker session, feed processes, the kill switch's who
-    /// and why, the server's paths).
+    /// and why, the server's paths) or what the owner trades with real money.
     /// </summary>
     private static readonly string[] RefusedReads =
     [
@@ -88,6 +88,7 @@ public class ViewOnlyAccessTests
         "LiveDataController.GetStaleWatchlist",
         "LiveDataController.GetStatus",
         "LiveDataController.GetWatchlist",
+        "LiveSummaryController.Get",
         "ManualOrdersController.GetInstrument",
         "OptionChainController.GetHealth",
         "OptionChainController.GetPollerStatus",

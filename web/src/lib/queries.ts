@@ -15,6 +15,7 @@
 import { keepPreviousData, replaceEqualDeep, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FlowSession, FlowTimeframe } from './optionFlow'
 import type { VpResponse } from './volumeProfile'
+import type { LiveSummary } from './liveTrading'
 import type { InfiniteData, UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from './api'
@@ -1734,6 +1735,26 @@ export function useSaveProviderCredentials() {
       qc.invalidateQueries({ queryKey: ['broker'] })
     },
   })
+}
+
+/**
+ * What of the caller's scripts is real money: every paper page's mark and every sell button's question read it.
+ * The API refuses it to a view-only account, which can sell nothing.
+ */
+export function useLiveSummary() {
+  const viewOnly = useViewOnly()
+  return useQuery({
+    queryKey: ['live-trading', 'summary'],
+    queryFn: () => api.get<LiveSummary>('/api/LiveTrading/summary'),
+    refetchInterval: 10_000,
+    enabled: !viewOnly,
+  })
+}
+
+/** The summary while it can be trusted: a failed refresh makes it unknown again, never "paper only". */
+export function useLiveSummaryNow(): LiveSummary | undefined {
+  const summary = useLiveSummary()
+  return summary.isError ? undefined : summary.data
 }
 
 export function useDisconnectProvider() {

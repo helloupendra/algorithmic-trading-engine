@@ -48,9 +48,27 @@ public sealed record LivePositionView(
     DateTime OpenedUtc,
     DateTime? ClosedUtc,
     decimal? SlTrigger,
-    int? SlQuantity);
+    int? SlQuantity,
+    decimal? GrossPnl,
+    decimal? LastPrice,
+    double? LastPriceAgeSeconds,
+    decimal? OpenPnl);
 
-public sealed record LiveTotalsView(string Mode, int Trades, int Open, decimal NetPnl);
+/// <param name="GrossPnl">Exit − entry of the day's closed trades, before charges.</param>
+/// <param name="OpenPnl">What the open positions stand at, before charges; null when one of them has no price.</param>
+public sealed record LiveTotalsView(string Mode, int Trades, int Open, decimal NetPnl, decimal GrossPnl, decimal Charges, decimal? OpenPnl);
+
+/// <summary>One script's switch, for the pages that start and stop it on paper.</summary>
+public sealed record LiveRouteBrief(long UserId, string StrategyName, string Mode, int Lots);
+
+/// <summary>What a run holds beside its paper position.</summary>
+public sealed record LiveHeldBrief(long RunId, string Symbol, string Mode, int Quantity);
+
+/// <param name="Routes">Scripts set to Shadow or Live.</param>
+/// <param name="Held">Open positions in the live record.</param>
+/// <param name="LivePnl">Real money today, before charges: closed trades and the open positions at the last price; null when an open one has no price.</param>
+/// <param name="LiveTrades">Real trades closed today.</param>
+public sealed record LiveSummary(IReadOnlyList<LiveRouteBrief> Routes, IReadOnlyList<LiveHeldBrief> Held, decimal? LivePnl, int LiveTrades);
 
 public sealed record LiveOverview(
     DateOnly Today,
@@ -59,7 +77,7 @@ public sealed record LiveOverview(
     IReadOnlyList<LiveTotalsView> Totals,
     bool OrdersEnabled,
     string? BrokerNotReady,
-    bool KillSwitchOn,
+    bool? KillSwitchOn,
     string KillSwitchEffect,
     object Rules);
 
@@ -155,20 +173,35 @@ public sealed class LiveTradingDesk(
             .OrderByDescending(x => x.Id)
             .ToListAsync(cancellationToken);
 
+        var quotes = await QuotesAsync(positions, cancellationToken);
         var totals = positions.GroupBy(p => p.Mode)
-            .Select(g => new LiveTotalsView(g.Key, g.Count(p => p.Status == "Closed" && p.TradingDay == today), g.Count(p => p.Status == "Open"),
-                g.Where(p => p.Status == "Closed" && p.TradingDay == today).Sum(p => p.NetPnl ?? 0m)))
+            .Select(g =>
+            {
+                var closed = g.Where(p => p.Status == "Closed" && p.TradingDay == today).ToList();
+                return new LiveTotalsView(g.Key, closed.Count, g.Count(p => p.Status == "Open"), closed.Sum(p => p.NetPnl ?? 0m),
+                    closed.Sum(p => p.GrossPnl ?? 0m), closed.Sum(p => p.Charges ?? 0m), OpenSum(g, quotes));
+            })
             .ToList();
+
+        // An unreadable kill switch is said on the page; it must not take the positions and "Close all" away with it.
+        bool? killed = null;
+        try
+        {
+            killed = await market.KillSwitchOnAsync(cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+        }
 
         var settings = options.CurrentValue;
         return new LiveOverview(
             today,
             scripts,
-            positions.Select(View).ToList(),
+            positions.Select(p => View(p, quotes.GetValueOrDefault(p.Symbol), log.UtcNow)).ToList(),
             totals,
             upstox.CurrentValue.Orders.Enabled,
             await broker.WhyNotReadyAsync(cancellationToken),
-            await market.KillSwitchOnAsync(cancellationToken),
+            killed,
             "The kill switch stops every run, closes its paper positions and every routed position in the live record, "
             + "at the bid, tried again until it is closed. No new entry goes while it is on, and an entry order resting at the broker "
             + "is cancelled at once. It is written in this log with who pulled it. \"Close all\" on this page closes the routed "
@@ -184,6 +217,67 @@ public sealed class LiveTradingDesk(
                 slPercent = settings.BrokerSl ? settings.BrokerSlPercent : (decimal?)null,
                 product = upstox.CurrentValue.Orders.Product,
             });
+    }
+
+    /// <summary>What of one account's scripts (null: every account's) is real money or shadow now.</summary>
+    public async Task<LiveSummary> SummaryAsync(long? userId, CancellationToken cancellationToken)
+    {
+        var today = log.TodayIst;
+        var routes = await db.LiveRoutes.AsNoTracking()
+            .Where(x => x.Mode != LiveRouteModes.Off && (userId == null || x.UserId == userId))
+            .OrderBy(x => x.Id)
+            .Select(x => new LiveRouteBrief(x.UserId, x.StrategyName, x.Mode, x.Lots))
+            .ToListAsync(cancellationToken);
+        var positions = await db.LivePositions.AsNoTracking()
+            .Where(x => (x.Status == "Open" || x.TradingDay == today) && (userId == null || x.UserId == userId))
+            .ToListAsync(cancellationToken);
+
+        var real = positions.Where(x => x.Mode == UpstoxVenue.ModeName).ToList();
+        var closed = real.Where(x => x.Status == "Closed" && x.TradingDay == today).ToList();
+        return new LiveSummary(
+            routes,
+            positions.Where(x => x.Status == "Open" && x.Quantity > 0).Select(x => new LiveHeldBrief(x.RunId, x.Symbol, x.Mode, x.Quantity)).ToList(),
+            closed.Sum(x => x.GrossPnl ?? 0m) + OpenSum(real, await QuotesAsync(real, cancellationToken)),
+            closed.Count);
+    }
+
+    /// <summary>The last price of every open position's contract; one that cannot be read is left out, never guessed.</summary>
+    private async Task<Dictionary<string, LiveQuote>> QuotesAsync(IEnumerable<LivePosition> positions, CancellationToken cancellationToken)
+    {
+        var quotes = new Dictionary<string, LiveQuote>(StringComparer.Ordinal);
+        foreach (string symbol in positions.Where(x => x.Status == "Open").Select(x => x.Symbol).Distinct())
+        {
+            try
+            {
+                if (await market.QuoteAsync(symbol, cancellationToken) is { } quote) quotes[symbol] = quote;
+            }
+            catch (Exception) when (!cancellationToken.IsCancellationRequested)
+            {
+            }
+        }
+
+        return quotes;
+    }
+
+    /// <summary>
+    /// Exit − entry of an open position as if the rest were sold at the last
+    /// price, what is sold already at its own price; before charges, like the
+    /// paper pages' figure. Null without a price.
+    /// </summary>
+    public static decimal? OpenPnl(LivePosition p, decimal? last) =>
+        p.Status != "Open" || last is not { } price ? null
+        : Math.Round((price - p.EntryPrice) * p.Quantity + ((p.ExitPrice ?? p.EntryPrice) - p.EntryPrice) * p.SoldQuantity, 2);
+
+    private static decimal? OpenSum(IEnumerable<LivePosition> positions, Dictionary<string, LiveQuote> quotes)
+    {
+        decimal sum = 0m;
+        foreach (var p in positions.Where(x => x.Status == "Open"))
+        {
+            if (OpenPnl(p, quotes.GetValueOrDefault(p.Symbol)?.Ltp) is not { } pnl) return null;
+            sum += pnl;
+        }
+
+        return sum;
     }
 
     public async Task<(LiveRoute? Route, string? Error, string? Note)> SetRouteAsync(long userId, string strategy, string? mode, int lots, string by, CancellationToken cancellationToken)
@@ -338,10 +432,11 @@ public sealed class LiveTradingDesk(
 
     private static string Trim(string text, int max) => text.Length <= max ? text : text[..max];
 
-    private static LivePositionView View(LivePosition p) => new(
+    private static LivePositionView View(LivePosition p, LiveQuote? quote, DateTime nowUtc) => new(
         p.Id, p.Mode, p.TradingDay, p.UserId, p.RunId, p.StrategyName, StrategyNames.Display(p.StrategyName), p.Symbol, p.LotSize,
         p.Quantity, p.BoughtQuantity, p.SoldQuantity, p.EntryPrice, p.ExitPrice, p.PaperEntryPrice, p.PaperExitPrice, p.Status,
-        p.ExitReason, p.NetPnl, p.Charges, p.OpenedUtc, p.ClosedUtc, p.SlTrigger, p.SlQuantity);
+        p.ExitReason, p.NetPnl, p.Charges, p.OpenedUtc, p.ClosedUtc, p.SlTrigger, p.SlQuantity,
+        p.GrossPnl, quote?.Ltp, quote?.Ltp is null ? null : Math.Round(quote.AgeSeconds(nowUtc), 1), OpenPnl(p, quote?.Ltp));
 
     private static LiveEventView View(LiveTradeEvent e) => new(
         e.Id, e.AtUtc, e.Mode, e.Kind, e.Severity, e.UserId, e.RunId, e.StrategyName, StrategyNames.Display(e.StrategyName),
