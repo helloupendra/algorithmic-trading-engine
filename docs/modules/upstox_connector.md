@@ -288,10 +288,10 @@ The owner's design of 22 Dec 2026, built the same day. The code is
 5. **Results.** An entry that fills in part keeps what filled and cancels the
    rest. An exit that fills in part keeps selling the rest. An entry not filled
    after three tries is a **missed trade** (a line, nothing held). An exit not
-   filled after three tries is an **EXIT MISSED** error and an alert: close it
-   at Upstox, or the 15:10 square-off tries again.
-6. **A refusal** (by the desk's guard or by Upstox) is logged and alerted and
-   never sent again. **An unknown outcome** is no answer, a server error (any
+   filled after three tries is an **EXIT MISSED** error and an alert, and it
+   goes again: see *An exit is owed until it is closed*.
+6. **A refusal** (by the desk's guard or by Upstox) is logged and alerted. An
+   entry is never sent again; an exit is, 30 s later. **An unknown outcome** is no answer, a server error (any
    HTTP 5xx, or a timeout) or an answer that cannot be read: the order may be at
    the exchange. It is looked up by its tag for a few seconds. Found, it is
    worked like any other. Not found, it is never sent again: the script is
@@ -308,13 +308,43 @@ The owner's design of 22 Dec 2026, built the same day. The code is
 The lots come from the route, not from paper: paper may trade 2 lots while the
 broker gets 1.
 
+### An exit is owed until it is closed
+
+An exit whose three tries fail is not left for 15:10. The clock looks at the
+ledger every 5 s while an exit is owed (every 15 s otherwise) and queues another
+round of three tries at a fresh price, until the position is closed or the
+market is.
+
+* **What is owed**: an exit that was asked for and is not finished (the open
+  position carries its reason in `ExitReason`), a position whose paper leg is
+  closed (seen twice in a row: the signal was lost), and after 15:10 IST every
+  open position. It is read from the database, so a restart loses none. A part
+  close is the exception: only its share is owed, and that is kept in memory;
+  after a restart the rest goes with the paper run's own full close.
+* **How soon**: at the next look when it did not fill; 10 s after it could not
+  be sent (stale quote, no sign-in); 30 s after a refusal. A reason that does
+  not change is written and alerted every 5 minutes.
+* **No new entry** of that script goes while its exit is owed, in Shadow too.
+  Nothing has to be cleared: it goes on by itself when the position is closed,
+  with an "exit done" alert.
+* **Never twice**: a sell with an unknown outcome, a cancel that could not be
+  confirmed, or a failure with an order out is not sent again until the owner
+  clears the stop. Only the 15:10 square-off and *Close all* still go then,
+  once. Before each new round (live) Upstox is asked what the account
+  holds; what other scripts hold in the same contract is left alone, and when
+  Upstox does not answer nothing is sold. After a restart no round goes before
+  the desk's leftover orders at Upstox are cancelled.
+* **Closed by hand at Upstox**: when three looks in a row show none of it left,
+  the script is stopped with an alert. *Clear the stop* looks once more and then
+  closes the desk's record, without a P&L (its price is at Upstox).
+
 ### The day
 
 * **From 09:15 IST**, if a script is Live and Upstox is not ready (no sign-in
   today, or orders off), a Problem line and an alert once a day, before any
   order is blocked by it.
 * **15:10 IST square-off**: every open routed position closes, by the same
-  price and three-try rules; no new entry after it. Product `I` means Upstox
+  price rule, tried until it is closed; no new entry after it. Product `I` means Upstox
   also squares off near the close if the desk has not.
 * **15:40 IST day end**: one line per script and mode (trades, net after
   charges, orders, fills, misses, problems). A position still open is an error
@@ -328,7 +358,7 @@ broker gets 1.
   the desk cancels its own orders (`ofno-` tags) still open at Upstox. Nothing
   is sent blind: an order in flight at the restart shows up in the match.
 * **The kill switch** stops every run and closes its paper positions; each
-  paper close sends the live exit too (at the bid, three tries). No new entry
+  paper close sends the live exit too (at the bid, until it is closed). No new entry
   goes while it is on, and an entry order resting at the broker is cancelled at
   once (at its next read, within 2 s), not when its 10 s are up; whatever part
   of it filled is kept and closed by the paper close. Pulling and releasing it
@@ -351,7 +381,7 @@ The page tails the day's log every 5 s, filters by script and mode, colours
 problem lines, and downloads a day as CSV (formula-safe) or JSON. Alerts go
 through the desk's alert path (Telegram and the alerts table), titled
 `SHADOW ·` or `LIVE ·`, the same alert quiet for 2 minutes. Alerts are sent on:
-a missed exit, a refusal, an unknown outcome, a Live script with Upstox not
+a missed exit and its end, a refusal, an unknown outcome, a Live script with Upstox not
 ready, a sign-in or stale feed that stops an order, a broker/desk difference,
 a position open at day end.
 
@@ -381,7 +411,7 @@ All admin only.
 | --- | --- | --- |
 | `FillWaitSeconds` | `10` | how long a try waits for its fill |
 | `PollSeconds` | `2` | how often a try reads its order |
-| `Attempts` | `3` | tries per order |
+| `Attempts` | `3` | tries per round: an entry gets one round, an exit as many as it needs |
 | `SquareOffIst` | `15:10` | the square-off, and no new entry after it |
 | `DayEndIst` | `15:40` | the day's summary line |
 | `ReconcileMinutes` | `2` | the broker/desk match |

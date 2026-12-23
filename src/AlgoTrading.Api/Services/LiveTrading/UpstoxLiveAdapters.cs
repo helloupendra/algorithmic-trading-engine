@@ -234,7 +234,8 @@ public sealed class UpstoxLiveAccount(IServiceScopeFactory scopes, IOptionsMonit
             if (await instruments.ResolveAsync(symbol, cancellationToken) is { } i) keys[i.InstrumentKey] = symbol;
         }
 
-        var result = symbols.ToDictionary(s => s, _ => 0m, StringComparer.Ordinal);
+        // A contract the desk cannot name at Upstox is left out: "not known" must not read as "none held".
+        var result = keys.Values.Distinct(StringComparer.Ordinal).ToDictionary(s => s, _ => 0m, StringComparer.Ordinal);
         foreach (var p in positions)
         {
             if (keys.TryGetValue(p.InstrumentToken, out var symbol)) result[symbol] += p.Quantity;
