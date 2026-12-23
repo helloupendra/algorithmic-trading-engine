@@ -30,9 +30,10 @@ import {
 } from 'lightweight-charts'
 import { chartOptions, cssVar } from '../../lib/chartTheme'
 import { useTheme } from '../../lib/theme'
-import { useClosePositions, useRunDayBars, useStoredCandles } from '../../lib/queries'
+import { useClosePositions, useLiveSummaryNow, useRunDayBars, useStoredCandles } from '../../lib/queries'
 import { formatInrSigned, formatInrWhole, formatPercent, formatPrice, pnlClass } from '../../lib/format'
 import { Badge, InlineError, Panel, StatTile } from '../../components/ui'
+import { brokerSaleNote } from '../../lib/liveTrading'
 import type { StrategyLiveView } from '../../lib/types'
 import { shortDay, type EntryPlan, type EntrySide } from '../../lib/entryPlan'
 import { useEntryPlan } from './useEntryPlan'
@@ -801,9 +802,10 @@ export function RunStory({ view, runId, canControl }: { view: StrategyLiveView; 
   }
 
   const close = useClosePositions()
+  const liveSummary = useLiveSummaryNow()
   const exitTrade = (t: TradeMark) => {
     if (t.positionIds.length === 0) return
-    if (!window.confirm(`Sell ${t.label} now at the market (paper)?`)) return
+    if (!window.confirm(`Sell ${t.label} now at the last price?\n\n${brokerSaleNote(liveSummary, runId, t.symbol, () => t.label)}`)) return
     close.mutate({ runId, positionIds: t.positionIds })
   }
 

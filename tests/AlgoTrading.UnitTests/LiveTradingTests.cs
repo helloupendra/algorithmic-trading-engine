@@ -1132,7 +1132,145 @@ public sealed partial class LiveTradingTests
         Assert.Single(desk.Lines());
     }
 
+    [Theory]
+    [InlineData(8, 44, false)]
+    [InlineData(8, 45, true)]
+    [InlineData(9, 14, true)]
+    public async Task A_missing_sign_in_is_said_from_0845_with_time_left_to_fix_it(int hour, int minute, bool said)
+    {
+        using var desk = new LiveDesk(IstTime.FromIst(new DateTime(2026, 12, 24, hour, minute, 0)));
+        desk.Market.ClosedUntil = IstTime.FromIst(new DateTime(2026, 12, 24, 9, 15, 0));   // "closed" at 08:45 is not a holiday
+        desk.Route(LiveRouteModes.Live, lots: 1);
+        desk.Broker.NotReady = "Upstox is not signed in today.";
+        await desk.Clock.TickAsync(CancellationToken.None);
+        await desk.Clock.TickAsync(CancellationToken.None);      // once a day
+
+        if (!said)
+        {
+            Assert.Empty(desk.Alerts);
+            return;
+        }
+
+        var early = Assert.Single(desk.Alerts);
+        Assert.Equal("LIVE · Upstox needs you before the open", early.Title);
+        Assert.Contains("Opener is set to Live, but Upstox is not signed in today. Fix it before 09:15 IST", early.Message);
+
+        // Nothing was done: the open says it again, as an error.
+        desk.Advance(TimeSpan.FromMinutes(31));
+        await desk.Clock.TickAsync(CancellationToken.None);
+        Assert.Contains(desk.Alerts, a => a.Title == "LIVE · Upstox not ready for live scripts");
+    }
+
+    [Fact]
+    public async Task No_reminder_on_a_holiday_without_a_live_script_or_when_upstox_is_ready()
+    {
+        var early = IstTime.FromIst(new DateTime(2026, 12, 25, 8, 50, 0));
+        using (var holiday = new LiveDesk(early))
+        {
+            holiday.Market.ClosedUntil = early.AddDays(3);
+            holiday.Route(LiveRouteModes.Live, lots: 1);
+            holiday.Broker.NotReady = "Upstox is not signed in today.";
+            await holiday.Clock.TickAsync(CancellationToken.None);
+            Assert.Empty(holiday.Alerts);
+        }
+
+        using var desk = new LiveDesk(early);
+        desk.Route(LiveRouteModes.Shadow, lots: 1);
+        desk.Broker.NotReady = "Upstox is not signed in today.";
+        await desk.Clock.TickAsync(CancellationToken.None);
+        Assert.Empty(desk.Alerts);
+
+        desk.Route(LiveRouteModes.Live, lots: 1);                // switched on at 08:50: looked at again
+        desk.Broker.NotReady = null;
+        await desk.Clock.TickAsync(CancellationToken.None);
+        Assert.Empty(desk.Alerts);
+    }
+
     // ------------------------------------------------------------------ the console
+
+    [Fact]
+    public async Task An_open_position_shows_what_it_stands_at_before_charges()
+    {
+        using var desk = await HoldingAsync(lots: 2);
+        desk.Market.Quote(Call, 131.5m, 131m, 132m, TimeSpan.FromSeconds(40));
+        await using var scope = desk.Services.CreateAsyncScope();
+        var console = scope.ServiceProvider.GetRequiredService<LiveTradingDesk>();
+
+        var open = Assert.Single((await console.OverviewAsync(CancellationToken.None)).Positions);
+        Assert.Equal((131.5m, 11.5m * 2 * LotSize), (open.LastPrice, open.OpenPnl));
+        Assert.Equal(40, open.LastPriceAgeSeconds!.Value, 1);
+
+        // A part sold counts at its own price.
+        desk.Market.PaperLots = 1;
+        desk.Market.Quote(Call, 130m, 130m, 130.1m);
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Sell(closed: false, paperLots: 1), CancellationToken.None);
+        desk.Market.Quote(Call, 110m, 109.9m, 110m);
+        var overview = await console.OverviewAsync(CancellationToken.None);
+        Assert.Equal((130m - 120m) * LotSize + (110m - 120m) * LotSize, Assert.Single(overview.Positions).OpenPnl);
+
+        // Closed: exit − entry, with the charges beside it and not in it.
+        desk.Market.PaperLots = 0;
+        desk.Live.Script(Fill());
+        await desk.Router.ProcessAsync(desk.Sell(), CancellationToken.None);
+        overview = await console.OverviewAsync(CancellationToken.None);
+        var closed = Assert.Single(overview.Positions);
+        Assert.Null(closed.OpenPnl);
+        Assert.Equal((closed.ExitPrice - 120m) * 2 * LotSize, closed.GrossPnl);
+        var total = Assert.Single(overview.Totals);
+        Assert.Equal((closed.GrossPnl!.Value, closed.Charges!.Value, (decimal?)0m), (total.GrossPnl, total.Charges, total.OpenPnl));
+        Assert.True(total.Charges > 0);
+    }
+
+    [Fact]
+    public async Task Without_a_price_the_running_figure_is_not_known_rather_than_zero()
+    {
+        using var desk = await HoldingAsync();
+        desk.Market.QuoteFails = true;
+        desk.Market.KillSwitchFails = true;
+        await using var scope = desk.Services.CreateAsyncScope();
+        var console = scope.ServiceProvider.GetRequiredService<LiveTradingDesk>();
+
+        var overview = await console.OverviewAsync(CancellationToken.None);   // and the page still opens, with "Close all" on it
+        Assert.Null(Assert.Single(overview.Positions).OpenPnl);
+        Assert.Null(Assert.Single(overview.Totals).OpenPnl);
+        Assert.Null(overview.KillSwitchOn);
+        Assert.Null((await console.SummaryAsync(null, CancellationToken.None)).LivePnl);
+    }
+
+    [Fact]
+    public async Task The_summary_tells_an_account_what_of_its_own_is_real()
+    {
+        using var desk = await HoldingAsync(lots: 2);
+        desk.Market.Quote(Call, 125m, 124.9m, 125m);
+        desk.Route(LiveRouteModes.Off, 1, "TrendRiderV2");
+        await using var scope = desk.Services.CreateAsyncScope();
+        var console = scope.ServiceProvider.GetRequiredService<LiveTradingDesk>();
+
+        foreach (long? asked in new long?[] { null, Owner })
+        {
+            var summary = await console.SummaryAsync(asked, CancellationToken.None);
+            Assert.Equal(new LiveRouteBrief(Owner, Opener, "Live", 2), Assert.Single(summary.Routes));
+            Assert.Equal(new LiveHeldBrief(10, Call, "LIVE", 2 * LotSize), Assert.Single(summary.Held));
+            Assert.Equal((5m * 2 * LotSize, 0), (summary.LivePnl, summary.LiveTrades));
+        }
+
+        var other = await console.SummaryAsync(Owner + 1, CancellationToken.None);
+        Assert.Empty(other.Routes);
+        Assert.Empty(other.Held);
+        Assert.Equal(0m, other.LivePnl);
+    }
+
+    [Fact]
+    public async Task Shadow_is_never_counted_as_real_money()
+    {
+        using var desk = await HoldingAsync(LiveRouteModes.Shadow);
+        desk.Market.Quote(Call, 150m, 150m, 150.1m);
+        await using var scope = desk.Services.CreateAsyncScope();
+        var summary = await scope.ServiceProvider.GetRequiredService<LiveTradingDesk>().SummaryAsync(null, CancellationToken.None);
+        Assert.Equal("SHADOW", Assert.Single(summary.Held).Mode);
+        Assert.Equal((0m, 0), (summary.LivePnl, summary.LiveTrades));
+    }
 
     [Fact]
     public async Task Every_switch_is_logged_with_who_and_how_many_lots()
@@ -1596,7 +1734,10 @@ public sealed partial class LiveTradingTests
         public Task<int> LotSizeAsync(string symbol, CancellationToken cancellationToken) =>
             LotSizeFails ? throw new InvalidOperationException("database down") : Task.FromResult(LotSize);
 
-        public string? WhyClosed(string symbol, DateTime utcNow) => null;
+        /// <summary>The market opens at this moment.</summary>
+        public DateTime ClosedUntil { get; set; } = DateTime.MinValue;
+
+        public string? WhyClosed(string symbol, DateTime utcNow) => utcNow < ClosedUntil ? "the NSE market is closed" : null;
 
         public Task<bool> KillSwitchOnAsync(CancellationToken cancellationToken) => 
             KillSwitchFails ? throw new InvalidOperationException("database down") : Task.FromResult(KillSwitch);

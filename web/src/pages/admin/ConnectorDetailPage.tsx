@@ -18,6 +18,7 @@ import {
   useDhanAutoSignIn,
   useDhanSignInNow,
   useDisconnectProvider,
+  useLiveSummaryNow,
   useProviderBindings,
   useProviderUsage,
   useProviders,
@@ -29,6 +30,7 @@ import { formatAge, formatDateTime } from '../../lib/format'
 import { Badge, EmptyState, InlineError, Loading, Panel } from '../../components/ui'
 import { CAPABILITY_LABELS, kindLabel, signsInItself as signsInAutomatically } from '../../lib/providers'
 import { usageView } from '../../lib/usage'
+import { disconnectQuestion } from '../../lib/liveTrading'
 import { angelFailureHint, angelReadiness } from '../../lib/angel'
 import { dhanAutoSignInView } from '../../lib/dhanSignIn'
 import { UpstoxOrdersPanel, UpstoxPanel, UpstoxTestPanel } from './UpstoxPanel'
@@ -351,6 +353,7 @@ function CredentialsForm({ provider }: { provider: Provider }) {
 
 function SessionPanel({ provider }: { provider: Provider }) {
   const disconnect = useDisconnectProvider()
+  const liveSummary = useLiveSummaryNow()
   const test = useTestProvider()
   const [connectError, setConnectError] = useState<unknown>(null)
   const [result, setResult] = useState<ProviderTestResult | null>(null)
@@ -474,9 +477,11 @@ function SessionPanel({ provider }: { provider: Provider }) {
               type="button"
               className="btn btn--ghost"
               disabled={disconnect.isPending}
-              onClick={() => disconnect.mutate(provider.key)}
+              onClick={() => {
+                if (window.confirm(disconnectQuestion(provider, liveSummary))) disconnect.mutate(provider.key)
+              }}
             >
-              Disconnect
+              Disconnect…
             </button>
           )}
         </div>

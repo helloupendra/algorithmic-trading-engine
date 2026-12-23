@@ -49,6 +49,12 @@ export interface LivePosition {
   /** The SL order resting at the broker for it (in shadow, the one that would); null when there is none. */
   slTrigger: number | null
   slQuantity: number | null
+  /** Exit − entry of a closed position, before charges. */
+  grossPnl: number | null
+  /** For an open one: the last price, how old it is, and exit − entry as if sold there. */
+  lastPrice: number | null
+  lastPriceAgeSeconds: number | null
+  openPnl: number | null
 }
 
 export interface LiveTotals {
@@ -56,6 +62,11 @@ export interface LiveTotals {
   trades: number
   open: number
   netPnl: number
+  /** Exit − entry of the closed trades, before charges. */
+  grossPnl: number
+  charges: number
+  /** The open positions at the last price; null when one has no price. */
+  openPnl: number | null
 }
 
 export interface LiveRules {
@@ -77,9 +88,18 @@ export interface LiveOverview {
   totals: LiveTotals[]
   ordersEnabled: boolean
   brokerNotReady: string | null
-  killSwitchOn: boolean
+  /** Null when the API could not read it. */
+  killSwitchOn: boolean | null
   killSwitchEffect: string
   rules: LiveRules
+}
+
+/** GET /api/LiveTrading/summary: what of the caller's scripts is real money, or shadow, now. */
+export interface LiveSummary {
+  routes: { userId: number; strategyName: string; mode: RouteMode; lots: number }[]
+  held: { runId: number; symbol: string; mode: 'SHADOW' | 'LIVE'; quantity: number }[]
+  livePnl: number | null
+  liveTrades: number
 }
 
 export interface LiveEvent {
@@ -159,6 +179,69 @@ export function slNote(p: Pick<LivePosition, 'status' | 'mode' | 'slTrigger' | '
   const where = p.mode === 'LIVE' ? 'at Upstox' : 'would be at Upstox'
   if (p.slTrigger != null) return { text: `SL ₹${p.slTrigger.toFixed(2)} ${where}`, missing: false }
   return slPercent == null || p.exitReason != null ? null : { text: `no SL ${where}`, missing: true }
+}
+
+/** A position's result, exit − entry before charges: final once closed, at the last price while open. */
+export function positionPnl(p: Pick<LivePosition, 'status' | 'grossPnl' | 'openPnl' | 'lastPriceAgeSeconds'>, maxAgeSeconds: number): { value: number | null; stale: boolean } {
+  if (p.status !== 'Open') return { value: p.grossPnl, stale: false }
+  return { value: p.openPnl, stale: p.openPnl != null && (p.lastPriceAgeSeconds ?? 0) > maxAgeSeconds }
+}
+
+/** The question before a script trades real money, or trades it with other lots; null when the change needs none. */
+export function goLiveQuestion(
+  script: Pick<LiveScript, 'display' | 'userName' | 'mode' | 'lots'>,
+  mode: RouteMode,
+  lots: number,
+  ordersEnabled: boolean,
+): string | null {
+  if (mode !== 'Live') return null
+  const from = script.mode === 'Live' ? `${script.lots} lot` : script.mode === 'Off' ? 'paper only' : script.mode
+  return (
+    `${script.mode === 'Live' ? 'Change the lots of a LIVE script?' : 'Go LIVE with real money?'}\n\n` +
+    `Script: ${script.display}\nAccount: ${script.userName}\nLots per trade: ${lots} (now: ${from})\n\n` +
+    (ordersEnabled
+      ? 'From its next trade, real orders go to Upstox. It stays so every day until it is switched back here.'
+      : 'Upstox orders are switched off on the server, so every order is refused until they are switched on. After that, real orders go.')
+  )
+}
+
+/**
+ * What a sell button on a paper page does at the broker, for its question. `symbol` null: the whole run is stopped.
+ * With no answer from the API it says so: a real sale must never be the surprise.
+ */
+export function brokerSaleNote(summary: LiveSummary | undefined, runId: number, symbol: string | null, name: (symbol: string) => string): string {
+  if (!summary) return 'Whether this run also holds it at Upstox could not be read. If it does, the real position is sold too.'
+  const held = summary.held.filter((h) => h.mode === 'LIVE' && h.runId === runId && (symbol == null || h.symbol === symbol))
+  if (held.length === 0) return 'Paper only: this run holds nothing of it at Upstox.'
+  return `REAL MONEY: ${held.map((h) => `${h.quantity} units of ${name(h.symbol)}`).join(' and ')} at Upstox are sold too, at the bid.`
+}
+
+/** How a script trades for an account, for its Start button: paper always, and the broker when it is Live. */
+export function startsAs(summary: LiveSummary | undefined, userId: number | null, strategyName: string): RouteMode | null {
+  if (!summary) return null
+  return summary.routes.find((r) => r.userId === userId && r.strategyName === strategyName)?.mode ?? 'Off'
+}
+
+/** The real-money half of a paper page's mark; null when nothing is Live and nothing real is held or was traded today. */
+export function realMoney(summary: LiveSummary | undefined): { scripts: number; open: number; pnl: number | null; trades: number } | null {
+  if (!summary) return null
+  const scripts = summary.routes.filter((r) => r.mode === 'Live').length
+  const open = summary.held.filter((h) => h.mode === 'LIVE').length
+  return scripts + open + summary.liveTrades === 0 ? null : { scripts, open, pnl: summary.livePnl, trades: summary.liveTrades }
+}
+
+/** The question before a connector's sign-in is thrown away. */
+export function disconnectQuestion(provider: { key: string; displayName: string }, summary: LiveSummary | undefined): string {
+  const real = provider.key === 'upstox' ? realMoney(summary) : null
+  const open = real?.open ?? 0
+  return (
+    `Disconnect ${provider.displayName}?\n\nIts sign-in is thrown away. Whatever the desk takes from it stops until someone connects again.` +
+    (provider.key !== 'upstox'
+      ? ''
+      : open > 0
+        ? `\n\nREAL MONEY: ${open} position${open === 1 ? ' is' : 's are'} open at Upstox. Without the sign-in the desk cannot sell ${open === 1 ? 'it' : 'them'}.`
+        : `\n\nNo live order can go, and no real position can be sold by the desk, until Upstox is connected again.${summary ? '' : ' Whether one is open could not be read.'}`)
+  )
 }
 
 /** A line the owner must read: anything not plain info, and every miss, refusal, error and mismatch. */

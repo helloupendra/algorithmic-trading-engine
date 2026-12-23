@@ -20,6 +20,7 @@ import {
 import type { LimitsDraft, LimitsField } from '../../lib/riskLimits'
 import { formatDateTime, formatInr, formatInrWhole } from '../../lib/format'
 import { strategyName } from '../../lib/strategyNames'
+import { PaperMark } from '../../components/PaperMark'
 import { Badge, EmptyState, InlineError, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import './risk.css'
 
@@ -37,7 +38,8 @@ function KillSwitchPanel() {
   const state = known ? view.state : null
 
   function change(activate: boolean) {
-    if (!known) return
+    // Pulling never waits for a readable state: a desk in trouble is when it cannot be read. Releasing does.
+    if (!known && !activate) return
     // It flattens every account at once, or lets every account trade again: never on one click.
     if (!window.confirm(killSwitchConfirmText(activate))) return
     setKillSwitch.mutate(
@@ -64,7 +66,7 @@ function KillSwitchPanel() {
             {view.kind === 'unknown' ? (
               <>
                 The kill switch could not be read, so whether trading is halted is not known. It is read again every
-                few seconds; it cannot be pulled or released from here until its state is known.
+                few seconds. <b>You can still pull it</b>: pulling it twice does no harm. It can be released once its state is known.
               </>
             ) : view.kind === 'reading' ? null : active ? (
               <>
@@ -102,7 +104,7 @@ function KillSwitchPanel() {
           <button
             type="button"
             className={active ? 'btn btn--primary' : 'btn btn--danger'}
-            disabled={!known || setKillSwitch.isPending}
+            disabled={setKillSwitch.isPending}
             onClick={() => change(!active)}
           >
             {setKillSwitch.isPending
@@ -383,6 +385,7 @@ export function RiskV2Page() {
       </header>
 
       <KillSwitchPanel />
+      <PaperMark what="The runs and P&L below" />
       <ExposurePanel />
       <LimitsPanel />
       <RiskEventsPanel />
