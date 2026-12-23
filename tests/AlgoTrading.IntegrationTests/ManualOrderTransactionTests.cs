@@ -281,6 +281,64 @@ public sealed class ManualOrderTransactionTests : IAsyncLifetime
         }
     }
 
+    /// <summary>
+    /// A square-off whose position cannot be saved after its order was: the
+    /// order goes back with it, the other leg closes, and the next try closes
+    /// the first one once.
+    /// </summary>
+    [PostgresFact]
+    public async Task A_square_off_leg_is_saved_whole_or_not_at_all_and_keeps_no_other_open()
+    {
+        const string other = "NSE:OTHER-EQ";
+        long runId;
+        await using (var db = OpenDb())
+        {
+            var run = new SimulationRun { UserId = UserId, Mode = PaperTradingService.LivePaperMode, Symbol = Symbol, Status = "Stopping", StrategyName = "Ghost", ParametersJson = "{}" };
+            db.SimulationRuns.Add(run);
+            await db.SaveChangesAsync();
+            runId = run.Id;
+            foreach (string symbol in new[] { Symbol, other })
+                db.PaperPositions.Add(new PaperPosition
+                {
+                    SimulationRunId = runId, StrategyName = "Ghost", GroupId = "G1", Symbol = symbol, Direction = "LONG", Quantity = 1,
+                    AveragePrice = 100m, LastMarkPrice = 101m, Status = "Open", OpenedUtc = DateTime.UtcNow, UpdatedUtc = DateTime.UtcNow,
+                });
+            await db.SaveChangesAsync();
+        }
+
+        var fails = new FailClose(Symbol);
+        await using var closing = OpenDb(fails);
+        var paper = new PaperTradingService(closing, new AllowOrders(), new UnitLots());
+        await Assert.ThrowsAsync<IOException>(() => paper.FlattenRunAsync(runId, "Stop"));
+
+        await using var check = OpenDb();
+        Assert.Equal(1, fails.OrdersBeforeFailure);                 // the order was written, inside the transaction
+        Assert.Equal(other, (await check.PaperOrders.AsNoTracking().SingleAsync()).Symbol);
+        Assert.Equal(Symbol, (await check.PaperPositions.AsNoTracking().SingleAsync(x => x.Status == "Open")).Symbol);
+
+        fails.On = false;
+        Assert.Equal(1, await paper.FlattenRunAsync(runId, "Stop"));
+        Assert.Equal(0, await check.PaperPositions.CountAsync(x => x.Status == "Open"));
+        Assert.Equal(2, await check.PaperOrders.CountAsync());
+    }
+
+    private sealed class FailClose(string symbol) : SaveChangesInterceptor
+    {
+        public bool On { get; set; } = true;
+
+        public int OrdersBeforeFailure { get; private set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData,
+            InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            var db = (TradingDbContext)eventData.Context!;
+            if (!On || !db.ChangeTracker.Entries<PaperPosition>().Any(x => x.State == EntityState.Modified && x.Entity.Symbol == symbol))
+                return result;
+            OrdersBeforeFailure = await db.PaperOrders.CountAsync(cancellationToken);
+            throw new IOException("Injected position persistence failure");
+        }
+    }
+
     private static ManualOrderCommand Command(decimal? stop, decimal? target, bool carry) =>
         new(UserId, "test-trader", Symbol, "BUY", 1, null, stop, target, carry);
 

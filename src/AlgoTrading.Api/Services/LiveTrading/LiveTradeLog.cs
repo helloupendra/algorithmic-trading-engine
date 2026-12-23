@@ -94,7 +94,7 @@ public sealed partial class LiveTradeLog(
             Message = on
                 ? $"Kill switch PULLED by {by ?? "admin"}{(string.IsNullOrWhiteSpace(reason) ? "" : $" ({reason.Trim()})")}. "
                   + "No new live or shadow entry; an entry order resting at the broker is cancelled at once; "
-                  + "each paper close sends its exit at the bid, tried again until it is closed."
+                  + "every routed position is sold at the bid, tried again until it is closed."
                 : $"Kill switch released by {by ?? "admin"}{(string.IsNullOrWhiteSpace(reason) ? "" : $" ({reason.Trim()})")}. "
                   + "Entries can go again once runs are started.",
         });

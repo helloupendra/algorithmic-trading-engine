@@ -355,14 +355,23 @@ market is.
   find their positions. At start, if any script is Live and Upstox is ready,
   the desk cancels its own orders (`ofno-` tags) still open at Upstox. Nothing
   is sent blind: an order in flight at the restart shows up in the match.
-* **The kill switch** stops every run and closes its paper positions; each
-  paper close sends the live exit too (at the bid, until it is closed). No new entry
+* **The kill switch** stops every run, closes its paper positions **and every
+  open position in the live record**, whether or not its paper close went
+  through (at the bid, until it is closed). A sell whose result is not known
+  still waits for the owner. The answer comes after up to 20 s and is taken
+  from the records, not from the steps: when a run, a paper position or a real
+  position is still open, the page, an alert and (for a real position) an error
+  line in the live log name it, and the desk goes on closing it. No new entry
   goes while it is on, and an entry order resting at the broker is cancelled at
   once (at its next read, within 2 s), not when its 10 s are up; whatever part
-  of it filled is kept and closed by the paper close. Pulling and releasing it
+  of it filled is kept and sold. Pulling and releasing it
   are owner lines in the live log, with who and why. The Risk page says this
   beside the switch. Trade → Live also has **Close all** per mode (type
   `CLOSE ALL`), which closes the routed positions without stopping the runs.
+
+* **A Stop that cannot close the paper position** does not say "Stopped": the
+  run stays *Stopping*, an alert goes out, its live positions are sold without
+  waiting for paper, and the desk tries again every 10 s.
 
 ### The match
 

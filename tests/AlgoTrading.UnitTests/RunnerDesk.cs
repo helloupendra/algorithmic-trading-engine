@@ -153,10 +153,13 @@ internal sealed class RunnerDesk : IDisposable
     /// <summary>What the console was told (desk events), in order.</summary>
     public RecordingDeskEvents DeskEvents { get; } = new();
 
+    /// <summary>What squares runs off; does nothing unless a test says otherwise.</summary>
+    public IPaperTradingService Paper { get; set; } = RecapClockTests.Inert<IPaperTradingService>.Create();
+
     /// <summary>The stop and adoption paths, on <paramref name="db"/>. No waits between re-probes.</summary>
     public StrategyRunControl RunControl(TradingDbContext db) => new(
         db,
-        RecapClockTests.Inert<IPaperTradingService>.Create(),
+        Paper,
         Pids,
         Registry,
         null!,                                      // carry forward: only the market close uses it
@@ -166,7 +169,8 @@ internal sealed class RunnerDesk : IDisposable
         NullLogger<StrategyRunControl>.Instance,
         DeskEvents)
     {
-        UnknownProbeRetryDelays = new[] { TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero }
+        UnknownProbeRetryDelays = new[] { TimeSpan.Zero, TimeSpan.Zero, TimeSpan.Zero },
+        SquareOffRetryDelays = new[] { TimeSpan.Zero, TimeSpan.Zero }
     };
 
     /// <summary>A controller as <paramref name="callerId"/> sees it, for the endpoints other than start.</summary>
