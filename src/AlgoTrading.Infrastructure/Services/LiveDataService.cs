@@ -1109,7 +1109,8 @@ public class LiveDataService : ILiveDataService
             Theta = row.Theta,
             Vega = row.Vega,
             UpdatedUtc = row.UpdatedUtc,
-            ExchangeTimestampUtc = row.ExchangeTimestampUtc
+            ExchangeTimestampUtc = row.ExchangeTimestampUtc,
+            SourceKey = row.SourceKey
         };
     }
 

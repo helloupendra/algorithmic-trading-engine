@@ -25,7 +25,8 @@ Every Upstox fact below comes from Upstox's API documentation, read on
 | Daily sign-in (Connect → Upstox login → callback), bound to the administrator's browser | **Built** 2026-12-21 |
 | Token end at 03:30 IST, with a "connect again" prompt from then on | **Built** |
 | Read-only account: profile, funds, positions, holdings | **Built**: `GET /api/Upstox/status`, `GET /api/Upstox/account`, and a panel on the connector's page |
-| Test API: app set up, today's token, and the profile from Upstox | **Built**: `GET /api/Upstox/test`, the "Test API" section |
+| Test API: app set up, today's token, the profile and a NIFTY price from Upstox | **Built**: `GET /api/Upstox/test`, the "Test API" section |
+| Backup price: an open position's index and contract while the feed is silent | **Built** 2026-12-24, on by default. Not yet tried against Upstox's real prices. |
 | Connect with a pasted access token, checked with Upstox first | **Built**: `POST /api/Upstox/token` |
 | Instrument list: the day's index options, read from Upstox's public files | **Built** (part 2) |
 | Limit orders: place, cancel, order book, trades, find by tag | **Built** (part 2), off unless `UPSTOX_ORDERS_ENABLED=true` |
@@ -51,7 +52,8 @@ Every Upstox fact below comes from Upstox's API documentation, read on
    page with "connected". If you made today's access token another way, paste
    it under **Connect with a token** instead.
 6. Press **Test API**. It shows whether the key and secret are saved, whether
-   there is a token for today, and the account's profile as Upstox answers it.
+   there is a token for today, the account's profile as Upstox answers it, and
+   NIFTY's price as Upstox has it (the [backup price](#the-backup-price)).
 
 `UPSTOX_REDIRECT_URI` is needed only when the redirect is not
 `https://openfno.com/api/upstox/callback`. `scripts/_gen_local_settings.py`
@@ -117,7 +119,7 @@ All admin only. Nothing on these routes can send an order.
 | GET | `/api/upstox/callback` | Upstox's redirect (open to the browser, checked by state + cookie) |
 | GET | `/api/Upstox/status` | whether Upstox accepts the token, until when, and what the account may trade (exchanges, products, order types) |
 | GET | `/api/Upstox/account` | funds, positions and holdings, read now |
-| GET | `/api/Upstox/test` | the Test API: app set up, today's token, and the full profile, read now |
+| GET | `/api/Upstox/test` | the Test API: app set up, today's token, the full profile and a NIFTY price, read now |
 | POST | `/api/Upstox/token` | connects with a pasted access token, after Upstox accepts it |
 
 The answers mask the user id ("••••34"). Only the Test API and a pasted token's
@@ -139,12 +141,49 @@ Upstox serves no funds from 00:00 to 05:30 IST (`UDAPI100072`). In that window
 the read still returns positions and holdings, with a note saying why funds are
 missing. The console reads the account only when **Read account** is pressed,
 never on a timer. The status check runs once a minute while the page is open.
-Upstox allows 50 requests a second and 500 a minute on these APIs.
+Upstox allows 50 requests a second, 500 a minute and 2,000 in 30 minutes on
+these APIs, prices included.
 
 `UpstoxConnectorTests` keeps the account client read only. It fails if
 `UpstoxApiClient.cs` names an order, trade, GTT, convert or exit call, or uses
 any method other than GET. It also fails if any file in the folder other than
 `UpstoxOrderClient.cs` names an order-placing path.
+
+## The backup price
+
+A script's stop, trail and time exit are decided on the index's ticks, and a
+live exit needs an option quote at most 15 s old. When the whole feed stops
+(1 Dec 2026: 53 minutes) neither comes, and only the SL order at Upstox is left.
+Dhan's option chain is no way out: on 24 Sep it stopped with the feed.
+
+So, while an index option is held (in a paper book, or through Trade → Live),
+`SparePriceService` looks every 2 s at the last stored quote of the contract and
+of its index. When a quote from the feed is older than **30 s**, that symbol, and
+nothing else, is read from Upstox (`GET /v2/market-quote/quotes`, one call for
+all) until the feed sends one again. NIFTY's longest gap on an ordinary day of
+December 2026 was 23.5 s.
+
+* **For exits only.** The tick goes out marked `isSpare`. Every script holds an
+  entry decided on one (`strategies/tick_gate.py`) and exits on it as usual.
+* **Only a price that moves.** Upstox's documentation does not say what the time
+  in its answer means for an index, so no time is taken from it. The answer is
+  used only while something on that exchange has changed within the last 20 s;
+  otherwise a halted exchange's last price would pass for this moment's.
+* **Not the feed.** The stored quote says `sourceKey: "upstox"` and the stream
+  entry `isSpare: true`. The failover, Sentinel, the pager, the session keeper
+  and `switch-feed.sh` leave both out, so a silent feed is still seen as silent.
+  Anything new that judges the feed by its newest tick must do the same.
+* **Alerts:** when an index goes over to the backup, when the feed is back, and
+  when there is no price at all (not signed in, Upstox does not answer, or its
+  prices stand still). At most one a minute. A contract that is quiet on its own
+  is read the same way without an alert.
+* **Without the day's sign-in** there is no backup: the alert says so, and it
+  takes over by itself within 10 s of a sign-in.
+* The day's volume, OI, high and low stay the feed's. Not covered: MCX, shares and
+  futures, and an index after 15:30 (its options have a backup to 15:45).
+
+One call every 2 s is 900 in 30 minutes. `SparePrice:Enabled=false` turns it off.
+The index names are in `UpstoxIndices.cs`, read from Upstox's public files.
 
 ## Orders (part 2)
 

@@ -83,6 +83,20 @@ public sealed record UpstoxHolding(
     decimal? ClosePrice,
     decimal? Pnl);
 
+/// <summary>One instrument's price now. A side with nobody on it is null, and an index has neither side.</summary>
+/// <remarks>
+/// Without a time on purpose. Upstox's documentation (read 2026-12-24) contradicts itself on <c>timestamp</c>, and
+/// does not say what either time field holds for an index, so nothing here may be taken for the age of the price.
+/// </remarks>
+public sealed record UpstoxQuote(
+    string InstrumentKey,
+    decimal LastPrice,
+    decimal? Bid,
+    long? BidSize,
+    decimal? Ask,
+    long? AskSize,
+    long? Volume);
+
 /// <summary>Everything one read of the account returned.</summary>
 /// <param name="FundsNote">Why <see cref="Funds"/> is null, when Upstox gave no funds (it serves none 00:00–05:30 IST).</param>
 public sealed record UpstoxAccount(
@@ -110,13 +124,13 @@ public sealed class UpstoxApiException(string message, string? errorCode = null,
 }
 
 /// <summary>
-/// The platform's Upstox account, read only: profile, funds, positions and
-/// holdings, with the token the daily sign-in saved. Plain HTTP against
+/// The platform's Upstox account, read only: profile, funds, positions,
+/// holdings and prices, with the token the daily sign-in saved. Plain HTTP against
 /// Upstox API v2, no SDK, so every call is visible here and testable without a
 /// network.
 /// </summary>
 /// <remarks>
-/// Read only: the four paths below are the only ones this class calls, all with
+/// Read only: the five paths below are the only ones this class calls, all with
 /// GET (<c>UpstoxConnectorTests</c> checks the source). Orders live in
 /// <see cref="UpstoxOrderClient"/>, a file of their own.
 /// </remarks>
@@ -132,6 +146,13 @@ public sealed class UpstoxApiClient
     public const string FundsPath = "/v2/user/get-funds-and-margin";
     public const string PositionsPath = "/v2/portfolio/short-term-positions";
     public const string HoldingsPath = "/v2/portfolio/long-term-holdings";
+    public const string QuotesPath = "/v2/market-quote/quotes";
+
+    /// <summary>Upstox takes this many instruments in one price call, and counts it as one request.</summary>
+    public const int MaxQuoteKeys = 500;
+
+    /// <summary>Upstox's code for a price call that names an instrument it does not know.</summary>
+    public const string InvalidInstrumentCode = "UDAPI1087";
 
     /// <summary>Upstox's "invalid token" code; HTTP 401 says the same.</summary>
     public const string InvalidTokenCode = "UDAPI100050";
@@ -211,6 +232,20 @@ public sealed class UpstoxApiClient
         var (token, _) = await ResolveTokenAsync(cancellationToken);
         using var doc = await GetAsync(PositionsPath, token, "the positions", cancellationToken);
         return Positions(Data(doc.RootElement));
+    }
+
+    /// <summary>
+    /// The prices of up to <see cref="MaxQuoteKeys"/> instruments in one call, by instrument key. An instrument Upstox
+    /// sends no price for is left out. Upstox allows 50 calls a second, 500 a minute and 2,000 in 30 minutes.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<string, UpstoxQuote>> QuotesAsync(IReadOnlyCollection<string> instrumentKeys, CancellationToken cancellationToken)
+    {
+        if (instrumentKeys.Count is 0 or > MaxQuoteKeys)
+            throw new ArgumentOutOfRangeException(nameof(instrumentKeys), $"Between 1 and {MaxQuoteKeys} instruments in one call.");
+        var (token, _) = await ResolveTokenAsync(cancellationToken);
+        string keys = string.Join(",", instrumentKeys.Select(Uri.EscapeDataString));
+        using var doc = await GetAsync($"{QuotesPath}?instrument_key={keys}", token, "the prices", cancellationToken);
+        return Quotes(Data(doc.RootElement));
     }
 
     /// <summary>Profile, funds, positions and holdings, read now. Funds may be missing (<see cref="UpstoxAccount.FundsNote"/>).</summary>
@@ -338,6 +373,41 @@ public sealed class UpstoxApiClient
                 Dec(h, "pnl")))
             .Where(h => h.TradingSymbol.Length > 0 || h.InstrumentToken.Length > 0)
             .ToList();
+
+    /// <summary>
+    /// Prices by instrument key. The answer itself is keyed "NSE_FO:SYMBOL"; the key that was asked for comes back in
+    /// <c>instrument_token</c>.
+    /// </summary>
+    public static IReadOnlyDictionary<string, UpstoxQuote> Quotes(JsonElement data)
+    {
+        var quotes = new Dictionary<string, UpstoxQuote>(StringComparer.OrdinalIgnoreCase);
+        if (data.ValueKind != JsonValueKind.Object) return quotes;
+        foreach (var entry in data.EnumerateObject())
+        {
+            var q = entry.Value;
+            if (q.ValueKind != JsonValueKind.Object) continue;
+            string key = Str(q, "instrument_token");
+            if (key.Length == 0 || Dec(q, "last_price") is not { } last || last <= 0) continue;
+
+            var depth = q.TryGetProperty("depth", out var d) ? d : default;
+            var (bid, bidSize) = Touch(depth, "buy");
+            var (ask, askSize) = Touch(depth, "sell");
+            quotes[key] = new UpstoxQuote(key, last, bid, bidSize, ask, askSize, (long?)Dec(q, "volume"));
+        }
+
+        return quotes;
+    }
+
+    /// <summary>The best level of one side; an empty level is all zeros.</summary>
+    private static (decimal? Price, long? Size) Touch(JsonElement depth, string side)
+    {
+        if (depth.ValueKind != JsonValueKind.Object || !depth.TryGetProperty(side, out var levels)) return (null, null);
+        var best = Objects(levels).FirstOrDefault();
+        return Positive(best, "price") is { } price ? (price, (long?)Dec(best, "quantity")) : (null, null);
+    }
+
+    private static decimal? Positive(JsonElement obj, string name) =>
+        obj.ValueKind == JsonValueKind.Object && Dec(obj, name) is > 0 and var value ? value : null;
 
     /// <summary>The first entry of <c>errors[]</c>, or a top-level <c>message</c>; null when there is neither.</summary>
     public static UpstoxError? ErrorOf(JsonElement root)

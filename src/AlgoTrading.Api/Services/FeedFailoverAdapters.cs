@@ -136,6 +136,8 @@ public sealed class RedisFeedTickSource : IFeedTickSource
                 if (root.ValueKind == JsonValueKind.Object)
                 {
                     if (root.TryGetProperty("isReplay", out var replay) && replay.ValueKind == JsonValueKind.True) return;
+                    // The backup price from Upstox (SparePriceService) is there because the feed is not.
+                    if (root.TryGetProperty("isSpare", out var spare) && spare.ValueKind == JsonValueKind.True) return;
                     if (root.TryGetProperty("receivedUtc", out var received) && received.ValueKind == JsonValueKind.String
                         && DateTimeOffset.TryParse(received.GetString(), CultureInfo.InvariantCulture,
                             DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var parsed))

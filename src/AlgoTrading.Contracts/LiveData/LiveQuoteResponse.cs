@@ -118,6 +118,13 @@ namespace AlgoTrading.Contracts.LiveData
         /// is the only answer there is.
         /// </remarks>
         public DateTime? ExchangeTimestampUtc { get; set; }
+
+        /// <summary>
+        /// The vendor this price came from. "upstox" is the backup price of an open
+        /// position while the feed is silent (SparePriceService), so whatever judges
+        /// the feed by <see cref="UpdatedUtc"/> must leave such a row out.
+        /// </summary>
+        public string SourceKey { get; set; } = string.Empty;
     }
 
 }

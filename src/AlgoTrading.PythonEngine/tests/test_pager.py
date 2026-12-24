@@ -703,6 +703,7 @@ class Stream(unittest.TestCase):
             def xrevrange(self, name, max, min, count):
                 self.args = (name, max, min, count)
                 return [entry(1, "NSE", "NSE:NIFTY50-INDEX", isReplay=True),
+                        entry(2, "NSE", "NSE:NIFTY50-INDEX", isSpare=True, sourceKey="upstox"),
                         entry(3, "NFO", "NSE:NIFTY25SEP25000CE"),
                         entry(9, "MCX", "MCX:CRUDEOIL25OCTFUT"),
                         entry(20, "", "BSE:SENSEX-INDEX")]
@@ -710,9 +711,17 @@ class Stream(unittest.TestCase):
         client = FakeRedis()
         head = read_stream(client, "market:ticks")
         self.assertEqual(("market:ticks", "+", "-", pager.STREAM_COUNT), client.args)
-        self.assertEqual(now - timedelta(seconds=3), head.newest["NSE"])    # the replay is skipped
+        self.assertEqual(now - timedelta(seconds=3), head.newest["NSE"])    # the replay and the backup price are skipped
         self.assertEqual(now - timedelta(seconds=9), head.newest["MCX"])
         self.assertTrue(head.exhausted)
+
+    def test_the_backup_price_in_the_table_is_no_sign_of_a_feed(self):
+        now = ist(11, 0)
+        routes = desk_routes(now)
+        routes["/api/LiveData/latest/all"][0]["sourceKey"] = "upstox"
+        self.assertIsNone(read_desk(FakeApi(routes), now, State()).newest_index_tick)
+        routes["/api/LiveData/latest/all"][0]["sourceKey"] = "dhan"
+        self.assertIsNotNone(read_desk(FakeApi(routes), now, State()).newest_index_tick)
 
     def test_a_busy_stream_that_cannot_tell_leaves_it_to_the_table(self):
         now = ist(11, 0)

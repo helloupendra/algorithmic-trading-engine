@@ -14,14 +14,16 @@ public sealed record UpstoxTestReport(
 
 /// <summary>
 /// The connector's Test API: is the app set up, is there a token for today, and
-/// does Upstox answer with the account's profile. Reads only; changes nothing,
-/// and a refused token is handled as everywhere else (the session is blanked).
+/// does Upstox answer with the account's profile and with a price. Reads only;
+/// changes nothing, and a refused token is handled as everywhere else (the
+/// session is blanked).
 /// </summary>
 public static class UpstoxSelfTest
 {
     public const string AppStep = "App key and secret";
     public const string TokenStep = "Today's token";
     public const string ProfileStep = "Profile from Upstox";
+    public const string PriceStep = "NIFTY price from Upstox";
 
     public static async Task<UpstoxTestReport> RunAsync(
         UpstoxLoginFlow login, UpstoxApiClient api, TimeProvider time, CancellationToken cancellationToken)
@@ -56,12 +58,33 @@ public static class UpstoxSelfTest
         {
             var check = await api.TestProfileAsync(cancellationToken);
             steps.Add(new UpstoxTestStep(ProfileStep, true, $"Upstox answered in {check.Milliseconds} ms."));
+            steps.Add(await PriceAsync(api, cancellationToken));
             return new UpstoxTestReport(true, steps, check.Profile, expires, check.Milliseconds, Now());
         }
         catch (UpstoxApiException ex)
         {
             steps.Add(new UpstoxTestStep(ProfileStep, false, ex.Message));
             return new UpstoxTestReport(false, steps, null, expires, null, Now());
+        }
+    }
+
+    /// <summary>
+    /// 4. A price: what the desk falls back on when its feed goes silent with a position open. Orders do not need it,
+    /// so a gap here does not fail the test.
+    /// </summary>
+    private static async Task<UpstoxTestStep> PriceAsync(UpstoxApiClient api, CancellationToken cancellationToken)
+    {
+        string key = UpstoxIndices.All[0].InstrumentKey;
+        try
+        {
+            var quotes = await api.QuotesAsync([key], cancellationToken);
+            return quotes.TryGetValue(key, out var nifty)
+                ? new UpstoxTestStep(PriceStep, true, $"NIFTY {nifty.LastPrice:0.00}. The desk reads prices here if its feed goes silent while a position is open.")
+                : new UpstoxTestStep(PriceStep, false, "Upstox answered without a NIFTY price, so there is no backup price if the feed goes silent.");
+        }
+        catch (UpstoxApiException ex)
+        {
+            return new UpstoxTestStep(PriceStep, false, $"No backup price if the feed goes silent: {ex.Message}");
         }
     }
 }

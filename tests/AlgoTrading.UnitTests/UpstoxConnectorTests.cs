@@ -324,7 +324,7 @@ public class UpstoxConnectorTests
             .Order()
             .ToList();
         Assert.Equal(
-            ["/v2/portfolio/long-term-holdings", "/v2/portfolio/short-term-positions", "/v2/user/get-funds-and-margin", "/v2/user/profile"],
+            ["/v2/market-quote/quotes", "/v2/portfolio/long-term-holdings", "/v2/portfolio/short-term-positions", "/v2/user/get-funds-and-margin", "/v2/user/profile"],
             paths);
     }
 
@@ -381,12 +381,13 @@ public class UpstoxConnectorTests
     {
         var kit = new Kit();
         kit.SignedIn("fixture-upstox-access", Ist(21, 9, 0));
-        kit.Upstox.Get(UpstoxApiClient.ProfilePath, ProfileAnswer);
+        kit.Upstox.Get(UpstoxApiClient.ProfilePath, ProfileAnswer).Get(UpstoxApiClient.QuotesPath, QuotesAnswer);
 
         var report = await UpstoxSelfTest.RunAsync(kit.Login, kit.Api, kit.Time, CancellationToken.None);
 
         Assert.True(report.Ok);
-        Assert.Equal([UpstoxSelfTest.AppStep, UpstoxSelfTest.TokenStep, UpstoxSelfTest.ProfileStep], report.Steps.Select(s => s.Step));
+        Assert.Equal([UpstoxSelfTest.AppStep, UpstoxSelfTest.TokenStep, UpstoxSelfTest.ProfileStep, UpstoxSelfTest.PriceStep], report.Steps.Select(s => s.Step));
+        Assert.Contains("NIFTY 25310.55", report.Steps[^1].Detail);
         Assert.All(report.Steps, s => Assert.True(s.Ok, s.Detail));
         Assert.Contains(Redirect, report.Steps[0].Detail);
         var p = report.Profile!;
@@ -399,13 +400,60 @@ public class UpstoxConnectorTests
         Assert.Null(p.Ddpi); // the fixture does not say
         Assert.Equal(["NSE", "NFO", "BSE"], p.Exchanges);
         Assert.Equal(new DateTime(2026, 12, 21, 22, 0, 0, DateTimeKind.Utc), report.ExpiresUtc); // 03:30 IST on the 22nd
-        var seen = Assert.Single(kit.Upstox.Requests);
-        Assert.Equal("Bearer fixture-upstox-access", seen.Headers["Authorization"]);
+        Assert.Equal(2, kit.Upstox.Requests.Count);
+        Assert.All(kit.Upstox.Requests, seen => Assert.Equal("Bearer fixture-upstox-access", seen.Headers["Authorization"]));
 
         // The answer never holds the real id or email.
         string json = JsonSerializer.Serialize(report);
         Assert.DoesNotContain("AB1234", json);
         Assert.DoesNotContain("someone@", json);
+    }
+
+    [Fact]
+    public async Task The_test_still_passes_without_a_price_and_says_there_is_no_backup()
+    {
+        var kit = new Kit();
+        kit.SignedIn("fixture-upstox-access", Ist(21, 9, 0));
+        kit.Upstox.Get(UpstoxApiClient.ProfilePath, ProfileAnswer).On("GET", UpstoxApiClient.QuotesPath, HttpStatusCode.TooManyRequests,
+            """{"status":"error","errors":[{"errorCode":"UDAPI10005","message":"Too Many Request Sent"}]}""");
+
+        var report = await UpstoxSelfTest.RunAsync(kit.Login, kit.Api, kit.Time, CancellationToken.None);
+
+        Assert.True(report.Ok);
+        Assert.False(report.Steps[^1].Ok);
+        Assert.Contains("No backup price", report.Steps[^1].Detail);
+        Assert.Empty(kit.Refused);
+    }
+
+    // The shape of Upstox's documented answer ("Full market quotes"), an index and an option.
+    private const string QuotesAnswer = """
+        {"status":"success","data":{
+          "NSE_INDEX:Nifty 50":{"ohlc":{"open":25200.1,"high":25340.0,"low":25180.0,"close":25190.4},
+            "depth":{"buy":[],"sell":[]},"timestamp":"2026-12-21T10:00:00.000+05:30","instrument_token":"NSE_INDEX|Nifty 50",
+            "symbol":"NA","last_price":25310.55,"volume":null,"oi":null},
+          "NSE_FO:NIFTY26DEC25300CE":{"ohlc":{"open":120.0,"high":150.0,"low":95.0,"close":118.0},
+            "depth":{"buy":[{"quantity":130,"price":101.2,"orders":2},{"quantity":65,"price":101.1,"orders":1}],
+                     "sell":[{"quantity":0,"price":0.0,"orders":0}]},
+            "timestamp":"2026-12-21T10:00:00.000+05:30","instrument_token":"NSE_FO|45678","symbol":"NIFTY26DEC25300CE",
+            "last_price":101.35,"volume":1234500,"oi":900.0},
+          "NSE_FO:UNTRADED":{"instrument_token":"NSE_FO|99999","last_price":0.0}}}
+        """;
+
+    [Fact]
+    public async Task Prices_come_back_by_the_key_they_were_asked_with_in_one_call()
+    {
+        var kit = new Kit();
+        kit.SignedIn("fixture-upstox-access", Ist(21, 9, 0));
+        kit.Upstox.Get(UpstoxApiClient.QuotesPath, QuotesAnswer);
+
+        var quotes = await kit.Api.QuotesAsync(["NSE_INDEX|Nifty 50", "NSE_FO|45678", "NSE_FO|99999"], CancellationToken.None);
+
+        Assert.Equal(new UpstoxQuote("NSE_INDEX|Nifty 50", 25310.55m, null, null, null, null, null), quotes["NSE_INDEX|Nifty 50"]);
+        Assert.Equal(new UpstoxQuote("NSE_FO|45678", 101.35m, 101.2m, 130, null, null, 1234500), quotes["NSE_FO|45678"]);
+        Assert.Equal(2, quotes.Count); // never traded: a zero is no price
+        var seen = Assert.Single(kit.Upstox.Requests);
+        Assert.Contains("instrument_key=NSE_INDEX%7CNifty%2050,NSE_FO%7C45678,NSE_FO%7C99999", new Uri(seen.Url).AbsoluteUri);
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => kit.Api.QuotesAsync([], CancellationToken.None));
     }
 
     [Fact]

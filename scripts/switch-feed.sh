@@ -45,7 +45,7 @@ for row in rows if isinstance(rows, list) else []:
 '
 }
 
-nifty_age() {  # seconds since NIFTY 50's last price reached the API, or empty
+nifty_age() {  # seconds since a feed's last NIFTY 50 price reached the API, or empty; "upstox" is the backup price, not a feed
   api_get /api/LiveData/latest/all 2>/dev/null | python3 -c '
 import json, sys
 from datetime import datetime, timezone
@@ -54,7 +54,7 @@ try:
 except Exception:
     sys.exit(0)
 for row in rows if isinstance(rows, list) else []:
-    if row.get("symbol") == "NSE:NIFTY50-INDEX" and row.get("updatedUtc"):
+    if row.get("symbol") == "NSE:NIFTY50-INDEX" and row.get("updatedUtc") and row.get("sourceKey") != "upstox":
         at = datetime.fromisoformat(str(row["updatedUtc"]).replace("Z", "+00:00"))
         print(int((datetime.now(timezone.utc) - at).total_seconds()))
 '
