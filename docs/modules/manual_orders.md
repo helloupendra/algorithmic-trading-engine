@@ -74,7 +74,7 @@ What touches the book, and what does not:
 | `MarketHoursService` → strategy stops | at each market's close | Stops registered runners; a strategy leg ticked to carry arrives in its owner's book (section 1a). |
 | `scripts/market-close.sh` | 23:35 IST nightly | **Leaves it alone.** It stops every other Running run with `flatten:true`, and logs `manual book(s) left open — hand-placed positions carry overnight: <id>`. It cannot tell carried from intraday, so the intraday square-off lives in the API instead. Until 27 Sep it stopped the book like any run, squaring off every hand-placed position each night. |
 | `LiveRunStartupReconciler` | API start | Skips the book explicitly (an API restart used to liquidate it). |
-| `StrategyRiskGuardService` | every few seconds | Closes a position only when its own stop-loss or target is crossed. |
+| `StrategyRiskGuardService` | every few seconds | Closes a position only when its own stop-loss or target is crossed, on a price no older than 30 seconds. It looks on every sweep, whether or not any script is running; until 24 Dec 2026 it looked only while some running script had a risk rule of its own. |
 | `CarriedPositionsService` → `ExpirySettler` | after an expiry day's close | Settles positions whose contract has expired (section 2). |
 
 ### 1a. Legs a strategy carried in

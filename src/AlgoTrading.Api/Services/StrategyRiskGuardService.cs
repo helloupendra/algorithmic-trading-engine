@@ -131,7 +131,18 @@ public sealed class StrategyRiskGuardService : BackgroundService
             _staleSince.Remove(runId);
         }
 
-        if (guarded.Count == 0) return;
+        // First, and whatever runs: a stop set on a position taken by hand must
+        // neither depend on a script having a rule nor wait behind one being
+        // stopped. Until 24 Dec 2026 the sweep returned here when no running
+        // script had a rule, and such a stop was then watched by nobody.
+        try
+        {
+            await CheckOwnLevelsAsync(swept, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogError(ex, "The positions' own stops and targets could not be checked.");
+        }
 
         foreach (var entry in guarded)
         {
@@ -155,30 +166,29 @@ public sealed class StrategyRiskGuardService : BackgroundService
                 _logger.LogError(ex, "Risk guard check failed for strategy {StrategyId} run {RunId}.", entry.StrategyId, entry.RunId);
             }
         }
-
-        await CheckOwnLevelsAsync(guarded.Select(x => x.RunId).ToHashSet(), cancellationToken);
     }
 
     /// <summary>
-    /// Positions carrying their OWN stop / target, in runs the loop above did
-    /// not already cover.
+    /// Positions carrying their OWN stop / target, in runs the sweep of the
+    /// guarded scripts does not cover. Runs on every sweep, also when no script
+    /// is running at all.
     /// </summary>
     /// <remarks>
-    /// Two runs fall through that loop, and both can hold a position with its
-    /// own levels:
+    /// Two kinds of run fall through that sweep, and both can hold a position
+    /// with its own levels:
     ///
     ///   - the manual book, which has no runner and therefore no registry entry
     ///     at all. Its per-order stops would never have fired: the order was
     ///     placed, the level was stored, the price went through it, and nothing
     ///     looked.
-    ///   - a strategy run started with no run-level risk rules, which the loop
+    ///   - a strategy run started with no run-level risk rules, which the sweep
     ///     skips on `Risk.HasAnyRule`.
     ///
     /// One indexed query finds them: open positions that actually carry a level.
     /// Nothing here touches group, overall or trailing rules - those are
     /// properties of a run, and a run without them has not asked for them.
     /// </remarks>
-    private async Task CheckOwnLevelsAsync(HashSet<long> alreadySwept, CancellationToken cancellationToken)
+    private async Task CheckOwnLevelsAsync(IReadOnlySet<long> guarded, CancellationToken cancellationToken)
     {
         using var scope = _scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<TradingDbContext>();
@@ -190,7 +200,7 @@ public sealed class StrategyRiskGuardService : BackgroundService
             .Distinct()
             .ToListAsync(cancellationToken);
 
-        var pending = runIds.Where(id => !alreadySwept.Contains(id)).ToList();
+        var pending = runIds.Where(id => !guarded.Contains(id)).ToList();
         if (pending.Count == 0) return;
 
         var paperTrading = scope.ServiceProvider.GetRequiredService<IPaperTradingService>();
