@@ -129,6 +129,7 @@ export const RULE_GROUPS: RuleGroup[] = [
       { key: 'cooldown_after_loss_minutes', block: 'limits', label: 'Cooldown after a loss (minutes)', kind: 'number', placeholder: '30' },
       { key: 'block_direction_after_loss', block: 'limits', label: 'No repeat of a direction that lost today', kind: 'toggle', directional: true },
       { key: 'stop_after_losses', block: 'limits', label: 'End the day after N losing trades', kind: 'number', placeholder: '2' },
+      { key: 'stop_after_targets', block: 'limits', label: 'End the day after N leg targets booked', kind: 'number', placeholder: '1' },
       { key: 'stop_after_day_loss', block: 'limits', label: 'End the day at a realised loss of (₹)', kind: 'number', placeholder: '3000' },
     ],
   },

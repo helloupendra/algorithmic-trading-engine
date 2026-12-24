@@ -496,8 +496,9 @@ export function BacktestRunPage() {
 
           <p className="small-note">
             Range {formatDayRange(view.fromDate, view.toDate)} in IST days · fills at the option candle
-            close of the signal bar · P&L = Δprice × lots × lot size · risk rules checked every bar, leg
-            (closes that leg) → group (closes that group) → overall (ends the run).{' '}
+            close of the signal bar · P&L = Δprice × lots × lot size · a leg's stop-loss and target fill at their own
+            price inside an intraday candle; the other risk rules are checked at each close, leg (closes that leg) →
+            group (closes that group) → overall (ends the day or the run).{' '}
             <Link to="/research/backtests/runs">All runs</Link>
           </p>
         </>

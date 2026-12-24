@@ -9,7 +9,10 @@ contract as the live runner.
   - a paper ledger in lots x lot size (backtest/ledger.py);
   - risk rules at three levels, evaluated every bar after the marks in the
     same order as the live risk guard (run_spec.RiskRules):
-      leg     premium points / % of entry per leg -> closes that leg only;
+      leg     premium points / % of entry per leg -> closes that leg only.
+              On intraday candles a fixed stop-loss or target is judged on the
+              candle's low and high and filled at its own level, as the live
+              guard closes it when the price gets there, not at the close;
       group   rupee P&L per group                 -> closes that group only;
       overall rupee TOTAL P&L (realized + unrealized - charges) -> flattens
               everything and ends the run;
@@ -46,9 +49,9 @@ from strategies import indicators, signal_filters
 
 from backtest.contracts import ContractResolver
 from backtest.feed import HistoricalFeed
-from backtest.ledger import ApplyResult, LedgerPosition, PaperLedger, pnl_percent, pnl_points
+from backtest.ledger import LONG, ApplyResult, LedgerPosition, PaperLedger, pnl_percent, pnl_points
 from backtest.rules import ExitManager, RunRules, TradeLimiter, parse_rules
-from backtest.run_spec import BacktestRun, RiskRules, parse_parameters, parse_run_row
+from backtest.run_spec import BacktestRun, LegRisk, RiskRules, parse_parameters, parse_run_row
 from backtest.timeutil import (IST, SESSION_CLOSE_IST, compact_stamp, format_ist, in_session, iso_utc, ist_date,
                                ist_time, parse_utc, to_ist)
 from backtest.trailing import TrailLevels
@@ -59,6 +62,9 @@ PROGRESS_INTERVAL_SECONDS = 2.0
 MAX_LOGGED_SKIPS = 200
 #: India's volatility index, as the VIX filters read it.
 VIX_SYMBOL = "NSE:INDIAVIX-INDEX"
+#: Half a paisa: 146.35 - 126.35 is a shade under 20 in floating point, and a rule set at exactly that must still trip.
+MONEY_EPSILON = 0.005
+PRICE_EPSILON = 1e-6
 
 
 ProgressCallback = Callable[[Dict[str, Any]], None]
@@ -110,6 +116,43 @@ def _leg_move(points: float, percent: Optional[float]) -> str:
     if percent is not None:
         text += f" ({_signed(percent, 1, '%')})"
     return text
+
+
+def leg_level_hit(entry: float, is_long: bool, bar: BarFrame, rules: LegRisk) -> Optional[Tuple[str, float, str]]:
+    """
+    (kind, fill price, rule text) when this candle reached the leg's fixed stop-loss or target, else None.
+
+    The levels stand from the candle after the entry. A candle that opens beyond a level fills at its open; one that
+    reaches it later fills at the level. With points and percent both set, the nearer level counts. When one candle
+    reaches both the stop-loss and the target, which came first is not known, and the stop-loss is taken.
+    """
+    if entry <= 0:
+        return None
+    sign = 1.0 if is_long else -1.0
+
+    def nearest(points: Optional[float], percent: Optional[float]) -> Optional[Tuple[float, str]]:
+        levels = []
+        if points is not None:
+            levels.append((points, f"{points:g} pts"))
+        if percent is not None:
+            levels.append((entry * percent / 100.0, f"{percent:g}%"))
+        return min(levels, key=lambda level: level[0]) if levels else None
+
+    stop, target = nearest(rules.stop_loss_points, rules.stop_loss_percent), nearest(rules.target_points, rules.target_percent)
+    # Everything below is in points gained since the entry, so a bought and a sold leg read the same.
+    opened = sign * (bar.open - entry)
+    best, worst = (bar.high - entry, bar.low - entry) if is_long else (entry - bar.low, entry - bar.high)
+
+    def fill(gain: float) -> float:
+        return round(entry + sign * gain, 2)
+
+    if target is not None and opened >= target[0] - PRICE_EPSILON:
+        return "target", fill(opened), target[1]
+    if stop is not None and worst <= -stop[0] + PRICE_EPSILON:
+        return "stop", fill(min(opened, -stop[0])), stop[1]
+    if target is not None and best >= target[0] - PRICE_EPSILON:
+        return "target", fill(target[0]), target[1]
+    return None
 
 
 def position_direction(position: LedgerPosition) -> Optional[str]:
@@ -543,15 +586,45 @@ class BacktestSession:
             trip = self._leg_trip(pos)
             if trip is not None:
                 trips.append(((pos.group_id, pos.symbol), trip[0], trip[1]))
+        return sum(self._close_leg(key, kind, reason, self._price_at(t), t, spot, atm) for key, kind, reason in trips)
+
+    def _close_leg(self, key: Tuple[str, str], kind: str, reason: str, price_of: Callable[[str], Optional[float]],
+                   t: datetime, spot: float, atm: Any) -> int:
+        """Close the one leg a leg rule tripped for, and count it; a booked target may also end the day."""
+        self.log(f"[RISK] {format_ist(t)} IST {reason}")
+        signals = self.ledger.close_positions([key], price_of, iso_utc(t), reason, self.run.strategy_name,
+                                              metadata={"risk_rule": "leg"})
+        count = self._apply_close_signals(signals, t, spot, atm, "RISK")
+        if count:
+            self.risk_counts[LEG_COUNTERS[kind]] += 1
+            if kind == "target":
+                ended = self.limiter.target_booked()
+                if ended and not self._limits_day_close:
+                    self._limits_day_close = ended
+        return count
+
+    def _apply_leg_levels(self, t: datetime, spot: float, atm: Any) -> int:
+        """
+        A leg's fixed stop-loss and target on the candle at t, before the strategy sees its close: every open leg was
+        entered on an earlier candle. Judged at the close instead, a 20-point target on 5-minute candles was sold 28
+        points up on average, and the run looked far better than the same rule does live.
+
+        A leg without a candle at t is left to `_leg_trip`, which reads its last mark. Daily candles are too.
+        """
+        rules = self.risk.leg
+        if self.carries_overnight or not rules.has_level:
+            return 0
         closed = 0
-        for key, kind, reason in trips:
-            self.log(f"[RISK] {format_ist(t)} IST {reason}")
-            signals = self.ledger.close_positions([key], self._price_at(t), iso_utc(t), reason,
-                                                  self.run.strategy_name, metadata={"risk_rule": "leg"})
-            count = self._apply_close_signals(signals, t, spot, atm, "RISK")
-            if count:
-                closed += count
-                self.risk_counts[LEG_COUNTERS[kind]] += 1
+        for pos in self.ledger.open_positions():
+            bar = self.feed.option_bar_at(pos.symbol, t)
+            hit = None if bar is None else leg_level_hit(pos.avg_price, pos.side == LONG, bar, rules)
+            if hit is None:
+                continue
+            kind, price, rule = hit
+            move = _leg_move(pnl_points(pos, price) or 0.0, pnl_percent(pos, price))
+            label, sign = ("Leg stop-loss hit", "≤ −") if kind == "stop" else ("Leg target hit", "≥ ")
+            reason = f"{label}: {self.resolver.display_name(pos.symbol)} {move} {sign}{rule}"
+            closed += self._close_leg((pos.group_id, pos.symbol), kind, reason, lambda _symbol, at=price: at, t, spot, atm)
         return closed
 
     def _group_trip(self, group_id: str, pnl: float) -> Optional[Tuple[str, str]]:
@@ -625,7 +698,7 @@ class BacktestSession:
         scope_text = "day " if per_day else ""
         reason: Optional[str] = None
 
-        if rules.stop_loss is not None and measured <= -rules.stop_loss:
+        if rules.stop_loss is not None and measured <= -rules.stop_loss + MONEY_EPSILON:
             reason = f"Stop loss hit: {scope_text}P&L {_money(measured, plus=False)} ≤ −{rules.stop_loss:,.0f}"
         elif (trip := self.trails.overall.evaluate(TrailLevels.RUN, measured, rules.trail_stop_loss,
                                                    rules.trail_trigger)) is not None:
@@ -634,7 +707,7 @@ class BacktestSession:
                 f"Trailing stop hit: {scope_text}P&L {_rupees(trip.value)} fell {_rupees(trip.drawdown)} "
                 f"from peak {_rupees(trip.peak)} (trail {_rupees(trip.trail)})"
             )
-        elif rules.target is not None and measured >= rules.target:
+        elif rules.target is not None and measured >= rules.target - MONEY_EPSILON:
             reason = f"Target hit: {scope_text}P&L {_money(measured, plus=False)} ≥ {rules.target:,.0f}"
         else:
             return False
@@ -1097,6 +1170,7 @@ class BacktestSession:
             # P&L through the stop-loss / target the run ends here, exactly as
             # the live guard would, instead of letting a new entry through.
             self._index_view = self._index_reading(t)
+            self._apply_leg_levels(t, spot, atm)
             stopped = self._check_risk(t, spot, atm)
             if not stopped:
                 contracts = self._resolve_contracts(expiry, atm, t)

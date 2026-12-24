@@ -344,7 +344,7 @@ function pct(v: number): string {
 }
 
 /** "20 pts / 5%" — the points and/or percent form of one leg rule. */
-function legPair(points: number | null | undefined, percent: number | null | undefined): string | null {
+export function legPair(points: number | null | undefined, percent: number | null | undefined): string | null {
   const parts: string[] = []
   if (points != null) parts.push(pts(points))
   if (percent != null) parts.push(pct(percent))

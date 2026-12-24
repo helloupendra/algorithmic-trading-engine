@@ -924,7 +924,8 @@ class RiskRuleTests(EngineRunner, unittest.TestCase):
         self.assertTrue(reason_of(closes[1]).startswith("Group stop-loss hit"), reason_of(closes[1]))
         self.assertEqual(outcome.stop_reason, "Stop loss hit: P&L −600 ≤ −500")
         self.assertEqual(outcome.summary["barsProcessed"], 5)
-        self.assertEqual(len(strategy.inputs), 5)                 # bar 5's entry never happened
+        # The leg's stop is reached inside bar 4, before its close: the run is over before the strategy sees that bar.
+        self.assertEqual(len(strategy.inputs), 4)
         self.assertFalse(outcome.ledger.has_open())
         self.assertCounts(outcome.summary, legStops=1, groupStops=1)
 
@@ -934,6 +935,86 @@ class RiskRuleTests(EngineRunner, unittest.TestCase):
         self.assertIn("Group stop-loss hit", risk_lines[1])
         config = [line for line in logs if line.startswith("[CONFIG]")][0]
         self.assertIn("risk=[overall SL ₹500 · target — · whole run; group SL ₹500 · target —; leg SL 20 pts · target —]", config)
+
+    # --- a leg's level inside the candle ---------------------------------------
+
+    @staticmethod
+    def _ce_candles(days: List[date], **bars: tuple) -> FakeApi:
+        """CE flat at 100 except the bars given as b<index>=(open, high, low, close), the same on every day."""
+        api = make_api(lambda i: 100.0, days=days, pe_price=lambda i: 80.0)
+        per_day = len(session_bars(days[0]))
+        for i, row in enumerate(api.candles[(CE, "5")]):
+            if (shape := bars.get(f"b{i % per_day}")) is not None:
+                row.update(zip(("open", "high", "low", "close"), shape))
+        return api
+
+    def _only_close(self, api: FakeApi) -> Dict[str, Any]:
+        closes = close_signals(api)
+        self.assertEqual(len(closes), 1)
+        return closes[0]
+
+    def test_a_target_touched_inside_the_candle_is_sold_at_its_own_price(self):
+        # Bar 3 runs up to 131 and closes back at 104: a target 20 points up was there to be sold at 120.
+        api = self._ce_candles([DAY1], b3=(102.0, 131.0, 99.0, 104.0))
+        outcome, _ = self.run_engine(api, {0: open_ce(1)}, run_row(DAY1, DAY1, risk=risk(leg={"targetPoints": 20})))
+        close = self._only_close(api)
+        self.assertEqual(close["timestampUtc"], iso_utc(bar_start(DAY1, 9, 30)))
+        self.assertEqual(close["legs"][0]["price"], 120.0)
+        self.assertEqual(reason_of(close), f"Leg target hit: {CE_NAME} +20.0 pts (+20.0%) ≥ 20 pts")
+        self.assertAlmostEqual(outcome.ledger.closed[0].realized, 20.0 * LOT_SIZE)
+        self.assertCounts(outcome.summary, legTargets=1)
+
+    def test_a_candle_that_opens_beyond_the_level_fills_at_its_open(self):
+        for rules, shape, price in (({"targetPoints": 20}, (127.0, 140.0, 118.0, 119.0), 127.0),
+                                    ({"stopLossPoints": 20}, (74.0, 95.0, 70.0, 94.0), 74.0)):
+            with self.subTest(rules=rules):
+                api = self._ce_candles([DAY1], b3=shape)
+                self.run_engine(api, {0: open_ce(1)}, run_row(DAY1, DAY1, risk=risk(leg=rules)))
+                self.assertEqual(self._only_close(api)["legs"][0]["price"], price)
+
+    def test_a_candle_that_reaches_both_levels_is_booked_as_the_stop(self):
+        api = self._ce_candles([DAY1], b3=(100.0, 125.0, 75.0, 110.0))
+        outcome, _ = self.run_engine(api, {0: open_ce(1)},
+                                     run_row(DAY1, DAY1, risk=risk(leg={"targetPoints": 20, "stopLossPoints": 20})))
+        self.assertEqual(self._only_close(api)["legs"][0]["price"], 80.0)
+        self.assertCounts(outcome.summary, legStops=1)
+
+    def test_a_sold_leg_is_judged_the_other_way_round(self):
+        # The premium dips to 78 and comes back: a sold leg's target 20 points down was there to be bought at 80.
+        api = self._ce_candles([DAY1], b3=(99.0, 104.0, 78.0, 101.0))
+        outcome, _ = self.run_engine(api, {0: open_legs([("atm_ce", "SELL", 1)])},
+                                     run_row(DAY1, DAY1, risk=risk(leg={"targetPercent": 20, "stopLossPoints": 30})))
+        close = self._only_close(api)
+        self.assertEqual(close["legs"], [{"symbol": CE, "side": "BUY", "quantity": 1, "price": 80.0}])
+        self.assertAlmostEqual(outcome.ledger.closed[0].realized, 20.0 * LOT_SIZE)
+
+    def test_the_candle_a_leg_is_bought_on_does_not_count(self):
+        # Bar 0 went to 150 before the entry at its close: that high was never this leg's.
+        api = self._ce_candles([DAY1], b0=(90.0, 150.0, 60.0, 100.0))
+        outcome, _ = self.run_engine(api, {0: open_ce(1)},
+                                     run_row(DAY1, DAY1, risk=risk(leg={"targetPoints": 20, "stopLossPoints": 20})))
+        self.assertTrue(reason_of(self._only_close(api)).startswith("End-of-day"))
+        self.assertCounts(outcome.summary)
+
+    def test_an_overall_target_worth_the_legs_own_points_ends_the_day(self):
+        # 146.35 - 126.35 is a shade under 20 in floating point; the day's ₹600 target must still be met by it.
+        api = self._ce_candles([DAY1], b0=(126.35,) * 4, b1=(126.35,) * 4, b2=(126.35, 150.0, 126.35, 126.35))
+        outcome, _ = self.run_engine(api, {0: open_ce(1), 5: open_ce(1, "late")},
+                                     run_row(DAY1, DAY1, risk=risk(overall={"target": 600}, leg={"targetPoints": 20})))
+        self.assertEqual(self._only_close(api)["legs"][0]["price"], 146.35)
+        self.assertEqual(outcome.summary["dayRiskStops"], 1)
+        self.assertEqual(outcome.summary["trades"], 1)
+
+    def test_the_day_can_end_at_the_first_target_booked(self):
+        # Day 1 books 20 points at bar 3 and turns the later entry away; day 2 starts afresh and does the same.
+        api = self._ce_candles([DAY1, DAY2], b3=(100.0, 121.0, 100.0, 100.0))
+        script = {0: open_ce(1), 5: open_ce(1, "late"), 75: open_ce(1, "g2"), 80: open_ce(1, "late2")}
+        outcome, _ = self.run_engine(api, script, run_row(DAY1, DAY2, risk=risk(leg={"targetPoints": 20}),
+                                                          limits={"stop_after_targets": 1}))
+        self.assertEqual([s["groupId"] for s in close_signals(api)], ["g1", "g2"])
+        self.assertEqual(outcome.summary["trades"], 2)
+        self.assertCounts(outcome.summary, legTargets=2)
+        self.assertEqual(outcome.summary["sessions"], 2)
 
     def test_no_rules_means_no_risk_closes(self):
         api = make_api(lambda i: 100.0 - 5.0 * i, pe_price=lambda i: 80.0)
