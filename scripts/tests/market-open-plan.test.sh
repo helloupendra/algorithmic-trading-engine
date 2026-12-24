@@ -85,11 +85,11 @@ for v in TrendRider TrendRiderV2 TrendRiderV2BE TrendRiderV2OB; do
   check "$v trades with its day rules off"         "day_filters=off" "$(parse_plan_line "$(grep "^$v " config/morning-plan.txt)" admin 2 20 | awk '{split($5, s, ";"); print s[1]}')"
 done
 check "Ghost V2: 1-hour candles, 50-point leg target" "2 50 timeframe=60m" "$(parse_plan_line "$(grep '^GhostTangentCrossingsV2 ' config/morning-plan.txt)" admin 2 20 | awk '{split($5, s, ";"); print $3, $4, s[1]}')"
-# 25 Nov evening, the owner: every script ends its day at -4,000, each on its own. 28 Nov: the profit lock is off.
+# The owner: the profit lock is off (28 Nov) and the -4,000 day stop is off (24 Dec). Each script has its own exits only.
 for v in TrendRider TrendRiderV2 TrendRiderV2BE TrendRiderV2OB GhostTangentCrossingsV2; do
-  check "$v: day stop 4,000, no profit lock" "day_stop=4000" \
-    "$(parse_plan_line "$(grep "^$v " config/morning-plan.txt)" admin 2 20 | awk '{n = split($5, s, ";"); print s[n]}')"
-  check "$v: the run's day rules" '{"overall": {"stopLoss": 4000.0, "scope": "day"}}' \
+  check "$v: no day stop, no profit lock" "" \
+    "$(parse_plan_line "$(grep "^$v " config/morning-plan.txt)" admin 2 20 | grep -oE 'day_(stop|lock)=[^; ]*')"
+  check "$v: the run gets no day rule" "$(risk_json - -)" \
     "$(risk_json - "$(parse_plan_line "$(grep "^$v " config/morning-plan.txt)" admin 2 20 | awk '{print $5}')")"
 done
 
