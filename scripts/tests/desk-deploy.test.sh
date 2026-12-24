@@ -6,6 +6,8 @@
 #   - F2: a commit the gate holds is fetched, never pulled: the checkout stays
 #     the deployed commit through the session, so a restart builds only that;
 #     a docker-compose change is held the same way;
+#   - S18 (24 Dec): a commit with only scripts or the Python engine is held too,
+#     until NSE and BSE have closed, not until the evening close job;
 #   - F1: a commit whose API does not build is not recorded as deployed, the
 #     checkout goes back, nothing of it goes out, and it is not built again at
 #     every check (deploy-failed-sha); the next commit, or deploy-now, is;
@@ -78,11 +80,45 @@ closed_on=""; deferred_sha=""; last_deploy_note=""; last_commit=""
 check_now() { : >"$OUT"; : >"$RECORDS"; deploy_if_behind; }
 said() { grep -q -- "$1" "$OUT"; }
 
-echo "Scripts and the Python engine alone go out at once, even in the session"
+echo "Scripts and the Python engine alone wait for the NSE and BSE close (S18)"
+BEFORE="$(head_sha)"
 S="$(commit "runner fix" scripts/x.sh src/AlgoTrading.PythonEngine/e.py)"
 check_now
-check "pulled at 11:00 with runs live" "$(test "$(head_sha)" = "$S"; echo $?)"
+check "11:00 with runs live: fetched, not pulled" "$(test "$(head_sha)" = "$BEFORE" && test "$(cat "$DESK_STATE_DIR/deployed-sha")" = "$BEFORE"; echo $?)"
+check "said why, with the time it goes out" \
+  "$(said "say: deploy of $(short "$S") deferred — market day, 11:00 — scripts and the Python engine wait for 15:50.*; nothing is pulled until"; echo $?)"
+check "the Deployments page says what waits" "$(grep -q 'Scripts and Python engine|deferred|' "$RECORDS" && ! grep -q 'Build and restart' "$RECORDS"; echo $?)"
+HHMM=1130; LIVE=0
+check_now
+check "11:30 with nothing live: the session itself holds it" "$(test "$(head_sha)" = "$BEFORE"; echo $?)"
+HHMM=1549
+check_now
+check "15:49: still held" "$(test "$(head_sha)" = "$BEFORE"; echo $?)"
+HHMM=1550; LIVE=2
+check_now
+check "15:50 with crude runs still live: held" "$(test "$(head_sha)" = "$BEFORE"; echo $?)"
+LIVE=0
+check_now
+check "15:50 with nothing live: pulled, hours before the evening close job" "$(test "$(head_sha)" = "$S"; echo $?)"
 check "recorded as deployed, nothing built" "$(test "$(cat "$DESK_STATE_DIR/deployed-sha")" = "$S" && ! said api_build && ! said web_build; echo $?)"
+S="$(commit "the script that starts the api" scripts/x.sh)"
+HHMM=1600; LIVE=-1
+check_now
+check "an API that does not answer does not hold it after the close" "$(test "$(head_sha)" = "$S"; echo $?)"
+S="$(commit "morning fix" src/AlgoTrading.PythonEngine/e.py)"
+HHMM=0839; LIVE=0
+check_now
+check "08:39: pulled" "$(test "$(head_sha)" = "$S"; echo $?)"
+BEFORE="$S"
+S="$(commit "a hotfix" src/AlgoTrading.PythonEngine/e.py)"
+HHMM=0840
+check_now
+check "08:40, five minutes before the morning job: held" "$(test "$(head_sha)" = "$BEFORE"; echo $?)"
+HHMM=1100; LIVE=3
+touch "$DEPLOY_NOW_FILE"
+check_now
+check "deploy-now sends it out in the session" "$(test "$(head_sha)" = "$S" && said 'deploy-now requested'; echo $?)"
+check "and is used up" "$(test ! -f "$DEPLOY_NOW_FILE"; echo $?)"
 
 echo "An API change in the session is fetched, not pulled (F2)"
 B="$(commit "api change" src/AlgoTrading.Api/A.cs)"

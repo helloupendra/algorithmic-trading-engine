@@ -24,7 +24,7 @@ def stamp(value):
 def plan(rows, now, open_override=None, close_override=None):
     today = now.astimezone(IST).date()
     result = {"date": str(today), "state": "unknown", "openAt": "0845", "openUntil": "1500",
-              "closeAt": "2358", "deployUntil": "0840", "feedOpen": "0915",
+              "closeAt": "2358", "deployUntil": "0840", "scriptsFrom": "1550", "feedOpen": "0915",
               "feedJudge": "091630", "mastersUntil": "0912", "loginUntil": "1430", "sessions": {}}
     if len(rows) != len(EXCHANGES):
         return result
@@ -58,9 +58,13 @@ def plan(rows, now, open_override=None, close_override=None):
     if not special:
         close = max(close, last.replace(hour=23, minute=58))
     feed_open = min((s[1] for s in active if s[0] in ("NSE", "BSE")), default=first)
+    # From when a commit with only scripts or Python may go out: five minutes
+    # after the last NSE or BSE close. "0000", so at any hour, when neither trades.
+    equity_close = max((s[2] for s in active if s[0] in ("NSE", "BSE")), default=None)
     fmt = lambda dt: dt.strftime("%H%M")
     result.update(state="trading", openAt=open_override or fmt(start), openUntil=fmt(min(last, feed_open + timedelta(hours=5, minutes=45))),
                   closeAt=close_override or fmt(close), deployUntil=fmt(start - timedelta(minutes=5)),
+                  scriptsFrom=fmt(equity_close + timedelta(minutes=5)) if equity_close else "0000",
                   feedOpen=fmt(feed_open), feedJudge=(feed_open + timedelta(seconds=90)).strftime("%H%M%S"),
                   mastersUntil=fmt(feed_open - timedelta(minutes=3)),
                   loginUntil=fmt(min(last - timedelta(minutes=5), feed_open + timedelta(hours=5, minutes=15))))
@@ -95,12 +99,18 @@ def main():
     p.add_argument("--api")
     p.add_argument("--output")
     p.add_argument("--read")
+    p.add_argument("--field", help="with --read: print this one value alone (empty when the file has none)")
     p.add_argument("--now")
     p.add_argument("--open-at")
     p.add_argument("--close-at")
     args = p.parse_args()
     if args.read:
         result = json.loads(Path(args.read).read_text())
+        if args.field:
+            print(result.get(args.field, ""))
+            return
+        # Read by position, by a desk loop that may be older than this file: add
+        # nothing here. A new value is asked for by name (--field).
         print(" ".join(str(result[k]) for k in ("state", "openAt", "openUntil", "closeAt", "deployUntil", "feedOpen", "feedJudge", "mastersUntil", "loginUntil", "closeDay")))
         return
     now = stamp(args.now) if args.now else datetime.now(IST)

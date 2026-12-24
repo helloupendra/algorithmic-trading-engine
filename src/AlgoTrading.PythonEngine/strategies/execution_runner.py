@@ -105,6 +105,7 @@ from strategies.signal_booking import (
     run_tick,
     settle_tick,
 )
+from strategies.run_settings import RunSettingsUnavailable, read_run_settings
 from strategies.session_gate import SessionGate
 from backtest.run_spec import parse_risk_rules
 
@@ -643,36 +644,39 @@ if __name__ == "__main__":
 
     # When the run was created by the Deploy wizard, its parametersJson carries
     # the user's configuration — load it and hand it to the strategy factory.
+    # Without it the runner does not start: the strategy's defaults are another
+    # timeframe, size or set of exits than the run was asked for.
     run_params: Dict[str, Any] = {}
     if args.run_id is not None:
         try:
-            run_row = api.get_simulation_run(args.run_id)
-            
-            # Override spot_symbol and underlying from the frontend's SimulationRun
-            run_symbol = run_row.get("symbol")
-            if run_symbol:
-                args.spot_symbol = run_symbol
-                if "NIFTYBANK" in run_symbol:
-                    args.underlying = "BANKNIFTY"
-                elif "NIFTY50" in run_symbol:
-                    args.underlying = "NIFTY"
-                elif "SENSEX" in run_symbol:
-                    args.underlying = "SENSEX"
-                elif ":" in run_symbol:
-                    # e.g., NSE:RELIANCE-EQ -> RELIANCE
-                    args.underlying = run_symbol.split(":")[1].split("-")[0]
-                else:
-                    args.underlying = run_symbol
-                print(f"Loaded symbol {args.spot_symbol} ({args.underlying}) from run {args.run_id}")
+            run_row, run_params = read_run_settings(args.run_id, lambda: api.get_simulation_run(args.run_id))
+        except RunSettingsUnavailable as ex:
+            # Non-zero with the cause on stderr, as below: the API makes it the
+            # run's stop reason, and Telegram says the run is missing.
+            message = f"{args.strategy} did not start: {ex}. It does not trade on its defaults."
+            print(f"[{args.underlying}] ERROR: {message}", flush=True)
+            print(message, file=sys.stderr, flush=True)
+            sys.exit(2)
 
-            raw = run_row.get("parametersJson") or "{}"
-            run_params = json.loads(raw) if isinstance(raw, str) else (raw or {})
-            if not isinstance(run_params, dict):
-                run_params = {}
-            if run_params:
-                print(f"Loaded {len(run_params)} parameter(s) from run {args.run_id}: {sorted(run_params.keys())}")
-        except Exception as ex:
-            print(f"WARNING: could not load parameters for run {args.run_id}: {ex}. Using strategy defaults.")
+        # Override spot_symbol and underlying from the frontend's SimulationRun
+        run_symbol = run_row.get("symbol")
+        if run_symbol:
+            args.spot_symbol = run_symbol
+            if "NIFTYBANK" in run_symbol:
+                args.underlying = "BANKNIFTY"
+            elif "NIFTY50" in run_symbol:
+                args.underlying = "NIFTY"
+            elif "SENSEX" in run_symbol:
+                args.underlying = "SENSEX"
+            elif ":" in run_symbol:
+                # e.g., NSE:RELIANCE-EQ -> RELIANCE
+                args.underlying = run_symbol.split(":")[1].split("-")[0]
+            else:
+                args.underlying = run_symbol
+            print(f"Loaded symbol {args.spot_symbol} ({args.underlying}) from run {args.run_id}")
+
+        if run_params:
+            print(f"Loaded {len(run_params)} parameter(s) from run {args.run_id}: {sorted(run_params.keys())}")
 
     # The API writes the launch configuration into the run's parametersJson;
     # it is authoritative over the symbol-derived guess and the CLI defaults.

@@ -140,6 +140,13 @@ files) or `docker-compose.yml` waits when it arrives on a weekday between 08:40 
 2-minute check after `market-close.sh` has run (about 23:59–00:01), or before 08:40 the next weekday. A live run
 keeps it waiting even inside those windows.
 
+A commit with none of these, only scripts, `config/` or the Python engine, has nothing to build or restart, so it waits
+less: when it arrives on a trading day between 08:40 and 15:50 it goes out at the first check from 15:50, five minutes
+after options and futures close (five minutes after the day's own close on a special session; at any hour when neither
+NSE nor BSE trades). A crude run still live keeps it waiting until that run ends. Until 24 Dec 2026 such a commit went
+out at once, in the session too, so a script restarted that afternoon ran other code than the scripts beside it.
+`DEPLOY_SCRIPTS_FROM` (1550) is the time used when the calendar cannot be read.
+
 While it waits it is only fetched, never pulled: the server's checkout stays at the deployed commit, so an API
 restart during the session (the desk's health restart, the 08:45 job) builds what is already running and nothing
 newer. Commits after a held one wait with it. A docker-compose change, once pulled, is applied by the next
