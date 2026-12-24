@@ -15,7 +15,8 @@
 #     overrides it for an hour). Until then it is only fetched: the checkout
 #     moves when the deploy goes out, so outside a deploy it is the deployed
 #     commit and a restart builds nothing else. Scripts and the Python engine
-#     alone go out at once. The commit last built is kept in
+#     alone wait only for the NSE and BSE close (from 15:50), not for the
+#     evening one. The commit last built is kept in
 #     DESK_STATE_DIR/deployed-sha, written only after its API build passed; a
 #     commit whose build failed is kept in deploy-failed-sha, not deployed, and
 #     not tried again (the next commit is; deploy-now retries it);
@@ -320,37 +321,46 @@ _deploy_if_behind() {
   infra_changed="$(printf '%s\n' "$changed" | infra_inputs)"
   local notes=() steps=()
 
-  # The console, the API and the containers change only on a quiet desk (see
-  # deploy_allowed), and nothing of such a commit reaches the checkout before
-  # then: not its scripts, not its Python engine, not its settings. A commit
-  # with none of them goes out at once, so new Python runs get new engine code
-  # straight away. A held commit holds every commit after it, which cannot be
-  # fast-forwarded to without it. deployed_sha is left alone, so every check
-  # asks again and the deploy goes out by itself once the desk is quiet.
+  # A commit goes out only on a quiet desk (see deploy_allowed), and nothing of
+  # it reaches the checkout before then: not its scripts, not its Python engine,
+  # not its settings. One that changes neither the console, the API nor the
+  # containers has nothing to build or restart, so it waits only for the NSE and
+  # BSE close, not for the evening one. A held commit holds every commit after
+  # it, which cannot be fast-forwarded to without it. deployed_sha is left
+  # alone, so every check asks again and the deploy goes out by itself once the
+  # desk is quiet.
+  local scripts_only=1 waiting="Scripts and Python engine"
   if [ "$web_changed" -gt 0 ] || [ "$api_changed" -gt 0 ] || [ "$infra_changed" -gt 0 ]; then
-    local g_dow g_hhmm g_closed g_live
-    g_dow="$(date +%u)"; g_hhmm="$(date +%H%M)"
-    g_closed=0; [ "$closed_on" = "$(date +%F)" ] && g_closed=1
-    # The API is asked only when the clock would allow a deploy; in the
-    # session the answer is no whatever the count.
-    g_live=0
-    if deploy_clock_allows "$g_dow" "$g_hhmm" "$g_closed" && ! deploy_now_requested; then g_live="$(live_runs)"; fi
-    if ! deploy_allowed "$g_dow" "$g_hhmm" "$g_closed" "$g_live"; then
-      if [ "$deferred_sha" != "$target" ]; then
-        local why; why="$(deploy_block_reason "$g_dow" "$g_hhmm" "$g_closed" "$g_live")"
-        say "origin/main moved: $from_short -> $to_short"
-        say "deploy of $to_short deferred — $why; nothing is pulled until it goes out by itself when the desk is quiet (or: touch \"$DEPLOY_NOW_FILE\")"
-        record skipped "Deferred: $why" "Fetched from GitHub|ok|$n_commits commit(s), $n_files file(s) - not pulled until the deploy goes out" "Build and restart|deferred|$why - retried every check"
-        notify "AlgoTrading deploy deferred" "$to_short waits: $why"
-        deferred_sha="$target"
-      fi
-      return
-    fi
-    if deploy_now_requested; then
-      say "deploy-now requested — deploying $to_short despite the desk not being quiet"
-    fi
-    rm -f "$DEPLOY_NOW_FILE"
+    scripts_only=0; waiting="Build and restart"
   fi
+  local g_dow g_hhmm g_closed g_live
+  g_dow="$(date +%u)"; g_hhmm="$(date +%H%M)"
+  g_closed=0; [ "$closed_on" = "$(date +%F)" ] && g_closed=1
+  if [ "$scripts_only" = 1 ] && deploy_scripts_day_over "$g_hhmm"; then g_closed=1; fi
+  # The API is asked only when the clock would allow a deploy; in the
+  # session the answer is no whatever the count.
+  g_live=0
+  if deploy_clock_allows "$g_dow" "$g_hhmm" "$g_closed" && ! deploy_now_requested; then
+    g_live="$(live_runs)"
+    # An API that does not answer holds a build back, but not a commit that
+    # restarts nothing: it may be the script that brings the API up again.
+    if [ "$scripts_only" = 1 ] && [ "$g_live" = "-1" ]; then g_live=0; fi
+  fi
+  if ! deploy_allowed "$g_dow" "$g_hhmm" "$g_closed" "$g_live"; then
+    if [ "$deferred_sha" != "$target" ]; then
+      local why; why="$(deploy_block_reason "$g_dow" "$g_hhmm" "$g_closed" "$g_live" "$scripts_only")"
+      say "origin/main moved: $from_short -> $to_short"
+      say "deploy of $to_short deferred — $why; nothing is pulled until it goes out by itself when the desk is quiet (or: touch \"$DEPLOY_NOW_FILE\")"
+      record skipped "Deferred: $why" "Fetched from GitHub|ok|$n_commits commit(s), $n_files file(s) - not pulled until the deploy goes out" "$waiting|deferred|$why - retried every check"
+      notify "AlgoTrading deploy deferred" "$to_short waits: $why"
+      deferred_sha="$target"
+    fi
+    return
+  fi
+  if deploy_now_requested; then
+    say "deploy-now requested — deploying $to_short despite the desk not being quiet"
+  fi
+  rm -f "$DEPLOY_NOW_FILE"
 
   if [ "$local_sha" != "$target" ]; then
     say "origin/main moved: $(git rev-parse --short "$local_sha") -> $to_short"
@@ -508,6 +518,10 @@ while true; do
     python3 "$REPO_ROOT/scripts/lib/session_schedule.py" --api "$API" --output "$DESK_STATE_DIR/session-schedule.json" ${MARKET_OPEN_AT:+--open-at "$MARKET_OPEN_AT"} ${MARKET_CLOSE_AT:+--close-at "$MARKET_CLOSE_AT"}
     # shellcheck disable=SC2034  # DESK_DEPLOY_UNTIL is read by the sourced deploy_clock_allows helper.
     read -r DESK_SESSION_STATE day_open day_open_until day_close DESK_DEPLOY_UNTIL _ _ _ _ day_close_due < <(python3 "$REPO_ROOT/scripts/lib/session_schedule.py" --read "$DESK_STATE_DIR/session-schedule.json")
+    # Asked for by name, not added to the line above: a deploy changes the
+    # Python file under a desk loop that still reads that line the old way.
+    # shellcheck disable=SC2034  # read by the sourced deploy_scripts_from helper.
+    DESK_SCRIPTS_FROM="$(python3 "$REPO_ROOT/scripts/lib/session_schedule.py" --read "$DESK_STATE_DIR/session-schedule.json" --field scriptsFrom)"
     session_plan_day="$today"; session_plan_at=$now
   fi
 

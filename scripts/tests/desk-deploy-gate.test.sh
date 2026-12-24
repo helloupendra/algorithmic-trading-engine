@@ -45,7 +45,19 @@ check "weekday before 08:40"                                0 "$(clock 1 0830 0)
 check "weekday in the session"                              1 "$(clock 1 1128 0)"
 check "weekday after the close"                             0 "$(clock 1 2340 1)"
 
+echo "deploy_scripts_day_over (a commit with only scripts or Python)"
+over() { deploy_scripts_day_over "$1"; echo $?; }
+check "in the session"                                      1 "$(over 1128)"
+check "15:49, options have just stopped"                    1 "$(over 1549)"
+check "15:50"                                               0 "$(over 1550)"
+check "a leading-zero clock is read as decimal (0859)"      1 "$(over 0859)"
+check "the calendar's own time wins (a special session)"    0 "$(DESK_SCRIPTS_FROM=1545 over 1546)"
+check "neither NSE nor BSE trades today: at any hour"       0 "$(DESK_SCRIPTS_FROM=0000 over 0900)"
+check "no time from the calendar: 15:50"                    1 "$(DESK_SCRIPTS_FROM='' over 1546)"
+
 echo "deploy_block_reason"
+r="$(deploy_block_reason 3 1128 0 0 1)"; case "$r" in *"wait for 15:50"*) check "a scripts-only commit names the close, not the evening job" 0 0 ;; *) check "a scripts-only commit names the close, not the evening job: $r" 0 1 ;; esac
+r="$(DESK_SCRIPTS_FROM=1605 deploy_block_reason 3 1128 0 0 1)"; case "$r" in *"wait for 16:05"*) check "at the calendar's time" 0 0 ;; *) check "at the calendar's time: $r" 0 1 ;; esac
 r="$(deploy_block_reason 4 1128 0 13)"; case "$r" in *"13 live run"*) check "names the live runs" 0 0 ;; *) check "names the live runs: $r" 0 1 ;; esac
 r="$(deploy_block_reason 4 1128 0 -1)"; case "$r" in *unknown*) check "says when the count is unknown" 0 0 ;; *) check "says when the count is unknown: $r" 0 1 ;; esac
 r="$(deploy_block_reason 3 2253 0 0)"; case "$r" in *"at 23:58"*) check "names the time the close job opens the gate" 0 0 ;; *) check "names the time the close job opens the gate: $r" 0 1 ;; esac

@@ -111,6 +111,11 @@ class FakeApi:
         self.market = lambda: {"isMarketOpen": True, "specialSessionName": "the test's own"}
         # What each POST of a signal meets, in order: "lost" raises a ReadTimeout.
         self.signal_script = []
+        # What each read of the run's row meets, in order, before the row itself:
+        # an HTTP status, or an exception to raise. None as the last one: for ever.
+        self.run_script = []
+        # The row's parametersJson when a test does not want the run's own.
+        self.raw_parameters = None
 
     # The session interface PlatformApiClient and UiSignalPublisher use.
     def get(self, url, params=None, **_kwargs):
@@ -127,6 +132,11 @@ class FakeApi:
             self.requests.append((method, path, None if params is None else dict(params), body))
         if method == "POST" and path == "/api/Simulator/signals" and self.signal_script and self.signal_script.pop(0) == "lost":
             raise requests.exceptions.ReadTimeout("Read timed out. (read timeout=10)")
+        if method == "GET" and path == f"/api/Simulator/runs/{RUN_ID}" and self.run_script:
+            meets = self.run_script[0] if self.run_script[-1] is None else self.run_script.pop(0)
+            if isinstance(meets, Exception):
+                raise meets
+            return FakeResponse({}, status=meets)
         answer = self._route(method, path, dict(params or {}), body)
         if answer is None:
             self.unexpected.append((method, path))
@@ -136,7 +146,8 @@ class FakeApi:
     def _route(self, method, path, params, body):
         now = datetime.now(timezone.utc).isoformat()
         if method == "GET" and path == f"/api/Simulator/runs/{RUN_ID}":
-            return {"id": RUN_ID, "symbol": SPOT, "parametersJson": json.dumps(self.run_params)}
+            return {"id": RUN_ID, "symbol": SPOT,
+                    "parametersJson": json.dumps(self.run_params) if self.raw_parameters is None else self.raw_parameters}
         if method == "GET" and path == f"/api/Simulator/runs/{RUN_ID}/positions":
             return ([{"status": "Open", "groupId": "probe-1"}]
                     if self.named("POST", "/api/Simulator/signals") else [])
@@ -356,6 +367,49 @@ class BacktestOnlyStrategyTests(unittest.TestCase):
         self.assertEqual(2, stopped.exception.code)
         self.assertIn("runs in backtests only", harness.output)
         self.assertEqual([], harness.inputs)
+
+
+class RunSettingsEndToEndTests(unittest.TestCase):
+    """The runner trades on the run's own settings or not at all (S14)."""
+
+    def harness(self, wait_seconds):
+        now = datetime.now(timezone.utc).isoformat()
+        tick = {"symbol": SPOT, "lastTradedPrice": 24910.0, "exchangeTimestampUtc": now}
+        harness = RunnerHarness({"lots": 3, "underlying": "NIFTY", "timeframe": "60m"}, [utc_day(7)], [tick], [])
+        harness.extra_patches = [mock.patch("strategies.run_settings.WAIT_SECONDS", wait_seconds),
+                                 mock.patch("strategies.run_settings.FIRST_RETRY_SECONDS", 0.01)]
+        return harness
+
+    def assert_did_not_start(self, harness, reason):
+        with self.assertRaises(SystemExit) as stopped:
+            harness.run()
+        self.assertEqual(2, stopped.exception.code)
+        self.assertIn(reason, harness.output.strip().splitlines()[-1], "the last line is the run's stop reason")
+        self.assertEqual([], harness.inputs, "the strategy saw nothing")
+        self.assertEqual({f"/api/Simulator/runs/{RUN_ID}"}, {r[1] for r in harness.api.requests},
+                         "nothing else was asked of the API, and nothing was booked")
+
+    def test_an_api_that_is_restarting_delays_the_start_and_the_run_keeps_its_settings(self):
+        harness = self.harness(30)
+        harness.api.run_script = [requests.exceptions.ConnectionError("refused"), 503]
+        harness.run()
+        self.assertEqual([], harness.api.unexpected, harness.output)
+        self.assertEqual(3, len(harness.api.named("GET", f"/api/Simulator/runs/{RUN_ID}")))
+        self.assertIn("Loaded 3 parameter(s) from run 501: ['lots', 'timeframe', 'underlying']", harness.output)
+        self.assertIn(" lots=3 ", harness.output)
+        self.assertEqual(1, len(harness.live_inputs()))
+
+    def test_settings_that_never_come_stop_the_run_instead_of_trading_the_defaults(self):
+        harness = self.harness(0.05)
+        harness.api.run_script = [503, None]
+        self.assert_did_not_start(harness, "LiveProbe did not start: the settings of run 501 could not be read for 0 s (the API answered HTTP 503)")
+        self.assertGreater(len(harness.api.requests), 1, "it was tried again")
+
+    def test_settings_that_are_not_readable_stop_the_run_at_once(self):
+        harness = self.harness(30)
+        harness.api.raw_parameters = '{"timeframe": "60m"'
+        self.assert_did_not_start(harness, "the settings of run 501 are not readable JSON")
+        self.assertEqual(1, len(harness.api.requests))
 
 
 class PositionSyncEndToEndTests(unittest.TestCase):

@@ -598,10 +598,21 @@ _api_call() {
 # still go out at once: `touch "$DESK_STATE_DIR/deploy-now"`, which one deploy
 # consumes.
 #
-# deploy_allowed DOW HHMM CLOSED_TODAY LIVE_RUNS  ->  exit 0 when it may build now.
-#   DOW 1..7 (date +%u), HHMM local IST, CLOSED_TODAY 1 once market-close ran today.
+# A commit with only the Python engine, scripts or settings builds and restarts
+# nothing, and until 24 Dec it was pulled at the next check, in the session too.
+# A script started or restarted later that day then ran other code than the ones
+# beside it, and a merged morning plan was compared with runs started from the
+# old one. It now waits as well, but not for the evening close job: only until
+# NSE and BSE are done for the day (deploy_scripts_day_over).
+#
+# deploy_allowed DOW HHMM CLOSED_TODAY LIVE_RUNS  ->  exit 0 when it may go out now.
+#   DOW 1..7 (date +%u), HHMM local IST, CLOSED_TODAY 1 once market-close ran
+#   today, or, for such a scripts-only commit, once deploy_scripts_day_over.
 DEPLOY_NOW_FILE="$DESK_STATE_DIR/deploy-now"
 DEPLOY_MORNING_END="${DEPLOY_MORNING_END:-0840}"
+# Five minutes after options and futures stop at 15:45. The calendar's own time
+# for today (DESK_SCRIPTS_FROM, session_schedule.py) wins when the desk has it.
+DEPLOY_SCRIPTS_FROM="${DEPLOY_SCRIPTS_FROM:-1550}"
 
 # deploy-now is honoured for an hour: touched when nothing was waiting, it
 # used to linger until the next web or API commit, days later perhaps, which
@@ -611,6 +622,11 @@ DEPLOY_NOW_MINUTES="${DEPLOY_NOW_MINUTES:-60}"
 deploy_now_requested() {
   [ -f "$DEPLOY_NOW_FILE" ] && [ -n "$(find "$DEPLOY_NOW_FILE" -mmin "-$DEPLOY_NOW_MINUTES" 2>/dev/null)" ]
 }
+
+deploy_scripts_from() { echo "${DESK_SCRIPTS_FROM:-$DEPLOY_SCRIPTS_FROM}"; }
+
+# deploy_scripts_day_over HHMM  ->  exit 0 once NSE and BSE are done for today.
+deploy_scripts_day_over() { [ "$((10#$1))" -ge "$((10#$(deploy_scripts_from)))" ]; }
 
 # Whether the clock alone lets a deploy through, before anyone asks the API
 # how many runs are live: in the session the answer is no whatever the count.
@@ -639,12 +655,16 @@ deploy_allowed() {
 }
 
 # Why deploy_allowed said no, in words for the log and the Deployments page.
+# SCRIPTS_ONLY 1: the commit changes neither the console, the API nor the containers.
 deploy_block_reason() {
-  local dow="$1" hhmm="$2" closed="$3" live="$4"
+  local dow="$1" hhmm="$2" closed="$3" live="$4" scripts_only="${5:-0}"
   if [ "$live" = "-1" ]; then
     echo "the live-run count is unknown (API did not answer), so runs are assumed live"
   elif [ "$live" != "0" ]; then
     echo "$live live run(s)"
+  elif [ "$scripts_only" = 1 ]; then
+    local from; from="$(deploy_scripts_from)"
+    echo "market day, $((10#$hhmm / 100)):$(printf '%02d' $((10#$hhmm % 100))) — scripts and the Python engine wait for $((10#$from / 100)):$(printf '%02d' $((10#$from % 100))), after the NSE and BSE close, then go out at the next check"
   else
     # The close is market-close.sh at CLOSE_AT (23:58), not the MCX bell at
     # 23:30: on 30 Sep a deploy promised for "after 23:30" went out at 23:59.

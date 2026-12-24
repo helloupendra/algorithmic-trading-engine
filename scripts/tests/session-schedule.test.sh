@@ -3,8 +3,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 python3 - <<'PY'
-import sys, unittest
+import json, subprocess, sys, tempfile, unittest
 from datetime import datetime
+from pathlib import Path
 sys.path.insert(0, 'scripts/lib')
 from session_schedule import plan, build_schedule, IST
 from unittest.mock import patch
@@ -46,6 +47,27 @@ class ScheduleTests(unittest.TestCase):
             with patch('session_schedule.fetch',return_value=special()):
                 p=build_schedule('unused',datetime(2026,11,8,hour,minute,tzinfo=IST))
             self.assertEqual(p['closeDay'],expected)
+    def test_scripts_may_go_out_five_minutes_after_the_last_nse_or_bse_close(self):
+        day=[row(e,'2026-12-24T09:15:00+05:30','2026-12-24T'+c+':00+05:30',False)
+             for e,c in [('NSE','15:45'),('BSE','15:30')]]+[row('MCX','2026-12-24T09:00:00+05:30','2026-12-24T23:55:00+05:30',False)]
+        self.assertEqual(plan(day,datetime(2026,12,24,tzinfo=IST))['scriptsFrom'],'1550')
+        self.assertEqual(plan(special(),datetime(2026,11,8,13,50,tzinfo=IST))['scriptsFrom'],'1545')
+        self.assertEqual(plan([],datetime(2026,12,24,tzinfo=IST))['scriptsFrom'],'1550')
+    def test_scripts_may_go_out_at_any_hour_when_neither_nse_nor_bse_trades(self):
+        rows=[{'isTradingDay':False}]*2+[row('MCX','2026-11-10T17:00:00+05:30','2026-11-10T23:55:00+05:30',False)]
+        self.assertEqual(plan(rows,datetime(2026,11,10,tzinfo=IST))['scriptsFrom'],'0000')
+    def test_the_line_an_older_desk_loop_reads_keeps_its_ten_values(self):
+        # The loop in memory reads it by position: an eleventh value would end
+        # up in the day whose close is due, and the evening close would not run.
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/'schedule.json'
+            path.write_text(json.dumps({**plan(special(),datetime(2026,11,8,13,50,tzinfo=IST)),'closeDay':'2026-11-08'}))
+            read=lambda *more: subprocess.run([sys.executable,'scripts/lib/session_schedule.py','--read',str(path),*more],
+                                              capture_output=True,text=True,check=True).stdout.split()
+            self.assertEqual(read(),['trading','1350','1540','1543','1345','1420','142130','1417','1535','2026-11-08'])
+            self.assertEqual(read('--field','scriptsFrom'),['1545'])
+            path.write_text('{}')
+            self.assertEqual(read('--field','scriptsFrom'),[])
     def test_wrong_day_is_rejected(self):
         self.assertEqual(plan(special(),datetime(2026,11,9,tzinfo=IST))['state'],'unknown')
     def test_pre_special_quote_does_not_pass_feed_gate(self):
