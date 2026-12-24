@@ -16,6 +16,7 @@ import { useAuth, useViewOnly } from '../../lib/auth'
 import { useLiveRunOrders, useStrategies, useStrategyLive } from '../../lib/queries'
 import { formatDateTime, formatDuration, formatNumber, formatPrice, formatTimeOnDay } from '../../lib/format'
 import { formatContract } from '../../lib/symbols'
+import { activeWord, startedWord } from '../../lib/manualBook'
 import { runDurationSeconds, shortStopReason, stoppedByLabel } from '../../lib/runHistory'
 import { Badge, InlineError, Loading } from '../../components/ui'
 import { IconClock } from '../../components/icons'
@@ -179,7 +180,7 @@ export function LiveRunDetailPage() {
             {view ? view.name : `Run #${runId}`}
             {catalogue && <CategoryBadge category={catalogue.category} />}
             {view && view.underlying && <Badge tone="accent">{view.underlying}</Badge>}
-            {view && (view.isActive ? <Badge tone="live">running</Badge> : <Badge tone="warn">Stopped{reason ? ` · ${reason}` : ''}</Badge>)}
+            {view && (view.isActive ? <Badge tone="live">{activeWord(view.isManualBook)}</Badge> : <Badge tone="warn">Stopped{reason ? ` · ${reason}` : ''}</Badge>)}
           </h1>
           <p className="page__subtitle">
             {view ? (
@@ -189,10 +190,15 @@ export function LiveRunDetailPage() {
                     <b>{view.ownerName}</b>'s account ·{' '}
                   </>
                 )}
-                Started by <b>{view.startedBy ?? 'unknown'}</b> · run #{runId} ·{' '}
-                <span title={view.isActive ? 'still running' : 'total run time'}>{formatDuration(duration)}</span>
+                {view.isManualBook ? 'Opened' : 'Started'} by <b>{view.startedBy ?? 'unknown'}</b> · run #{runId}
+                {!view.isManualBook && (
+                  <>
+                    {' '}
+                    · <span title={view.isActive ? 'still running' : 'total run time'}>{formatDuration(duration)}</span>
+                  </>
+                )}
                 <span className="faint">
-                  {view.startedUtc ? ` · started ${formatDateTime(view.startedUtc)}` : ''}
+                  {view.startedUtc ? ` · ${startedWord(view.isManualBook)} ${formatDateTime(view.startedUtc)}` : ''}
                   {!view.isActive && view.stoppedUtc ? ` · stopped ${formatDateTime(view.stoppedUtc)}` : ''}
                   {!view.isActive && by ? ` by ${by}` : ''}
                 </span>
@@ -239,7 +245,9 @@ export function LiveRunDetailPage() {
 
       {view && !canControl && view.isActive && (
         <p className="small-note">
-          Read-only: only an admin or the user who started this run can stop it or change its risk rules.
+          {view.isManualBook
+            ? 'Read-only: only an admin or the owner of this book can close its positions or change its risk rules.'
+            : 'Read-only: only an admin or the user who started this run can stop it or change its risk rules.'}
         </p>
       )}
       <p className="small-note">

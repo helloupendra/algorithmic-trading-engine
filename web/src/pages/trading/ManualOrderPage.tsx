@@ -482,7 +482,6 @@ function ManualOrderTicket() {
             runId={bookRunId}
             run={null}
             exit={null}
-            allowStop={false}
           />
         ) : (
           <EmptyState>
