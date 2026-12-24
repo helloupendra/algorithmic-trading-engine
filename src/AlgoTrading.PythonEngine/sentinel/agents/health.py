@@ -986,7 +986,8 @@ class HealthAgent(Agent):
                 if not exchange and ":" in symbol:
                     exchange = symbol.split(":", 1)[0].upper()
                 group = _EXCHANGE_GROUP.get(exchange)
-                if group not in wanted or payload.get("isReplay") is True:
+                # isSpare: Upstox's price for an open position, published because the feed is silent.
+                if group not in wanted or payload.get("isReplay") is True or payload.get("isSpare") is True:
                     continue
                 at = _parse_time(payload.get("receivedUtc")) or id_time
                 if at is None:

@@ -31,6 +31,12 @@ How old a price is depends on what the spot is:
   arrived. They are judged by when the feed received them. That still catches a
   runner that has fallen behind, but not a vendor's own burst.
 
+The backup price is held the same way, at any age. While the feed is silent and a
+position is open, the API publishes the index from Upstox, marked `isSpare`
+(SparePriceService), so that the position's stop, trail and time exit still run. It
+is there to get out on, not to get in on. Such a tick counts as a live feed for the
+run's own watchdog: the API has already told the owner that the feed is silent.
+
 A recap run is not asked: it trades a past session on the replay's clock.
 """
 
@@ -60,6 +66,11 @@ def price_age_seconds(tick: Dict[str, Any], spot_symbol: Optional[str], now_epoc
     return None
 
 
+def is_spare_tick(tick: Dict[str, Any]) -> bool:
+    """True for the backup price the API publishes while the feed is silent."""
+    return tick.get("isSpare") is True
+
+
 class TickGate:
     """Follows a run's ticks: which are current, and whether an OPEN decided on one may go."""
 
@@ -80,6 +91,8 @@ class TickGate:
         self._hold_announced = False
         #: The age of the last tick read while the ticks are old; None while they are current.
         self.behind_seconds: Optional[float] = None
+        #: The last tick read was the backup price.
+        self.on_spare = False
 
     def _too_old(self, tick: Dict[str, Any]) -> Optional[float]:
         """The tick's age when it is over the limit, else None. An age nobody can read holds nothing."""
@@ -94,6 +107,16 @@ class TickGate:
         old, once a minute while they stay so, and when they are current again.
         """
         now = self._clock()
+        spare = is_spare_tick(tick)
+        if spare != self.on_spare:
+            self.on_spare = spare
+            self._hold_announced = False
+            self._log("WARN: the feed is silent and the price now comes from the backup "
+                      f"({tick.get('sourceKey') or 'unknown'}). No entry is made until the feed is back; exits are not held."
+                      if spare else "The price comes from the feed again.")
+        if spare:
+            self.behind_seconds = None
+            return True
         self.behind_seconds = self._too_old(tick)
         if self.behind_seconds is None:
             if self._old_since is not None:
@@ -125,14 +148,15 @@ class TickGate:
         def why_too_old() -> Optional[str]:
             if not answer:
                 age = self._too_old(tick)
-                answer.append(None if age is None else
+                answer.append("the feed is silent and the price is the backup's" if is_spare_tick(tick) else
+                              None if age is None else
                               f"the tick it was decided on is {age:.0f}s old (limit {self._max_age:.0f}s)")
             return answer[0]
 
         return why_too_old
 
     def announce_hold(self, group_id: str, why: str) -> None:
-        """One line per spell of old ticks, not one per tick the strategy asks again on."""
+        """One line per spell, not one per tick the strategy asks again on."""
         if self._hold_announced:
             return
         self._hold_announced = True

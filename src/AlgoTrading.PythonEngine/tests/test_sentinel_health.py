@@ -43,12 +43,12 @@ class FakeStream:
         self.error = error
         self.calls = 0
 
-    def add(self, at, exchange, symbol=None, source="dhan", replay=False, received=True):
+    def add(self, at, exchange, symbol=None, source="dhan", replay=False, received=True, spare=False):
         ms = int(at.timestamp() * 1000)
         seq = sum(1 for e in self.entries if _key(e[0])[0] == ms)
         symbol = symbol or f"{exchange}:TEST"
         payload = {"exchange": exchange, "symbol": symbol, "lastTradedPrice": 100.0,
-                   "sourceKey": source, "isReplay": replay}
+                   "sourceKey": source, "isReplay": replay, **({"isSpare": True} if spare else {})}
         if received:
             payload["receivedUtc"] = at.isoformat()
         self.entries.append((f"{ms}-{seq}", {"payload": json.dumps(payload), "symbol": symbol,
@@ -535,6 +535,11 @@ class FeedTests(HealthCase):
     def test_replayed_ticks_do_not_count_as_live(self):
         self.stream = FakeStream().add(NOW - timedelta(seconds=200), "NSE") \
             .add(NOW - timedelta(seconds=1), "NSE", replay=True, source="truedata").add(NOW, "MCX")
+        self.assertEqual("health:feed-silent:NSE", self.only(self.check(NOW), "feed-silent").fingerprint)
+
+    def test_the_backup_price_does_not_hide_a_silent_feed(self):
+        self.stream = FakeStream().add(NOW - timedelta(seconds=200), "NSE") \
+            .add(NOW - timedelta(seconds=1), "NSE", spare=True, source="upstox").add(NOW, "MCX")
         self.assertEqual("health:feed-silent:NSE", self.only(self.check(NOW), "feed-silent").fingerprint)
 
     def test_the_stream_id_time_stands_in_when_the_payload_has_no_received_time(self):

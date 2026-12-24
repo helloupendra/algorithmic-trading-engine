@@ -147,6 +147,11 @@ builder.Services.Configure<AlgoTrading.Api.Configuration.FeedFailoverOptions>(
 builder.Services.AddSingleton<AlgoTrading.Api.Services.IFeedTickSource, AlgoTrading.Api.Services.RedisFeedTickSource>();
 builder.Services.AddSingleton<AlgoTrading.Api.Services.IFeedFailoverFeeds, AlgoTrading.Api.Services.SupervisedFeedFailoverFeeds>();
 builder.Services.AddSingleton<AlgoTrading.Api.Services.IFeedFailoverChecks, AlgoTrading.Api.Services.FeedFailoverChecks>();
+// The backup price from Upstox for an open position while the feed is silent.
+builder.Services.Configure<AlgoTrading.Api.Configuration.SparePriceOptions>(
+    builder.Configuration.GetSection(AlgoTrading.Api.Configuration.SparePriceOptions.SectionName));
+builder.Services.AddSingleton<AlgoTrading.Api.Services.SparePrices.ISparePriceSource, AlgoTrading.Api.Services.SparePrices.UpstoxSparePriceSource>();
+builder.Services.AddSingleton<AlgoTrading.Api.Services.SparePrices.ISparePriceSink, AlgoTrading.Api.Services.SparePrices.DeskSparePriceSink>();
 // Which runner feed-stall reports reach Telegram: one per underlying per ten minutes.
 builder.Services.AddSingleton<AlgoTrading.Api.Services.FeedStallAlertGate>();
 // How many Python processes the Filter lab may have running at once.
@@ -381,6 +386,8 @@ builder.Services.AddHostedService<AlgoTrading.Api.Services.MarketHoursService>()
 builder.Services.AddHostedService<AlgoTrading.Api.Services.RunPnlRecorderService>();
 // During the NSE session: a Dhan feed silent past its own reconnect is switched to FYERS (once a day), or in a dry run reported.
 builder.Services.AddHostedService<AlgoTrading.Api.Services.FeedFailoverService>();
+// Every 2 s with a position open: a feed silent for 30 s has its index and contract priced from Upstox, for exits only.
+builder.Services.AddHostedService<AlgoTrading.Api.Services.SparePrices.SparePriceService>();
 builder.Services.AddHostedService<AlgoTrading.Api.Services.NightlyArchiveService>();
 // The stored-history inventory (GET api/MarketData/coverage): new candles recounted every
 // minute, every (symbol, resolution) recounted each night at quiet hours (data_module.md).

@@ -710,6 +710,40 @@ class OldTickTests(unittest.TestCase):
 
         self.assertEqual(["OPEN_GROUP"], self.signals(run), run.output)
 
+    # The backup price the API publishes from Upstox while the feed is silent (SparePriceService, 24 Dec).
+
+    def spare_harness(self, *spare):
+        run = live_harness(0)
+        ticks = [{**tick_aged(1, 24910.0 + i), **({"isSpare": True, "sourceKey": "upstox", "exchangeTimestampUtc": None,
+                                                    "receivedUtc": datetime.now(timezone.utc).isoformat()} if s else {})}
+                 for i, s in enumerate(spare)]
+        run.redis.entries = [stream_entry(i, t) for i, t in enumerate(ticks)]
+        return run
+
+    def test_nothing_is_opened_on_the_backup_price_and_the_entry_goes_when_the_feed_is_back(self):
+        run = self.spare_harness(True, True).run()
+        self.assertEqual([], self.signals(run), run.output)
+        self.assertEqual(2, len(run.live_inputs()), "put back each tick, and evaluated again")
+        self.assertEqual(1, run.output.count("the price now comes from the backup (upstox)"), run.output)
+        self.assertEqual(1, run.output.count("OPEN_GROUP probe-1 is held: the feed is silent"), run.output)
+        self.assertNotIn("ERROR", run.output)
+
+        run = self.spare_harness(True, True, False).run()
+        self.assertEqual(["OPEN_GROUP"], self.signals(run), run.output)
+        self.assertEqual(1, run.output.count("The price comes from the feed again"), run.output)
+
+    def test_the_backup_price_opens_nothing_with_the_age_limit_off_either(self):
+        run = self.spare_harness(True)
+        run.extra_patches = [mock.patch.dict(os.environ, {"OPEN_MAX_TICK_AGE_SECONDS": "0"})]
+        run.run()
+        self.assertEqual([], self.signals(run), run.output)
+
+    def test_an_exit_goes_out_on_the_backup_price(self):
+        run = self.spare_harness(False, True)
+        run.extra_patches = [mock.patch("strategies.registry.discover_strategies", lambda *a, **k: {"LiveProbe": InAndOut})]
+        run.run()
+        self.assertEqual(["OPEN_GROUP", "CLOSE_GROUP"], self.signals(run), run.output)
+
     def last_tick_seen_by_the_watchdog(self, age):
         from core.feed_watchdog import FeedVerdict
         seen = []

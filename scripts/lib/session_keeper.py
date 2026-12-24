@@ -85,6 +85,8 @@ def feed_decision(feeds, quotes, underlyings: list[str], now: datetime, day_stat
     quote_rows = _rows(quotes) if quotes is not None else None
     if quote_rows is None:
         return "unknown", feed, "the latest prices could not be read"
+    # Upstox's price is the API's backup for an open position, there because the feed is silent.
+    quote_rows = [q for q in quote_rows if q.get("sourceKey") != "upstox"]
     today = now.astimezone(IST).date()
     stale: list[str] = []
     priced_today = False

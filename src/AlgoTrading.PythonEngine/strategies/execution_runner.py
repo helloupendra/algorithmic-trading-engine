@@ -1166,6 +1166,8 @@ if __name__ == "__main__":
             )
         if tick_gate.behind_seconds is not None:
             status += f" | ticks are {tick_gate.behind_seconds:.0f}s old, entries wait"
+        if tick_gate.on_spare:
+            status += " | backup price, entries wait"
         if tick_errors:
             status += f" tick_errors={tick_errors}"
         # A structure reader says how far it has read, so one that has stopped

@@ -125,6 +125,24 @@ class TickGateTests(unittest.TestCase):
         gate.announce_hold("g2", "old")
         self.assertEqual(["g1", "g2"], [line.split()[1] for line in self.lines if line.startswith("OPEN_GROUP")])
 
+    def test_the_backup_price_is_live_for_the_watchdog_and_holds_every_open_at_any_age(self):
+        spare = {**tick(received_age=0.1), "isSpare": True, "sourceKey": "upstox"}
+        for limit in (30, 0):
+            with self.subTest(limit=limit):
+                self.lines.clear()
+                gate = self.gate(limit=limit)
+                self.assertTrue(gate.read(spare))
+                self.assertTrue(gate.read(spare))
+                self.assertTrue(gate.on_spare)
+                self.assertIsNone(gate.behind_seconds)
+                self.assertIn("the feed is silent", gate.for_tick(spare)())
+                self.assertEqual(1, len(self.lines), "said once, not per tick")
+
+                gate.read(tick(1))
+                self.assertFalse(gate.on_spare)
+                self.assertIsNone(gate.for_tick(tick(1))())
+                self.assertEqual("The price comes from the feed again.", self.lines[-1])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -418,7 +418,7 @@ def tally_runs(rows: list, slots: Optional[set]) -> tuple[set, set]:
 
 
 def read_stream(client: Any, stream: str, count: int = STREAM_COUNT) -> StreamHead:
-    """The head of the tick stream, one read-only XREVRANGE; replays skipped, as Sentinel reads it."""
+    """The head of the tick stream, one read-only XREVRANGE; replays and the backup price skipped, as Sentinel reads it."""
     head = StreamHead()
     entries = client.xrevrange(stream, max="+", min="-", count=count)
     head.exhausted = len(entries) < count
@@ -437,7 +437,7 @@ def read_stream(client: Any, stream: str, count: int = STREAM_COUNT) -> StreamHe
         except (TypeError, ValueError):
             payload = {}
         payload = payload if isinstance(payload, dict) else {}
-        if payload.get("isReplay") is True:
+        if payload.get("isReplay") is True or payload.get("isSpare") is True:
             continue
         exchange = str(fields_.get("exchange") or payload.get("exchange") or "").upper()
         symbol = str(fields_.get("symbol") or payload.get("symbol") or "")
@@ -551,7 +551,9 @@ def read_desk(api: Api, now: datetime, state: "State",
     if quotes is not _FAILED:
         seen.quotes_known = True
         opened = datetime.combine(today, dtime(9, 15), IST)
-        index_rows = [q for q in quotes if isinstance(q, dict) and q.get("symbol") in INDEX_SYMBOLS]
+        # "upstox" is the API's backup price, written because the feed is silent: no sign of a feed.
+        index_rows = [q for q in quotes if isinstance(q, dict) and q.get("symbol") in INDEX_SYMBOLS
+                      and q.get("sourceKey") != "upstox"]
         stamps = [s for s in (parse_utc(q.get("updatedUtc")) for q in index_rows) if s is not None]
         seen.newest_index_tick = max(stamps) if stamps else None
         seen.index_priced_since_open = any(at is not None and at >= opened for at in map(price_time, index_rows))

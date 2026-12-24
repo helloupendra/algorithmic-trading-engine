@@ -62,6 +62,12 @@ class FeedTests(unittest.TestCase):
         self.assertEqual(("restart", "fyers"), (action, key))
         self.assertIn("NIFTY", why)
 
+    def test_the_backup_price_of_an_open_position_does_not_keep_a_silent_feed_from_its_restart(self):
+        # While the feed is silent the API writes NIFTY from Upstox into the same row (SparePriceService).
+        spare = {**quote("NSE:NIFTY50-INDEX", 1), "sourceKey": "upstox"}
+        self.assertEqual("restart", self.decide([spare])[0])
+        self.assertEqual("ok", self.decide([{**spare, "sourceKey": "dhan"}])[0])
+
     def test_once_switched_to_angel_angel_is_the_one_judged_and_restarted(self):
         # The owner's 18 Nov plan: Angel from 09:15, FYERS back by hand if it misbehaves.
         self.assertEqual(("ok", "angel"), self.decide([quote("NSE:NIFTY50-INDEX", 20)], feeds=ANGEL_ON)[:2])
