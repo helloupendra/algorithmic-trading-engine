@@ -75,11 +75,11 @@
 
 accounts: admin
 
-TrendRider               NIFTY                   2  -   day_filters=off  day_stop=4000
-TrendRiderV2             NIFTY                   2  -   day_filters=off  day_stop=4000
-TrendRiderV2BE           NIFTY                   2  -   day_filters=off  day_stop=4000
-TrendRiderV2OB           NIFTY                   2  -   day_filters=off  day_stop=4000
-GhostTangentCrossingsV2  NIFTY                   2  50  timeframe=60m    day_stop=4000
+TrendRider               NIFTY                   2  -   day_filters=off
+TrendRiderV2             NIFTY                   2  -   day_filters=off
+TrendRiderV2BE           NIFTY                   2  -   day_filters=off
+TrendRiderV2OB           NIFTY                   2  -   day_filters=off
+GhostTangentCrossingsV2  NIFTY                   2  50  timeframe=60m
 Spark                    NIFTY                   2  -
 
 #
@@ -107,6 +107,14 @@ Spark                    NIFTY                   2  -
 # TrendRiders (about Rs 3 lakh per V2 script, in both halves of the data), and
 # Rs 2.19 lakh less on 3 Aug - 27 Nov: it sells the trend days that carry the year.
 # day_lock still works on any line that names it.
+#
+# 2026-12-24, on the owner's word ("4000 wala stop sbse hata do"): the -Rs 4,000
+# day stop is off every line. It ended a script's day at its first bad trade,
+# also on days that then trended. Each script keeps its own exits (the
+# TrendRiders: the index stop at 0.5 x ADR, the trail, the day's open; Ghost: its
+# pivot stop and 50 points) and may enter again. A bad day is deeper without it:
+# on 3 Aug - 27 Nov the worst was -Rs 17,556 (Opener), against -Rs 5,148 with it.
+# day_stop still works on any line that names it.
 # GhostTangentCrossings    BANKNIFTY,NIFTY,SENSEX  2
 # GhostTangentCrossingsV2  BANKNIFTY,NIFTY,SENSEX  2
 # TrendRider               BANKNIFTY,NIFTY,SENSEX  2  -

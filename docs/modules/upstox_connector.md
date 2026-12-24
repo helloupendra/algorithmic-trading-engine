@@ -524,8 +524,9 @@ All admin only.
   order with its SL order, watched by the owner, because Upstox does not document
   how an SL order reads once it is triggered, whether a second SELL needs margin,
   or what its own square-off does to an open one.
-* **The strategy's own day stop** (−₹4,000 per run) stays as on paper. The
-  owner's design has no daily loss cap of its own; the owner presses the kill
+* **There is no day stop.** The scripts' −₹4,000 day stop was taken off the
+  morning plan on 24 Dec, on the owner's word, so live has none either. What
+  limits a bad day: the script's own exits, the SL order at Upstox and the kill
   switch.
 * **The guard's caps are set high on the desk** (22 Dec 2026, as the design
   says, so they never stop a size the owner chose): `UPSTOX_ORDER_MAX_LOTS=100`
