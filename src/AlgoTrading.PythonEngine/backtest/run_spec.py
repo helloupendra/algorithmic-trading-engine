@@ -185,6 +185,12 @@ class LegRisk:
                                            self.trail_stop_loss_points, self.trail_stop_loss_percent,
                                            self.trail_trigger_points, self.trail_trigger_percent))
 
+    @property
+    def has_level(self) -> bool:
+        """A fixed stop-loss or target: a price known from the entry on, which a candle's range can be judged against."""
+        return any(v is not None for v in (self.stop_loss_points, self.target_points,
+                                           self.stop_loss_percent, self.target_percent))
+
     def to_dict(self) -> Dict[str, Any]:
         return {
             "stopLossPoints": self.stop_loss_points,

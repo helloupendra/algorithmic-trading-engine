@@ -106,6 +106,11 @@ class CandleSeries:
             return self.frames[idx].close
         return None
 
+    def bar_at(self, t: datetime) -> Optional[BarFrame]:
+        """The bar starting exactly at t, or None: a minute without a trade has no range to judge."""
+        idx = bisect_right(self.starts, t) - 1
+        return self.frames[idx] if idx >= 0 and self.starts[idx] == t else None
+
     def last_close_on_or_before(self, t: datetime) -> Optional[float]:
         idx = bisect_right(self.starts, t) - 1
         return self.frames[idx].close if idx >= 0 else None
@@ -282,6 +287,11 @@ class HistoricalFeed:
         if series is None:
             return None
         return series.close_at(parse_utc(t))
+
+    def option_bar_at(self, symbol: str, t: datetime) -> Optional[BarFrame]:
+        """The option's own candle starting at driver bar t (its open, high and low included), or None."""
+        series = self._option_series(symbol, to_candle_resolution(self.run.resolution_code))
+        return None if series is None else series.bar_at(parse_utc(t))
 
     def option_last_close(self, symbol: str, t: datetime, resolution: Optional[str] = None) -> Optional[float]:
         """Last known close on or before t (any day); None when nothing is stored."""

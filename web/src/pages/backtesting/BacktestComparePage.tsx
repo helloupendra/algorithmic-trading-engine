@@ -19,6 +19,7 @@ import {
   MIN_COMPARE,
   compareFlags,
   compareHref,
+  legTargetLabel,
   parseCompareIds,
   runStats,
   type CurveBase,
@@ -80,6 +81,11 @@ const ROWS: Row[] = [
   { label: 'Capital', cell: (s) => formatInrWhole(s.initialCapital) },
   { label: 'Costs', cell: (s) => s.costsLabel },
   {
+    label: 'Leg target',
+    hint: 'The premium gain at which each leg was closed',
+    cell: (s) => s.legTarget ?? <span className="muted">none</span>,
+  },
+  {
     label: 'Net P&L',
     hint: "After the run's own charges, as on its page",
     cell: (s) => (
@@ -114,6 +120,29 @@ const ROWS: Row[] = [
         <span title="No losing trade to divide by">∞</span>
       ) : s.profitFactor != null ? (
         s.profitFactor.toFixed(2)
+      ) : (
+        <span className="muted">—</span>
+      ),
+  },
+  {
+    label: 'Green days',
+    hint: 'Days that ended in profit, of the days a trade closed on, before charges',
+    cell: (s) =>
+      s.days.days > 0 ? (
+        <>
+          {formatNumber(s.days.green)} of {formatNumber(s.days.days)}{' '}
+          <span className="muted">({((s.days.green / s.days.days) * 100).toFixed(0)}%)</span>
+        </>
+      ) : (
+        <span className="muted">—</span>
+      ),
+  },
+  {
+    label: 'Longest losing run',
+    hint: 'Most losing days one after another, of the days a trade closed on, before charges',
+    cell: (s) =>
+      s.days.days > 0 ? (
+        `${formatNumber(s.days.longestLosing)} ${s.days.longestLosing === 1 ? 'day' : 'days'}`
       ) : (
         <span className="muted">—</span>
       ),
@@ -164,7 +193,7 @@ export function BacktestComparePage() {
     () =>
       loaded.map((x) => ({
         runId: x.view.runId,
-        label: runLabel(x.view),
+        label: [runLabel(x.view), legTargetLabel(x.view)].filter(Boolean).join(' · '),
         slot: x.slot,
         points: x.view.equityCurve,
         initialCapital: x.view.initialCapital,
@@ -325,7 +354,7 @@ export function BacktestComparePage() {
             </div>
             <p className="small-note">
               Net P&L, max drawdown, the curves and the months are after each run's own charges; win rate, the
-              averages and profit factor are per closed position before charges, as on each run's page. Months are
+              averages, profit factor and the day counts are before them, as on each run's page. Months are
               the IST month a position closed.
             </p>
           </Panel>

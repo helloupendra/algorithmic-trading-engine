@@ -11,7 +11,8 @@
  */
 
 import { describeRunCosts, readRunCosts, summariseMonths, type MonthRef, type RunCosts } from './backtestMonths'
-import type { BacktestEquityPoint, BacktestRunView } from './types'
+import { legPair } from './risk'
+import type { BacktestDailyPnl, BacktestEquityPoint, BacktestRunView } from './types'
 
 /** More than four lines on one chart stop being tellable apart. */
 export const MAX_COMPARE = 4
@@ -51,6 +52,33 @@ export function togglePick(picked: readonly number[], runId: number): number[] {
 /** What a profit factor can honestly be: a ratio, "no losses" (∞), or nothing to divide. */
 export type ProfitFactor = number | 'no-losses' | null
 
+/** The leg target a run booked at: "20 pts", "20 pts · once a day"; null when it had none. */
+export function legTargetLabel(view: Pick<BacktestRunView, 'risk' | 'parametersJson'>): string | null {
+  const target = legPair(view.risk?.leg?.targetPoints, view.risk?.leg?.targetPercent)
+  if (target == null) return null
+  let times: unknown
+  try {
+    times = (JSON.parse(view.parametersJson || '{}') as { limits?: { stop_after_targets?: unknown } } | null)?.limits?.stop_after_targets
+  } catch {
+    // Unreadable parameters name no limit.
+  }
+  const n = Number(times)
+  if (!(n > 0)) return target
+  return `${target} · ${n === 1 ? 'once' : `${n} times`} a day`
+}
+
+/** How evenly the days came: days that closed in profit, and the longest row of losing ones, among days with a trade. */
+export function daySteadiness(daily: readonly BacktestDailyPnl[]): { days: number; green: number; longestLosing: number } {
+  const traded = daily.filter((d) => d.trades > 0).sort((a, b) => a.date.localeCompare(b.date))
+  let row = 0
+  let longestLosing = 0
+  for (const d of traded) {
+    row = d.pnl < 0 ? row + 1 : 0
+    longestLosing = Math.max(longestLosing, row)
+  }
+  return { days: traded.length, green: traded.filter((d) => d.pnl > 0).length, longestLosing }
+}
+
 export interface RunStats {
   runId: number
   strategyName: string
@@ -78,6 +106,10 @@ export interface RunStats {
   averageWin: number | null
   averageLoss: number | null
   profitFactor: ProfitFactor
+  /** The leg target the run booked at; null when it had none. */
+  legTarget: string | null
+  /** Days with a closed trade, how many of them ended in profit, and the longest row of losing ones; before charges. */
+  days: { days: number; green: number; longestLosing: number }
   maxDrawdown: number
   maxDrawdownPercent: number
   bestMonth: MonthRef | null
@@ -114,6 +146,8 @@ export function runStats(view: BacktestRunView): RunStats {
     averageLoss: m.losing > 0 ? Math.abs(m.averageLoss) : null,
     // The API sends 0 for "no loss to divide by"; that is not a factor of 0.
     profitFactor: m.grossLoss !== 0 ? m.profitFactor : m.grossProfit > 0 ? 'no-losses' : null,
+    legTarget: legTargetLabel(view),
+    days: daySteadiness(view.daily),
     maxDrawdown: Math.abs(m.maxDrawdownAmount),
     maxDrawdownPercent: Math.abs(m.maxDrawdownPercent),
     bestMonth: months.best,

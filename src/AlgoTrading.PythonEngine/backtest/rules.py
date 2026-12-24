@@ -18,6 +18,7 @@ Configured per run, in `parametersJson`, beside the market-context `filters`:
       "cooldown_after_loss_minutes": 30,
       "block_direction_after_loss": true,
       "stop_after_losses": 2,
+      "stop_after_targets": 1,
       "stop_after_day_loss": 3000
     },
     "exits": {
@@ -118,6 +119,7 @@ class Limits:
     cooldown_after_loss_minutes: Optional[int] = None
     block_direction_after_loss: bool = False
     stop_after_losses: Optional[int] = None
+    stop_after_targets: Optional[int] = None
     stop_after_day_loss: Optional[float] = None
 
     @property
@@ -125,7 +127,7 @@ class Limits:
         return any([
             self.max_trades_per_day, self.max_trades_per_window, self.max_open_groups,
             self.cooldown_after_loss_minutes, self.block_direction_after_loss,
-            self.stop_after_losses, self.stop_after_day_loss,
+            self.stop_after_losses, self.stop_after_targets, self.stop_after_day_loss,
         ])
 
     def describe(self) -> str:
@@ -142,6 +144,8 @@ class Limits:
             parts.append("no repeat of a direction that lost today")
         if self.stop_after_losses:
             parts.append(f"day ends after {self.stop_after_losses} losing trade(s)")
+        if self.stop_after_targets:
+            parts.append(f"day ends after {self.stop_after_targets} leg target(s)")
         if self.stop_after_day_loss:
             parts.append(f"day ends at −₹{self.stop_after_day_loss:,.0f} realized")
         return ", ".join(parts)
@@ -161,6 +165,7 @@ class TradeLimiter:
         self.opens_today = 0
         self.opens_by_window: Dict[int, int] = {}
         self.losses_today = 0
+        self.targets_today = 0
         self.realized_today = 0.0
         self.last_loss_at: Optional[datetime] = None
         self.lost_directions: set = set()
@@ -172,6 +177,7 @@ class TradeLimiter:
         self.opens_today = 0
         self.opens_by_window = {}
         self.losses_today = 0
+        self.targets_today = 0
         self.realized_today = 0.0
         self.last_loss_at = None
         self.lost_directions = set()
@@ -233,6 +239,14 @@ class TradeLimiter:
         elif limits.stop_after_day_loss is not None and self.realized_today <= -abs(limits.stop_after_day_loss):
             self.day_closed_reason = (
                 f"day realized ₹{self.realized_today:,.0f} at or below −₹{abs(limits.stop_after_day_loss):,.0f}")
+        return self.day_closed_reason
+
+    def target_booked(self) -> Optional[str]:
+        """Counts a leg closed at its own target. Returns the reason the day is over when that ended it, else None."""
+        self.targets_today += 1
+        limit = self.limits.stop_after_targets
+        if limit is not None and self.targets_today >= limit:
+            self.day_closed_reason = f"{self.targets_today} leg target(s) booked today (limit {limit})"
         return self.day_closed_reason
 
     def count_block(self, rule: str) -> None:
@@ -453,6 +467,7 @@ def parse_rules(params: Optional[Dict[str, Any]]) -> RunRules:
         cooldown_after_loss_minutes=_as_int(limits_raw.get("cooldown_after_loss_minutes")),
         block_direction_after_loss=_as_bool(limits_raw.get("block_direction_after_loss")),
         stop_after_losses=_as_int(limits_raw.get("stop_after_losses")),
+        stop_after_targets=_as_int(limits_raw.get("stop_after_targets")),
         stop_after_day_loss=_as_float(limits_raw.get("stop_after_day_loss")),
     )
 
