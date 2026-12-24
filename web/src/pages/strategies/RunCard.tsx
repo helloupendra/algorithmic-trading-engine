@@ -988,6 +988,8 @@ export function RunCard({
                 <p className="small-note carry-note">{carryHint(view.isManualBook ?? false)}</p>
               )}
             </>
+          ) : isActive && view.isManualBook ? (
+            <p className="empty">Nothing is open. An order placed by hand shows here.</p>
           ) : isActive ? (
             <div className={`waiting${entry && entry.status !== 'watching' && entry.status !== 'before_window' ? ' waiting--off' : ''}`} role="status">
               <span className="pulse-dot" aria-hidden="true" />
@@ -1013,13 +1015,15 @@ export function RunCard({
           >
             <ActivityList items={view.activity} />
           </Disclosure>
-          <Disclosure
-            label={`Runner output${view.runner?.adopted ? ' · adopted after API restart' : ''}`}
-            open={showOutput}
-            onToggle={() => setShowOutput((v) => !v)}
-          >
-            <RunnerOutput runId={runId} isActive={isActive} adopted={view.runner?.adopted ?? false} />
-          </Disclosure>
+          {!view.isManualBook && (
+            <Disclosure
+              label={`Runner output${view.runner?.adopted ? ' · adopted after API restart' : ''}`}
+              open={showOutput}
+              onToggle={() => setShowOutput((v) => !v)}
+            >
+              <RunnerOutput runId={runId} isActive={isActive} adopted={view.runner?.adopted ?? false} />
+            </Disclosure>
+          )}
           {children}
         </>
       )}
