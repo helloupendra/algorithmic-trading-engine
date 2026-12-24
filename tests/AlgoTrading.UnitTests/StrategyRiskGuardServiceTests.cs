@@ -162,6 +162,96 @@ public class StrategyRiskGuardServiceTests
         Assert.Contains(desk.DeskEvents.Of(DeskEventKinds.Position), x => x.RunId == run && x.Symbol == Call);
     }
 
+    // --- a position's own stop and target (S10, 24 Dec) -----------------------------
+    // From 28 Dec most scripts run with no risk rule, and the manual book never has a
+    // runner. The guard used to leave before it looked at the positions' own levels
+    // whenever no running script had a rule.
+
+    [Theory]
+    [InlineData("BUY", 79.5, "Stop-loss on")]
+    [InlineData("BUY", 140, "Target on")]
+    [InlineData("SELL", 140, "Stop-loss on")]
+    [InlineData("SELL", 79.5, "Target on")]
+    public async Task A_hand_positions_own_levels_are_watched_when_nothing_is_running(string side, double price, string because)
+    {
+        using var desk = new GuardDesk();
+        long book = desk.NewRun("Manual");
+        long held = side == "BUY"
+            ? desk.Fill(book, "M1", Call, side, 2, 100m, stop: 80m, target: 140m)
+            : desk.Fill(book, "M1", Call, side, 2, 100m, stop: 140m, target: 80m);
+        desk.Quote(Call, (decimal)price, age: TimeSpan.FromSeconds(1));
+
+        await desk.Guard().SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal("Closed", desk.Position(held).Status);
+        var risk = Assert.Single(desk.DeskEvents.Of(DeskEventKinds.Risk));
+        Assert.Equal((book, (long?)7, Call), (risk.RunId, risk.UserId, risk.Symbol));
+        Assert.StartsWith(because, risk.Detail);
+    }
+
+    [Fact]
+    public async Task A_hand_positions_stop_is_watched_beside_scripts_that_have_no_rule()
+    {
+        using var desk = new GuardDesk();
+        long script = desk.NewRun();
+        long scripts = desk.Fill(script, "G1", Put, "BUY", 2, 100m);
+        desk.Register(script, new RiskRulesDto());
+        long book = desk.NewRun("Manual");
+        long held = desk.Fill(book, "M1", Call, "BUY", 2, 100m, stop: 80m);
+        desk.Quote(Call, 79m, age: TimeSpan.FromSeconds(1));
+        desk.Quote(Put, 40m, age: TimeSpan.FromSeconds(1));
+
+        await desk.Guard().SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal("Closed", desk.Position(held).Status);
+        Assert.Equal("Open", desk.Position(scripts).Status);
+        Assert.NotNull(desk.Registry.Get(script));
+    }
+
+    [Fact]
+    public async Task With_nothing_running_a_position_is_left_alone_until_a_fresh_price_reaches_its_level()
+    {
+        using var desk = new GuardDesk();
+        long book = desk.NewRun("Manual");
+        long held = desk.Fill(book, "M1", Call, "BUY", 2, 100m, stop: 80m, target: 140m);
+        long bare = desk.Fill(book, "M2", Put, "BUY", 2, 100m);
+        desk.Quote(Put, 5m, age: TimeSpan.FromSeconds(1));
+        var guard = desk.Guard();
+
+        // Through the stop, but on a price from last night.
+        desk.Quote(Call, 60m, age: TimeSpan.FromHours(12));
+        await guard.SweepOnceAsync(CancellationToken.None);
+        Assert.Equal("Open", desk.Position(held).Status);
+
+        // Fresh, between the two levels.
+        desk.Quote(Call, 100m, age: TimeSpan.FromSeconds(1));
+        await guard.SweepOnceAsync(CancellationToken.None);
+        Assert.Equal("Open", desk.Position(held).Status);
+
+        desk.Quote(Call, 79m, age: TimeSpan.FromSeconds(1));
+        await guard.SweepOnceAsync(CancellationToken.None);
+        Assert.Equal("Closed", desk.Position(held).Status);
+        Assert.Equal("Open", desk.Position(bare).Status);
+        Assert.Single(desk.DeskEvents.Of(DeskEventKinds.Risk));
+    }
+
+    [Fact]
+    public async Task A_hand_positions_stop_does_not_wait_behind_a_script_being_stopped()
+    {
+        using var desk = new GuardDesk();
+        long script = desk.NewRun();
+        desk.Fill(script, "G1", Put, "SELL", 2, 100m);
+        desk.Register(script, new RiskRulesDto { Overall = new OverallRiskDto { StopLoss = 5_000m } });
+        long book = desk.NewRun("Manual");
+        desk.Fill(book, "M1", Call, "BUY", 2, 100m, stop: 80m);
+        desk.Quote(Put, 160m, age: TimeSpan.FromSeconds(1));
+        desk.Quote(Call, 79m, age: TimeSpan.FromSeconds(1));
+
+        await desk.Guard().SweepOnceAsync(CancellationToken.None);
+
+        Assert.Equal(new[] { book, script }, desk.DeskEvents.Of(DeskEventKinds.Risk).Select(x => x.RunId!.Value));
+    }
+
     private static int IndexOf(RecordingDeskEvents events, string kind)
         => events.All.Select((x, i) => (x, i)).First(p => p.x.Kind == kind).i;
 
@@ -212,20 +302,21 @@ public class StrategyRiskGuardServiceTests
             return new TradingDbContext(options.Options);
         }
 
-        public long NewRun()
+        public long NewRun(string strategy = "Ghost")
         {
             using var db = Db();
             var run = new SimulationRun
             {
                 UserId = 7, Mode = PaperTradingService.LivePaperMode, Status = "Running", Symbol = "NSE:NIFTY50-INDEX",
-                StrategyName = "Ghost", ParametersJson = "{}"
+                StrategyName = strategy, ParametersJson = "{}"
             };
             db.SimulationRuns.Add(run);
             db.SaveChanges();
             return run.Id;
         }
 
-        public long Fill(long runId, string group, string symbol, string side, int lots, decimal price)
+        public long Fill(long runId, string group, string symbol, string side, int lots, decimal price,
+            decimal? stop = null, decimal? target = null)
         {
             using var db = Db();
             var position = new PaperPosition
@@ -233,7 +324,7 @@ public class StrategyRiskGuardServiceTests
                 SimulationRunId = runId, StrategyName = "Ghost", GroupId = group, Symbol = symbol,
                 Direction = side == "BUY" ? "LONG" : "SHORT", Quantity = lots, AveragePrice = price,
                 LastMarkPrice = price, Status = "Open", OpenedUtc = DateTime.UtcNow.AddMinutes(-10),
-                UpdatedUtc = DateTime.UtcNow.AddMinutes(-10)
+                UpdatedUtc = DateTime.UtcNow.AddMinutes(-10), StopLossPrice = stop, TargetPrice = target
             };
             db.PaperPositions.Add(position);
             db.SaveChanges();
