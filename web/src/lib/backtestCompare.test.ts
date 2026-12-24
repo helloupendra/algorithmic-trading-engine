@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { compareFlags, compareHref, curveValues, parseCompareIds, runStats, togglePick } from './backtestCompare'
+import { compareFlags, compareHref, curveValues, daySteadiness, legTargetLabel, parseCompareIds, runStats, togglePick } from './backtestCompare'
 import type { BacktestMetrics, BacktestPosition, BacktestRunView } from './types'
 
 const METRICS: BacktestMetrics = {
@@ -87,6 +87,26 @@ describe('a run in the comparison', () => {
     })
     expect(stats.bestMonth).toEqual({ year: 2026, month: 1, pnl: 7_000, trades: 2 })
     expect(stats.worstMonth).toEqual({ year: 2026, month: 2, pnl: -3_000, trades: 1 })
+  })
+
+  it('counts its green days and its longest losing run over the days it traded, in date order', () => {
+    const day = (date: string, pnl: number, trades = 1) => ({ date, pnl, trades })
+    expect(
+      daySteadiness([
+        day('2026-01-07', -300), day('2026-01-05', 500), day('2026-01-06', -100), day('2026-01-08', 0, 0),
+        day('2026-01-09', -200), day('2026-01-12', 0), day('2026-01-13', -50),
+      ]),
+    ).toEqual({ days: 6, green: 1, longestLosing: 3 })
+    expect(runStats(view()).days).toEqual({ days: 0, green: 0, longestLosing: 0 })
+  })
+
+  it('names its leg target, and how often a day it may be booked', () => {
+    const risk = { leg: { targetPoints: 20 } }
+    expect(legTargetLabel(view())).toBeNull()
+    expect(legTargetLabel(view({ risk }))).toBe('20 pts')
+    expect(legTargetLabel(view({ risk, parametersJson: '{"limits":{"stop_after_targets":1}}' }))).toBe('20 pts · once a day')
+    expect(legTargetLabel(view({ risk, parametersJson: '{"limits":{"stop_after_targets":2}}' }))).toBe('20 pts · 2 times a day')
+    expect(legTargetLabel(view({ risk, parametersJson: 'not json' }))).toBe('20 pts')
   })
 
   it('reads a run with no loss as having no profit factor to divide, not a factor of 0', () => {

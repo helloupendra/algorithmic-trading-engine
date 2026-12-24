@@ -74,6 +74,11 @@ class LimitTests(unittest.TestCase):
         self.assertIn("2 losing trade", day.closed(at("10:50"), "bearish", -700.0))
         self.assertEqual(day.allow(at("11:00"), "bullish", 0)[0], "day_closed")
 
+        booked = self.limiter(stop_after_targets=2)
+        self.assertIsNone(booked.target_booked())
+        self.assertIn("2 leg target(s)", booked.target_booked())
+        self.assertEqual(booked.allow(at("11:00"), "bullish", 0)[0], "day_closed")
+
         money = self.limiter(stop_after_day_loss=3000)
         self.assertIsNone(money.closed(at("09:50"), "bullish", -1000.0))
         self.assertIn("−₹3,000", money.closed(at("10:50"), "bullish", -2100.0))

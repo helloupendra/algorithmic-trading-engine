@@ -9,12 +9,14 @@
  * many sessions exist for it, and Start is blocked over a range with none.
  */
 
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { useBacktestBackfill, useBacktestCoverage, useFnoUnderlyings, useStartBacktest } from '../../lib/queries'
 import { formatInrWhole, formatNumber } from '../../lib/format'
 import { resolutionLabel, resolutionRank, toCandleResolution } from '../../lib/symbols'
+import { compareHref } from '../../lib/backtestCompare'
+import { parseTargets, startAll, withLegTarget } from '../../lib/backtestTargets'
 import { parseRiskDraft, riskDraftFrom, riskFromLegacy } from '../../lib/risk'
 import type { RiskDraft, RiskDraftField } from '../../lib/risk'
 import { DateField } from '../../components/DateField'
@@ -186,6 +188,20 @@ export function BacktestConfigurator({
     }
   })
   const [rules, setRules] = useState<RulesDraft>(() => rulesFromParams(parseJsonObject(initial?.parametersJson)))
+  const [targetsText, setTargetsText] = useState('')
+  const targets = parseTargets(targetsText)
+  const several = targets.targets != null && targets.targets.length > 0 ? targets.targets : null
+  const [batch, setBatch] = useState<{ total: number; started: number[]; waiting: boolean; error: unknown } | null>(null)
+  const starting = start.isPending || (batch != null && batch.error == null)
+  const navigate = useNavigate()
+  // Set when the form goes away, so a run still waiting for a free place is not started behind the user's back.
+  const gone = useRef(false)
+  useEffect(() => {
+    gone.current = false
+    return () => {
+      gone.current = true
+    }
+  }, [])
   const [backfilling, setBackfilling] = useState<string | null>(null)
   const [validation, setValidation] = useState<string | null>(null)
 
@@ -339,6 +355,10 @@ export function BacktestConfigurator({
       setValidation(parsedRisk.error)
       return
     }
+    if (targets.targets === null) {
+      setValidation(targets.error)
+      return
+    }
     if (!eodNone && !/^([01]\d|2[0-3]):[0-5]\d$/.test(eodTime)) {
       setValidation('End-of-day square-off must be an HH:MM time (IST), or ticked as none.')
       return
@@ -377,12 +397,31 @@ export function BacktestConfigurator({
       },
       initialCapital: cap,
     }
+    if (several) {
+      void startSeveral(several.map((points) => withLegTarget(body, points)))
+      return
+    }
     start.mutate(body, {
       onSuccess: (response) => {
         onStarted?.(response)
         onClose()
       },
     })
+  }
+
+  async function startSeveral(bodies: StartBacktestRequest[]) {
+    setBatch({ total: bodies.length, started: [], waiting: false, error: null })
+    const result = await startAll(bodies, {
+      start: start.mutateAsync,
+      onProgress: (started, waiting) => setBatch({ total: bodies.length, started, waiting, error: null }),
+      cancelled: () => gone.current,
+    })
+    if (gone.current) return
+    if (result.error != null) {
+      setBatch({ total: bodies.length, started: result.started, waiting: false, error: result.error })
+      return
+    }
+    navigate(compareHref(result.started))
   }
 
   // Once coverage has loaded, the server's notes say where premiums come from
@@ -433,7 +472,7 @@ export function BacktestConfigurator({
     missingRequired.length === 0 &&
     !!sessionsInRange &&
     sessionsInRange.count > 0 &&
-    !start.isPending
+    !starting
 
   const body = (
     <div className={inline ? 'bt-form' : 'modal__body'}>
@@ -766,7 +805,7 @@ export function BacktestConfigurator({
           </div>
 
           <div className="field">
-            <span className="field__label">Risk rules (all optional · evaluated every bar, leg → group → overall)</span>
+            <span className="field__label">Risk rules (all optional · leg → group → overall)</span>
             <RiskRulesForm
               value={risk}
               onChange={(next) => {
@@ -779,6 +818,48 @@ export function BacktestConfigurator({
               unitValue={equity ? (Number.isInteger(lotsNum) && lotsNum > 0 ? lotsNum : null) : units}
               unitNoun={equity ? 'rupee of price on one share' : 'premium point on one leg'}
             />
+            <span className="field__help">
+              On intraday candles a leg's stop-loss and target are filled at their own price, as soon as a candle reaches
+              them; when one candle reaches both, the stop-loss counts. Everything else is checked at each candle's close.
+            </span>
+          </div>
+
+          <div className="form-row">
+            <div className="field">
+              <label className="field__label" htmlFor="bt-targets">
+                Compare leg targets (optional · points)
+              </label>
+              <input
+                id="bt-targets"
+                className="field__input"
+                inputMode="decimal"
+                placeholder="10, 20, 30, 50"
+                value={targetsText}
+                disabled={starting}
+                aria-invalid={targets.targets === null}
+                onChange={(e) => {
+                  setTargetsText(e.target.value)
+                  setValidation(null)
+                }}
+              />
+              <span className="field__help">
+                {several
+                  ? `Starts ${several.length} runs, one for each target in place of the leg target above, and opens them side by side.`
+                  : 'One run for each, up to 4, opened side by side. 0 is a run without a target.'}
+              </span>
+            </div>
+            <div className="field">
+              <span className="field__label">After a target is booked</span>
+              <label className="field__help" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={!!rules.stop_after_targets}
+                  disabled={starting}
+                  onChange={(e) => setRules((r) => ({ ...r, stop_after_targets: e.target.checked ? '1' : '' }))}
+                />
+                end the day: no more trades until tomorrow
+              </label>
+            </div>
           </div>
 
           <div>
@@ -845,7 +926,30 @@ export function BacktestConfigurator({
               {validation}
             </div>
           )}
-          {start.isError && <InlineError error={start.error} />}
+          {start.isError && !batch && <InlineError error={start.error} />}
+          {batch && batch.error == null && (
+            <p className="small-note" role="status" style={{ margin: 0 }}>
+              Started {batch.started.length} of {batch.total} runs.
+              {batch.waiting && ' The server is full: the next one starts when a run finishes. Keep this page open.'}
+            </p>
+          )}
+          {batch?.error != null && (
+            <>
+              <InlineError error={batch.error} />
+              {batch.started.length > 0 && (
+                <p className="small-note" style={{ margin: 0 }}>
+                  {batch.started.length} of {batch.total} runs had started:{' '}
+                  {batch.started.map((id, i) => (
+                    <span key={id}>
+                      {i > 0 && ', '}
+                      <Link to={`/research/backtests/runs/${id}`}>#{id}</Link>
+                    </span>
+                  ))}
+                  . Starting again starts all of them again.
+                </p>
+              )}
+            </>
+          )}
 
       <div className="modal__foot">
         <button type="button" className="btn btn--ghost" onClick={onClose}>
@@ -853,9 +957,9 @@ export function BacktestConfigurator({
         </button>
         <button type="button" className="btn btn--pos" disabled={!canStart} onClick={submit}>
           <IconPlay style={{ width: 14, height: 14 }} />
-          {start.isPending
+          {starting
             ? 'Starting…'
-            : `Start backtest on ${chosenUnderlying?.underlying ?? '…'}${chosen ? ` · ${resolutionLabel(chosen.resolution)}` : ''}`}
+            : `Start ${several ? `${several.length} backtests` : 'backtest'} on ${chosenUnderlying?.underlying ?? '…'}${chosen ? ` · ${resolutionLabel(chosen.resolution)}` : ''}`}
         </button>
       </div>
     </div>
