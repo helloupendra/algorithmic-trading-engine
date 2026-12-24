@@ -637,5 +637,97 @@ class MarketClosedTests(unittest.TestCase):
         self.assertEqual(1, run.output.count("The market is open: OPENs are being posted."), run.output)
 
 
+def tick_aged(seconds, price=24910.0):
+    stamp = datetime.now(timezone.utc) - timedelta(seconds=seconds)
+    return {**live_tick(price), "exchangeTimestampUtc": stamp.isoformat()}
+
+
+class InAndOut(ProbeStrategy):
+    """Opens on its first live tick and closes on the next."""
+
+    def on_bar(self, state, inp):
+        if not state.get("opened"):
+            return super().on_bar(state, inp)
+        ProbeStrategy.inputs.append(inp)
+        if state.get("closed"):
+            return []
+        state["closed"] = True
+        return [StrategySignal(
+            strategy_name=self.name, signal_type="CLOSE_GROUP", timestamp_utc=inp.timestamp_utc, reason="probe",
+            legs=[{"symbol": f"NIFTY_CE_{int(inp.atm_strike)}", "side": "BUY", "quantity": 1}],
+            metadata={"group_id": "probe-1"},
+        )]
+
+
+class OldTickTests(unittest.TestCase):
+    """A tick older than 30 s opens nothing; the entry goes on the first current one, and an exit goes on any."""
+
+    def harness(self, *ages):
+        run = live_harness(0)
+        run.redis.entries = [stream_entry(i, tick_aged(age, 24910.0 + i)) for i, age in enumerate(ages)]
+        return run
+
+    def signals(self, run):
+        return [body["signalType"] for *_, body in run.api.named("POST", "/api/Simulator/signals")]
+
+    def test_nothing_is_opened_on_old_ticks_and_the_strategy_keeps_asking(self):
+        run = self.harness(45, 45, 45).run()
+
+        self.assertEqual([], self.signals(run), run.output)
+        self.assertEqual([], run.api.unexpected)
+        self.assertEqual(3, len(run.live_inputs()), "put back each tick, and evaluated again")
+        self.assertEqual(1, run.output.count("OPEN_GROUP probe-1 is held: the tick it was decided on is 45s old"), run.output)
+        self.assertEqual(1, run.output.count("WARN: ticks are 45s old (limit 30s)"), "one line, not one per tick")
+        self.assertNotIn("================ SIGNALS", run.output)
+        self.assertNotIn("SIGNAL NOT BOOKED", run.output)
+        self.assertNotIn("ERROR", run.output)
+
+    def test_the_entry_goes_out_on_the_first_current_tick(self):
+        run = self.harness(45, 45, 1, 1).run()
+
+        self.assertEqual(["OPEN_GROUP"], self.signals(run), run.output)
+        self.assertEqual(4, len(run.live_inputs()))
+        self.assertEqual(1, run.output.count("Ticks are current again"), run.output)
+
+    def test_a_tick_a_few_seconds_old_opens_as_before(self):
+        run = self.harness(20).run()
+
+        self.assertEqual(["OPEN_GROUP"], self.signals(run), run.output)
+        self.assertNotIn("WARN: ticks are", run.output)
+
+    def test_an_exit_goes_out_on_an_old_tick(self):
+        run = self.harness(1, 45)
+        run.extra_patches = [mock.patch("strategies.registry.discover_strategies", lambda *a, **k: {"LiveProbe": InAndOut})]
+        run.run()
+
+        self.assertEqual(["OPEN_GROUP", "CLOSE_GROUP"], self.signals(run), run.output)
+        self.assertIn("WARN: ticks are 45s old", run.output)
+
+    def test_zero_turns_the_gate_off(self):
+        run = self.harness(45)
+        run.extra_patches = [mock.patch.dict(os.environ, {"OPEN_MAX_TICK_AGE_SECONDS": "0"})]
+        run.run()
+
+        self.assertEqual(["OPEN_GROUP"], self.signals(run), run.output)
+
+    def last_tick_seen_by_the_watchdog(self, age):
+        from core.feed_watchdog import FeedVerdict
+        seen = []
+
+        def assess(**kwargs):
+            seen.append(kwargs["last_tick_at"])
+            return FeedVerdict("quiet", 0)
+
+        run = self.harness(age)
+        run.extra_patches = [mock.patch("core.feed_watchdog.assess_feed", assess)]
+        run.run()
+        self.assertTrue(seen, run.output)
+        return seen[-1]
+
+    def test_old_ticks_do_not_pass_for_a_live_feed(self):
+        self.assertIsNone(self.last_tick_seen_by_the_watchdog(45), "a feed of old ticks only is a stalled one")
+        self.assertIsNotNone(self.last_tick_seen_by_the_watchdog(1))
+
+
 if __name__ == "__main__":
     unittest.main()
