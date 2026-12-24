@@ -107,6 +107,7 @@ from strategies.signal_booking import (
 )
 from strategies.run_settings import RunSettingsUnavailable, read_run_settings
 from strategies.session_gate import SessionGate
+from strategies.tick_gate import DEFAULT_MAX_TICK_AGE_SECONDS, TickGate
 from backtest.run_spec import parse_risk_rules
 
 import core.fyers_orders as fyers_orders
@@ -151,6 +152,10 @@ SIGNAL_PRICE_WAIT_SECONDS = float(os.getenv("SIGNAL_PRICE_WAIT_SECONDS", DEFAULT
 # being posted (strategies/signal_booking.py). Closes are never held.
 OPEN_REFUSAL_COOLDOWN_SECONDS = float(os.getenv("OPEN_REFUSAL_COOLDOWN_SECONDS",
                                                 DEFAULT_OPEN_REFUSAL_COOLDOWN_SECONDS))
+
+# The oldest a tick may be for an entry to be decided on it (strategies/tick_gate.py).
+# 0 turns it off. Closes are never held.
+OPEN_MAX_TICK_AGE_SECONDS = float(os.getenv("OPEN_MAX_TICK_AGE_SECONDS", DEFAULT_MAX_TICK_AGE_SECONDS))
 
 
 def build_redis_client() -> redis.Redis:
@@ -1159,6 +1164,8 @@ if __name__ == "__main__":
                 f"open_groups={count_open_groups(state)} ticks={ticks_processed} "
                 f"contracts={last_contract_count} last_tick={age}"
             )
+        if tick_gate.behind_seconds is not None:
+            status += f" | ticks are {tick_gate.behind_seconds:.0f}s old, entries wait"
         if tick_errors:
             status += f" tick_errors={tick_errors}"
         # A structure reader says how far it has read, so one that has stopped
@@ -1199,6 +1206,9 @@ if __name__ == "__main__":
         index_expiring_today=lambda day: (str(args.spot_symbol or "").upper().endswith("-INDEX")
                                           and expiry_date == day.isoformat()),
     )
+    # And no OPEN is decided on an old price (strategies/tick_gate.py).
+    tick_gate = TickGate(args.spot_symbol, OPEN_MAX_TICK_AGE_SECONDS,
+                         log=lambda line: print(f"[{args.underlying}] {line}", flush=True))
     # True while the log has said OPENs are waiting, so it says it once per closed spell.
     market_wait_announced = [False]
 
@@ -1208,7 +1218,13 @@ if __name__ == "__main__":
             return None
         return session_gate.why_closed([leg.get("symbol") for leg in sig.legs or []] or [args.spot_symbol])
 
-    def evaluate_tick(tick_state: Dict[str, Any], inp: StrategyInput) -> List[StrategySignal]:
+    def why_tick_is_old(sig: StrategySignal, why_too_old: Any) -> Optional[str]:
+        """Why the age of its tick keeps this signal from being posted; None for anything but a live run's OPEN."""
+        if recap is not None or str(sig.signal_type or "").upper() != "OPEN_GROUP":
+            return None
+        return why_too_old()
+
+    def evaluate_tick(tick_state: Dict[str, Any], inp: StrategyInput, why_too_old: Any) -> List[StrategySignal]:
         """The strategy's on_bar for one tick, timed and printed."""
         t_start = time.time()
         emitted = strategy.on_bar(tick_state, inp)
@@ -1216,15 +1232,16 @@ if __name__ == "__main__":
 
         housekeeping()
 
-        # An OPEN that waits for its market comes back every tick and is logged
-        # once in post_signal; the rest print as ever.
-        print_signals([sig for sig in emitted or [] if why_open_waits(sig) is None])
+        # An OPEN that waits, for its market or for a current tick, comes back every
+        # tick and is logged once in post_signal; the rest print as ever.
+        print_signals([sig for sig in emitted or []
+                       if why_open_waits(sig) is None and why_tick_is_old(sig, why_too_old) is None])
         if DEBUG_PRINT_MESSAGES:
             print_strategy_state(tick_state)
         return emitted
 
     def post_signal(sig: StrategySignal, inp: StrategyInput, atm_ce_contract: Optional[OptionContract],
-                    atm_pe_contract: Optional[OptionContract]) -> Optional[Booking]:
+                    atm_pe_contract: Optional[OptionContract], why_too_old: Any) -> Optional[Booking]:
         """
         One signal of a tick to the paper book. Returns the Booking, or None
         for a signal that is not for the book (not a group signal, or held back
@@ -1270,6 +1287,13 @@ if __name__ == "__main__":
         if sig.signal_type == "OPEN_GROUP" and market_wait_announced[0]:
             market_wait_announced[0] = False
             print(f"[{args.underlying}] The market is open: OPENs are being posted.", flush=True)
+
+        # Held the same way: put back, and asked again on the next tick.
+        old = why_tick_is_old(sig, why_too_old)
+        if old is not None:
+            group = str((sig.metadata or {}).get("group_id") or "")
+            tick_gate.announce_hold(group, old)
+            return Booking("OPEN_GROUP", group, "", booked=False, held=True, detail=old)
 
         # Keyed on the legs as the strategy emitted them: enrichment below
         # rewrites them with resolved symbols and prices.
@@ -1336,9 +1360,10 @@ if __name__ == "__main__":
     unsettled_post: list[Any] = [None]
     unconfirmed_signal: list[Any] = [None]
 
-    def poster_for(inp: StrategyInput, atm_ce: Optional[OptionContract], atm_pe: Optional[OptionContract]) -> Any:
+    def poster_for(inp: StrategyInput, atm_ce: Optional[OptionContract], atm_pe: Optional[OptionContract],
+                   why_too_old: Any) -> Any:
         """Posts one tick's signals, later too: the rest of a tick waiting behind an unconfirmed OPEN keeps its input."""
-        return lambda sig: post_signal(sig, inp, atm_ce, atm_pe)
+        return lambda sig: post_signal(sig, inp, atm_ce, atm_pe, why_too_old)
 
     def recheck_open() -> Optional[Booking]:
         answer = booker.recheck()
@@ -1471,7 +1496,10 @@ if __name__ == "__main__":
                 # Record TICK_PROCESSED metric
                 TICK_PROCESSED.inc()
                 ticks_processed += 1
-                last_tick_at = time.time()
+                # An old tick does not show that the feed is alive: a run that sees nothing
+                # else is reported as stalled, or its entries would wait with nobody told.
+                if recap is not None or tick_gate.read(tick):
+                    last_tick_at = time.time()
                 last_spot_price = spot_price
                 last_atm_strike = atm_strike
 
@@ -1482,9 +1510,6 @@ if __name__ == "__main__":
                 lag = tick_age_seconds(timestamp_utc, time.time())
                 if lag is not None:
                     REDIS_LAG.set(lag)
-                    if recap is None and lag > 30 and ticks_processed % 200 == 0:
-                        print(f"[{args.underlying}] WARN: ticks are {lag:.0f}s behind the exchange.",
-                              flush=True)
 
                 # While the API has not said what became of an OPEN, the strategy
                 # is left exactly where it was: nothing it could decide now can be
@@ -1558,8 +1583,9 @@ if __name__ == "__main__":
                 # goes back to what it was before on_bar and it emits them again
                 # on a later tick; an OPEN whose answer is lost keeps the state and
                 # is asked about until the API answers (strategies/signal_booking.py).
-                post_for_tick = poster_for(inp, atm_ce_contract, atm_pe_contract)
-                finish_tick(run_tick(state, lambda tick_state: evaluate_tick(tick_state, inp), post_for_tick),
+                why_too_old = tick_gate.for_tick(tick)
+                post_for_tick = poster_for(inp, atm_ce_contract, atm_pe_contract, why_too_old)
+                finish_tick(run_tick(state, lambda tick_state: evaluate_tick(tick_state, inp, why_too_old), post_for_tick),
                             post_for_tick)
 
             except Exception as ex:

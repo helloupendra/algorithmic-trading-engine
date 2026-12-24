@@ -64,9 +64,10 @@ class RedisTickSubscriber:
         # using current prices. A missed entry costs an opportunity; a
         # wrong-strike entry costs money.
         #
-        # Making catch-up safe needs a staleness guard in the tick loop first,
-        # so the runner can tell a replayed tick from a live one. Until then the
-        # gap is reported (see the restart log below) rather than closed.
+        # The tick loop now holds an entry decided on an old tick
+        # (strategies/tick_gate.py), but its exits are not held and would act on
+        # each missed price in turn. The gap is reported (see the restart log
+        # below) rather than closed.
         self.last_id = "$"
 
         # Entries whose payload is not JSON. They used to be skipped with a bare

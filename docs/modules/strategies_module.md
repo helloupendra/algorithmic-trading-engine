@@ -156,6 +156,13 @@ Each order row says how it was priced, in `paper_orders.MetadataJson`: `rule` (`
 - The runner keeps the OPEN back itself (`strategies/session_gate.py`): nothing is posted, the strategy is put back as it was and asks again on its next tick, and the first tick of the session goes through. The log says so once (`OPEN_GROUP … waits for the market: NSE FO is closed (opens 09:15 IST)`), not once per tick, and once more when the market opens. A run started before the open also says so when it starts listening. When the API cannot answer the session question the OPEN is posted, and the API judges it.
 - The 2 Nov review traced the four strategies on the morning plan and found they wait for a closed bar of today's session, and bars outside the session are never built, so they should not be held. A strategy that opens on any tick (ShortStraddle, ShortStrangle, Butterfly, BullCallSpread, BearPutSpread, ExampleStraddle) now enters at the open instead of on an overnight quote.
 
+**Nothing opens on an old tick (24 Dec).** A runner takes every tick it reads as the price of now. On 25 and 26 Nov the runners were 25 to 30 minutes behind the exchange, and between 17 and 26 Nov 20 entries of runs up since the morning were booked two minutes to three hours after the time their signals carry. The load behind that is gone, but a tick older than 30 s still only left a warning in the log.
+- An OPEN_GROUP decided on a tick older than `OPEN_MAX_TICK_AGE_SECONDS` (environment, default 30; 0 turns it off) is held (`strategies/tick_gate.py`): nothing is posted, the strategy is put back as it was and asks again on its next tick, and it enters on the first current one if it still wants to. The age is taken when the OPEN is about to be posted, once per tick.
+- A CLOSE_GROUP is never held: a stop that an old price crossed is still a stop, and the API prices it from the quote of that moment.
+- An index is as old as its exchange stamp. A future or a share carries the time of its last trade, which in a quiet minute is old while the quote is current (24 Dec: 9% of the day's CRUDEOIL ticks, a quarter of GOLD's), so it is judged by when the feed received it. A burst that the vendor itself sent late is therefore seen on an index, not on a future.
+- The log says when the ticks turn old, once a minute while they stay so, and when they are current again; the `[STATUS]` line shows the age. Old ticks do not count as a live feed: after 90 s of nothing else the run reports a stalled feed, and the alert goes to Telegram at 180 s. It is worded for silence ("has had no ticks for N s"), so check the run's log for `WARN: ticks are` before looking at the feed.
+- On an ordinary day this changes nothing: from 7 to 24 Dec one NIFTY tick in about 300,000 reached the desk more than 30 s old, and no entry was decided on one.
+
 **Charges by kind of contract (2 Nov).** The schedule is read from the symbol (`ChargeSchedule.ForSymbol`, `segment_of` in `core/charges.py`; a test holds the two equal). Until 2 Nov NSE and BSE futures and shares were charged as index options, about four to eight times too much.
 
 | Symbol | STT / CTT (sell side) | Exchange (both sides) | Stamp (buy side) |
@@ -218,6 +225,7 @@ Rules that hold for every kind: nothing is sent for a write that did not happen 
 - `src/AlgoTrading.PythonEngine/strategies/execution_runner.py` — the live runner.
 - `src/AlgoTrading.PythonEngine/strategies/signal_booking.py` — posting a tick's signals with retries and a client id, putting the strategy back when one is not booked, and asking about an OPEN whose answer was lost until the API says what became of it.
 - `src/AlgoTrading.PythonEngine/strategies/session_gate.py` — keeping a live run's OPENs back while the contract's market is closed.
+- `src/AlgoTrading.PythonEngine/strategies/tick_gate.py` — keeping a live run's OPENs back while its ticks are old.
 - `src/AlgoTrading.PythonEngine/state_management/runner_state.py`, `state_store.py` — what a runner starts from, and the run's keys in Redis.
 
 ### .NET
