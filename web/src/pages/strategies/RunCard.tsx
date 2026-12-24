@@ -32,6 +32,7 @@ import {
 import { formatAge, formatInrSigned, formatInrWhole, formatLots, formatNumber, formatPrice, formatTimeOnDay } from '../../lib/format'
 import { formatContract } from '../../lib/symbols'
 import { brokerSaleNote } from '../../lib/liveTrading'
+import { activeWord, startedWord, stopOffered } from '../../lib/manualBook'
 import { positionRowClass, positionValues } from '../../lib/positions'
 import {
   formatDelta,
@@ -714,13 +715,6 @@ export interface RunCardProps {
    * run). The API enforces the same rule; this only hides what would 403.
    */
   canControl?: boolean
-  /**
-   * Whether "Stop" is offered. False for the manual book: there is no runner to
-   * stop there, so the button would only ever mean "square off everything I am
-   * holding and close the book" - a whole-book liquidation one click away from
-   * the per-position Square off next to it.
-   */
-  allowStop?: boolean
   /** Offered on a finished card; when absent there is no Dismiss button (the history detail). */
   onDismiss?: () => void
   dismissTitle?: string
@@ -736,7 +730,6 @@ export function RunCard({
   run,
   exit,
   canControl = true,
-  allowStop = true,
   onDismiss,
   dismissTitle,
   children,
@@ -780,7 +773,7 @@ export function RunCard({
   // and a card made from a recent exit has the stop before the view brings
   // the start. "started · —" read as a fact about the run.
   const when = [
-    startedUtc != null ? `${startedBy ? `started by ${startedBy}` : 'started'} · ${formatTimeOnDay(startedUtc)}` : null,
+    startedUtc != null ? `${startedWord(view?.isManualBook)}${startedBy ? ` by ${startedBy}` : ''} · ${formatTimeOnDay(startedUtc)}` : null,
     !isActive && stoppedUtc ? `stopped ${formatTimeOnDay(stoppedUtc)}` : null,
   ].filter((part): part is string => part != null)
 
@@ -827,7 +820,7 @@ export function RunCard({
         {!known ? (
           <Badge tone="neutral">{live.isError ? 'not loaded' : 'loading…'}</Badge>
         ) : isActive ? (
-          <Badge tone="live">running</Badge>
+          <Badge tone="live">{activeWord(view?.isManualBook)}</Badge>
         ) : (
           <Badge tone="warn">Stopped{stopReason ? ` · ${stopReason}` : ''}</Badge>
         )}
@@ -855,7 +848,7 @@ export function RunCard({
             </Link>
           )}
           {!known ? null : isActive ? (
-            mayControl && allowStop && (
+            stopOffered({ canControl: mayControl, isManualBook: view?.isManualBook }) && (
               <button
                 type="button"
                 className="btn btn--danger btn--sm"
