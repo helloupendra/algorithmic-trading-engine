@@ -13,7 +13,7 @@ fails=0
 check() { if [ "$2" = "$3" ]; then echo "ok   - $1"; else echo "FAIL - $1: expected '$3', got '$2'"; fails=$((fails + 1)); fi; }
 
 setup() {
-  rm -rf "$T/repo" "$T/drive" "$T/bin" "$T/dumps"
+  rm -rf "${T:?}/repo" "${T:?}/drive" "${T:?}/bin" "${T:?}/dumps"
   mkdir -p "$T/repo/scripts/lib" "$T/repo/scripts/aws" "$T/drive" "$T/bin"
   cp "$ROOT/scripts/backup-db-to-drive.sh" "$T/repo/scripts/"
   cat >"$T/repo/scripts/lib/desk-common.sh" <<'STUB'
@@ -59,7 +59,7 @@ today="algotrading-$(date +%Y%m%d)"
 
 setup; mkdir "$T/drive/extra"; run
 check "a folder beside the dumps does not stop the backup" "$? $(dumps)" "0 1"
-check "the dump is on Drive" "$(ls "$T/drive" | grep -c "^$today-1200.tar$")" "1"
+check "the dump is on Drive" "$(if [ -f "$T/drive/$today-1200.tar" ]; then echo 1; else echo 0; fi)" "1"
 
 setup; echo x >"$T/drive/$today-0601.tar"; run
 check "a day whose dump is on Drive is skipped" "$? $(dumps)" "0 0"
