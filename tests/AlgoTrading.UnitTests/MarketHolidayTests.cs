@@ -251,6 +251,40 @@ public class MarketHolidayTests
         Assert.False(service.IsMarketOpen(Ist(2026, 11, 8, 15, 30), "MCX", "FO"));
     }
 
+    [Fact]
+    public async Task The_shipped_calendar_holds_the_2027_holidays_of_each_exchange()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "src", "AlgoTrading.Api", "SeedData", "market_calendar.json")))
+            dir = dir.Parent;
+
+        var (calendar, db) = BuildCalendar();
+        var seeder = new ReferenceDataSeeder(db, new Env(Path.Combine(dir!.FullName, "src", "AlgoTrading.Api")), NullLogger<ReferenceDataSeeder>.Instance);
+        await seeder.SeedMarketCalendarAsync(CancellationToken.None);
+        await calendar.RefreshAsync();
+        var service = new MarketSessionService(calendar);
+
+        // NSE/CMTR/78111, BSE 20261222-8 and MCX/TRD/719/2026 (22 Dec 2026):
+        // ten weekday holidays on NSE and BSE, eleven on MCX (New Year evening).
+        Assert.Equal(10, db.MarketHolidays.Count(h => h.Exchange == "NSE" && h.Date.Year == 2027));
+        Assert.Equal(10, db.MarketHolidays.Count(h => h.Exchange == "BSE" && h.Date.Year == 2027));
+        Assert.Equal(11, db.MarketHolidays.Count(h => h.Exchange == "MCX" && h.Date.Year == 2027));
+
+        foreach (var exchange in new[] { "NSE", "BSE" })
+        {
+            Assert.False(service.GetSessionInfo(Ist(2027, 3, 22, 10, 0), exchange, "FO").IsTradingDay);   // Holi
+            Assert.False(service.GetSessionInfo(Ist(2027, 10, 29, 10, 0), exchange, "FO").IsTradingDay);  // Diwali Laxmi Pujan
+            Assert.True(service.IsMarketOpen(Ist(2027, 3, 23, 10, 0), exchange, "FO"));
+        }
+
+        // MCX closes only the morning on most holidays and only the evening on 1 Jan.
+        Assert.False(service.IsMarketOpen(Ist(2027, 3, 10, 10, 0), "MCX", "FO"));
+        Assert.True(service.IsMarketOpen(Ist(2027, 3, 10, 18, 0), "MCX", "FO"));
+        Assert.True(service.IsMarketOpen(Ist(2027, 1, 1, 10, 0), "MCX", "FO"));
+        Assert.False(service.IsMarketOpen(Ist(2027, 1, 1, 18, 0), "MCX", "FO"));
+        Assert.False(service.IsMarketOpen(Ist(2027, 3, 26, 18, 0), "MCX", "FO"));             // Good Friday, full day
+    }
+
     private static (MarketCalendar Calendar, TradingDbContext Db) BuildCalendar()
     {
         var name = $"calendar-{Guid.NewGuid():N}";
