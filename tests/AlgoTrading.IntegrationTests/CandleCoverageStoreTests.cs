@@ -148,4 +148,72 @@ public sealed class CandleCoverageStoreTests
         public DateTime LastUtc { get; set; }
         public long BarCount { get; set; }
     }
+
+    /// <summary>
+    /// The Backtest page's option coverage on a real PostgreSQL: read from the counted
+    /// inventory once a full count has finished, from the candles before that, and the
+    /// same answer either way.
+    /// </summary>
+    [PostgresFact]
+    public async Task Backtest_option_coverage_from_the_inventory_matches_the_candles()
+    {
+        var admin = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable(PostgresTheoryAttribute.Variable)) { Database = "postgres", Pooling = false };
+        var name = $"option_coverage_test_{Guid.NewGuid():N}";
+        async Task Execute(string sql)
+        {
+            await using var connection = new NpgsqlConnection(admin.ConnectionString);
+            await connection.OpenAsync();
+            await using var command = new NpgsqlCommand(sql, connection);
+            await command.ExecuteNonQueryAsync();
+        }
+
+        await Execute($"CREATE DATABASE \"{name}\"");
+        try
+        {
+            var connection = new NpgsqlConnectionStringBuilder(admin.ConnectionString) { Database = name }.ConnectionString;
+            await using var db = new TradingDbContext(new DbContextOptionsBuilder<TradingDbContext>().UseNpgsql(connection).Options);
+            await db.Database.EnsureCreatedAsync();
+
+            db.Instruments.Add(new AlgoTrading.Domain.Entities.Instrument { Symbol = "NSE:NIFTY26DEC26000CE", Exchange = "NSE", InstrumentType = "OPTIDX", Underlying = "NIFTY", OptionType = "CE", ExpiryDate = new DateOnly(2026, 12, 29) });
+            db.Instruments.Add(new AlgoTrading.Domain.Entities.Instrument { Symbol = "NSE:NIFTY27JAN26000PE", Exchange = "NSE", InstrumentType = "OPTIDX", Underlying = "NIFTY", OptionType = "PE", ExpiryDate = new DateOnly(2027, 1, 26) });
+            db.Instruments.Add(new AlgoTrading.Domain.Entities.Instrument { Symbol = "NSE:BANKNIFTY26DEC55000CE", Exchange = "NSE", InstrumentType = "OPTIDX", Underlying = "BANKNIFTY", OptionType = "CE", ExpiryDate = new DateOnly(2026, 12, 29) });
+            await db.SaveChangesAsync();
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO candles ("Symbol", "Resolution", "TimeStampUtc", "Open", "High", "Low", "Close", "Volume", "SourceKey")
+                SELECT s.symbol, r.resolution, s.start + (n * r.minutes) * interval '1 minute', 100, 101, 99, 100.5, n, 'test'
+                FROM (VALUES ('NSE:NIFTY26DEC26000CE', timestamptz '2026-12-14 03:45+00'),
+                             ('NSE:NIFTY27JAN26000PE', timestamptz '2026-12-15 04:00+00'),
+                             ('NSE:BANKNIFTY26DEC55000CE', timestamptz '2026-12-01 03:45+00')) s(symbol, start)
+                CROSS JOIN (VALUES ('1', 1), ('5', 5)) r(resolution, minutes)
+                CROSS JOIN generate_series(0, 9) n
+                """);
+
+            var fromCandles = await BacktestDataService.ReadOptionCoverageAsync(db, "NIFTY", default);
+
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO candle_coverage ("Symbol", "Resolution", "FirstUtc", "LastUtc", "BarCount", "CountedUtc")
+                SELECT "Symbol", "Resolution", min("TimeStampUtc"), max("TimeStampUtc"), count(*), now() FROM candles GROUP BY 1, 2
+                """);
+            await new CandleCoverageStore(db).SaveStateAsync(new CandleCoverageState { LastPassStartedUtc = MondayNoon, LastPassCompletedUtc = MondayNoon.AddMinutes(3) }, default);
+            // A candle the inventory has not counted yet: the inventory, not the candles, is read now.
+            await db.Database.ExecuteSqlRawAsync("""
+                INSERT INTO candles ("Symbol", "Resolution", "TimeStampUtc", "Open", "High", "Low", "Close", "Volume", "SourceKey")
+                VALUES ('NSE:NIFTY27JAN26000PE', '1', timestamptz '2026-12-16 09:59+00', 100, 101, 99, 100.5, 1, 'test')
+                """);
+
+            var fromInventory = await BacktestDataService.ReadOptionCoverageAsync(db, "NIFTY", default);
+
+            Assert.Equal(2, fromCandles.Symbols);
+            Assert.Equal(new DateTime(2026, 12, 14, 3, 45, 0, DateTimeKind.Utc), fromCandles.FirstUtc);
+            Assert.Equal(new DateTime(2026, 12, 15, 4, 45, 0, DateTimeKind.Utc), fromCandles.LastUtc);
+            Assert.Equal(["2026-12-29", "2027-01-26"], fromCandles.Expiries);
+            Assert.Equal((fromCandles.Symbols, fromCandles.FirstUtc, fromCandles.LastUtc), (fromInventory.Symbols, fromInventory.FirstUtc, fromInventory.LastUtc));
+            Assert.Equal(fromCandles.Expiries, fromInventory.Expiries);
+        }
+        finally
+        {
+            NpgsqlConnection.ClearAllPools();
+            await Execute($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
+        }
+    }
 }

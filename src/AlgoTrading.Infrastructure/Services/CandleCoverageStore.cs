@@ -24,10 +24,19 @@ public sealed class CandleCoverageStore(TradingDbContext db)
     /// </summary>
     public static async Task<List<CandleCoverage>?> ReadAsync(TradingDbContext db, CancellationToken cancellationToken)
     {
+        if (!await IsReadyAsync(db, cancellationToken)) return null;
+        return await db.CandleCoverage.AsNoTracking().ToListAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Whether candle_coverage can be read as the whole inventory: a full count has
+    /// finished. Before that, a pair not counted yet would read as a pair with no candles.
+    /// </summary>
+    public static async Task<bool> IsReadyAsync(TradingDbContext db, CancellationToken cancellationToken)
+    {
         var setting = await db.SystemSettings.AsNoTracking()
             .FirstOrDefaultAsync(s => s.Key == CandleCoverageState.SettingKey, cancellationToken);
-        if (!CandleCoverageState.Read(setting?.Value).Ready) return null;
-        return await db.CandleCoverage.AsNoTracking().ToListAsync(cancellationToken);
+        return CandleCoverageState.Read(setting?.Value).Ready;
     }
 
     public async Task<CandleCoverageState> LoadStateAsync(CancellationToken cancellationToken)

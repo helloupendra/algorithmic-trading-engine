@@ -286,6 +286,55 @@ public class CandleCoverageTests
         Assert.Contains("counted for the first time", JsonSerializer.Serialize(result.Value));
     }
 
+    [Fact]
+    public async Task Backtest_option_coverage_reads_the_counted_inventory_not_the_candles()
+    {
+        var db = Db();
+        AddOptionInstruments(db);
+        db.CandleCoverage.Add(new CandleCoverage { Symbol = "NSE:NIFTY26DEC26000CE", Resolution = "1", FirstUtc = Ist(Mon14Dec, 9, 15), LastUtc = Ist(Tue15Dec, 15, 29), BarCount = 750, CountedUtc = Ist(Tue15Dec, 23, 0) });
+        db.CandleCoverage.Add(new CandleCoverage { Symbol = "NSE:NIFTY26DEC26000CE", Resolution = "5", FirstUtc = Ist(Mon14Dec.AddDays(-3), 9, 15), LastUtc = Ist(Tue15Dec, 15, 25), BarCount = 300, CountedUtc = Ist(Tue15Dec, 23, 0) });
+        db.CandleCoverage.Add(new CandleCoverage { Symbol = "NSE:NIFTY27JAN26000PE", Resolution = "1", FirstUtc = Ist(Mon14Dec, 10, 0), LastUtc = Ist(Tue15Dec, 15, 29), BarCount = 700, CountedUtc = Ist(Tue15Dec, 23, 0) });
+        db.CandleCoverage.Add(new CandleCoverage { Symbol = "NSE:BANKNIFTY26DEC55000CE", Resolution = "1", FirstUtc = Ist(Mon14Dec.AddDays(-30), 9, 15), LastUtc = Ist(Tue15Dec.AddDays(1), 15, 29), BarCount = 9, CountedUtc = Ist(Tue15Dec, 23, 0) });
+        db.CandleCoverage.Add(new CandleCoverage { Symbol = "NSE:NIFTY26DECFUT", Resolution = "1", FirstUtc = Ist(Mon14Dec.AddDays(-30), 9, 15), LastUtc = Ist(Tue15Dec.AddDays(1), 15, 29), BarCount = 9, CountedUtc = Ist(Tue15Dec, 23, 0) });
+        await db.SaveChangesAsync();
+        await new CandleCoverageStore(db).SaveStateAsync(new CandleCoverageState { LastPassStartedUtc = Ist(Tue15Dec, 2, 30), LastPassCompletedUtc = Ist(Tue15Dec, 2, 33) }, CancellationToken.None);
+
+        var coverage = await BacktestDataService.ReadOptionCoverageAsync(db, "NIFTY", CancellationToken.None);
+
+        Assert.Equal(2, coverage.Symbols);
+        Assert.Equal(Ist(Mon14Dec.AddDays(-3), 9, 15), coverage.FirstUtc);
+        Assert.Equal(Ist(Tue15Dec, 15, 29), coverage.LastUtc);
+        Assert.Equal(["2026-12-29", "2027-01-26"], coverage.Expiries);
+    }
+
+    [Fact]
+    public async Task Backtest_option_coverage_reads_the_candles_until_the_first_full_count()
+    {
+        var db = Db();
+        AddOptionInstruments(db);
+        AddCandles(db, "NSE:NIFTY26DEC26000CE", "1", Ist(Mon14Dec, 9, 15), 3);
+        // A pair the unfinished first count has reached: not the whole inventory yet.
+        db.CandleCoverage.Add(new CandleCoverage { Symbol = "NSE:NIFTY27JAN26000PE", Resolution = "1", FirstUtc = Ist(Mon14Dec, 10, 0), LastUtc = Ist(Tue15Dec, 15, 29), BarCount = 700, CountedUtc = Ist(Tue15Dec, 23, 0) });
+        await db.SaveChangesAsync();
+        await new CandleCoverageStore(db).SaveStateAsync(new CandleCoverageState { PassStartedUtc = Ist(Tue15Dec, 2, 30), ScannedThroughId = 1 }, CancellationToken.None);
+
+        var coverage = await BacktestDataService.ReadOptionCoverageAsync(db, "NIFTY", CancellationToken.None);
+
+        Assert.Equal(1, coverage.Symbols);
+        Assert.Equal(Ist(Mon14Dec, 9, 15), coverage.FirstUtc);
+        Assert.Equal(Ist(Mon14Dec, 9, 17), coverage.LastUtc);
+        Assert.Equal(["2026-12-29"], coverage.Expiries);
+    }
+
+    private static void AddOptionInstruments(TradingDbContext db)
+    {
+        db.Instruments.Add(new Instrument { Symbol = "NSE:NIFTY26DEC26000CE", Exchange = "NSE", InstrumentType = "OPTIDX", Underlying = "NIFTY", OptionType = "CE", ExpiryDate = new DateOnly(2026, 12, 29) });
+        db.Instruments.Add(new Instrument { Symbol = "NSE:NIFTY27JAN26000PE", Exchange = "NSE", InstrumentType = "OPTIDX", Underlying = "NIFTY", OptionType = "PE", ExpiryDate = new DateOnly(2027, 1, 26) });
+        db.Instruments.Add(new Instrument { Symbol = "NSE:BANKNIFTY26DEC55000CE", Exchange = "NSE", InstrumentType = "OPTIDX", Underlying = "BANKNIFTY", OptionType = "CE", ExpiryDate = new DateOnly(2026, 12, 29) });
+        db.Instruments.Add(new Instrument { Symbol = "NSE:NIFTY26DECFUT", Exchange = "NSE", InstrumentType = "FUTIDX", Underlying = "NIFTY", ExpiryDate = new DateOnly(2026, 12, 29) });
+        db.SaveChanges();
+    }
+
     // ------------------------------------------------------------------
 
     private static TradingDbContext Db() =>

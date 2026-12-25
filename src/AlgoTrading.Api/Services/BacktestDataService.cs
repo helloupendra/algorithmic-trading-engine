@@ -205,21 +205,42 @@ public sealed class BacktestDataService
         };
     }
 
-    private async Task<BacktestOptionCoverage> GetOptionCoverageAsync(string underlying, CancellationToken cancellationToken)
+    private Task<BacktestOptionCoverage> GetOptionCoverageAsync(string underlying, CancellationToken cancellationToken) =>
+        ReadOptionCoverageAsync(_dbContext, underlying, cancellationToken);
+
+    /// <summary>
+    /// The stored CE/PE candles of an underlying's contracts: how many contracts,
+    /// their first and last candle, and their expiries.
+    /// </summary>
+    /// <remarks>
+    /// Read from candle_coverage, the counted inventory (a contract whose candles
+    /// changed is recounted within a minute or two, every contract every night). Until
+    /// 25 Dec 2026 this was a GROUP BY over every option candle of the underlying on
+    /// each request, which passed the 30-second command timeout with the desk idle and
+    /// answered the Backtest page 500: the fault of incident #623, which moved the
+    /// market-data coverage to the inventory on 12 Dec. Before the first full count has
+    /// finished, when a contract not counted yet would read as one with no candles, the
+    /// candles are read as before.
+    /// </remarks>
+    public static async Task<BacktestOptionCoverage> ReadOptionCoverageAsync(
+        TradingDbContext db, string underlying, CancellationToken cancellationToken)
     {
-        var rows = await (
-                from c in _dbContext.Candles.AsNoTracking()
-                join i in _dbContext.Instruments.AsNoTracking() on c.Symbol equals i.Symbol
-                where i.Underlying == underlying && (i.OptionType == "CE" || i.OptionType == "PE")
-                group c by new { c.Symbol, i.ExpiryDate } into g
-                select new
-                {
-                    g.Key.Symbol,
-                    g.Key.ExpiryDate,
-                    First = g.Min(x => x.TimeStampUtc),
-                    Last = g.Max(x => x.TimeStampUtc)
-                })
-            .ToListAsync(cancellationToken);
+        var options = db.Instruments.AsNoTracking()
+            .Where(i => i.Underlying == underlying && (i.OptionType == "CE" || i.OptionType == "PE"));
+
+        var rows = await CandleCoverageStore.IsReadyAsync(db, cancellationToken)
+            ? await (
+                    from c in db.CandleCoverage.AsNoTracking()
+                    join i in options on c.Symbol equals i.Symbol
+                    group c by new { c.Symbol, i.ExpiryDate } into g
+                    select new OptionCoverageRow(g.Key.Symbol, g.Key.ExpiryDate, g.Min(x => x.FirstUtc), g.Max(x => x.LastUtc)))
+                .ToListAsync(cancellationToken)
+            : await (
+                    from c in db.Candles.AsNoTracking()
+                    join i in options on c.Symbol equals i.Symbol
+                    group c by new { c.Symbol, i.ExpiryDate } into g
+                    select new OptionCoverageRow(g.Key.Symbol, g.Key.ExpiryDate, g.Min(x => x.TimeStampUtc), g.Max(x => x.TimeStampUtc)))
+                .ToListAsync(cancellationToken);
 
         if (rows.Count == 0) return new BacktestOptionCoverage();
 
@@ -237,6 +258,8 @@ public sealed class BacktestDataService
                 .ToList()
         };
     }
+
+    private sealed record OptionCoverageRow(string Symbol, DateOnly? ExpiryDate, DateTime First, DateTime Last);
 
     public async Task<bool> IsBrokerLinkedAsync(CancellationToken cancellationToken)
     {
