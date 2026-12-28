@@ -9,6 +9,7 @@
 @import './story.css';
 @import './screens.css';
 @import './proof.css';
+@import './team.css';
 
 /* Geist, self-hosted (SIL OFL, public/fonts/Geist-OFL.txt): the API's CSP
    allows fonts from 'self' only. latin-ext carries the rupee sign. */

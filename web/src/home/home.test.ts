@@ -57,6 +57,13 @@ describe('the structured data of "/"', () => {
   const graph = (JSON.parse(json) as { '@graph': Record<string, unknown>[] })['@graph']
   const byType = (t: string) => graph.find((n) => n['@type'] === t)
 
+  it('names the founder of the organisation, as the Team section does', () => {
+    const person = byType('Person')
+    expect(byType('Organization')?.founder).toEqual({ '@id': person?.['@id'] })
+    expect(person?.name).toBe('Upendra Singh Chauhan')
+    expect(person?.jobTitle).toMatch(/founder/i)
+  })
+
   it('describes the software and its source, with the GitHub repository', () => {
     expect(byType('SoftwareSourceCode')?.codeRepository).toBe('https://github.com/helloupendra/algorithmic-trading-engine')
     expect(byType('SoftwareApplication')?.name).toBe('OpenFNO')
@@ -90,6 +97,14 @@ describe('the words of "/"', () => {
   it('shows the run that lost, with the ledger’s own figure', () => {
     expect(text).toContain('−₹1,05,391')
     expect(text).toMatch(/lost money/)
+  })
+
+  it('lists its founder in a Team section the menu and the footer lead to', () => {
+    const team = /<section[^>]+id="team"[\s\S]*?<\/section>/.exec(html)?.[0] ?? ''
+    expect(team).toContain('Upendra Singh Chauhan')
+    expect(team).toMatch(/Founder/)
+    expect(team).toContain('href="https://www.linkedin.com/in/upendrasingh12/"')
+    expect(html.match(/href="#team"/g)).toHaveLength(2)
   })
 
   it('links to the sign-in, the docs, the source and its licence', () => {
