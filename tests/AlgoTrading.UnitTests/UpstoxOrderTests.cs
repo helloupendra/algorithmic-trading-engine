@@ -6,7 +6,9 @@ using System.Text.Json;
 using AlgoTrading.Api.Services.LiveTrading;
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Domain.Entities;
+using AlgoTrading.Infrastructure.Providers;
 using AlgoTrading.Infrastructure.Providers.Upstox;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using static AlgoTrading.UnitTests.PortfolioTestKit;
@@ -43,6 +45,46 @@ public class UpstoxOrderTests
         Assert.Equal(65, weekly.LotSize);
         Assert.Equal(1755, weekly.FreezeQuantity);
         Assert.True(weekly.Weekly);
+    }
+
+    /// <summary>
+    /// Upstox's file server refuses a request with no User-Agent (HTTP 403), and
+    /// .NET sends none by itself: found on the desk on 29 Dec 2026, where no
+    /// contract could be looked up. Built through the real registration.
+    /// </summary>
+    [Fact]
+    public async Task The_registered_client_names_itself_so_upstox_does_not_refuse_the_list()
+    {
+        string nse = "[" + Option("NSE_FO|1001", "NIFTY", 22, 26000, "CE", weekly: true) + "]";
+        var server = new RefusesTheNameless(Gz(nse), Gz("[]"));
+        var services = new ServiceCollection().AddLogging();
+        services.AddUpstoxProvider(new ConfigurationBuilder().Build(), new ProviderCatalogSeed(), new ProviderCredentialFallbacks());
+        services.AddHttpClient(UpstoxInstruments.HttpClientName).ConfigurePrimaryHttpMessageHandler(() => server);
+        using var provider = services.BuildServiceProvider();
+
+        var found = await provider.GetRequiredService<UpstoxInstruments>().ResolveAsync("NSE:NIFTY26D2226000CE", default);
+
+        Assert.Equal("NSE_FO|1001", found?.InstrumentKey);
+        Assert.Equal(2, server.Names.Count); // NSE's list and BSE's
+        Assert.All(server.Names, name => Assert.Equal(UpstoxInstruments.UserAgent, name));
+    }
+
+    /// <summary>assets.upstox.com as it answers: HTTP 403 without a User-Agent, else the list asked for.</summary>
+    private sealed class RefusesTheNameless(byte[] nse, byte[] bse) : HttpMessageHandler
+    {
+        public readonly List<string> Names = [];
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            string name = request.Headers.UserAgent.ToString();
+            Names.Add(name);
+            return Task.FromResult(name.Length == 0
+                ? new HttpResponseMessage(HttpStatusCode.Forbidden)
+                : new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(request.RequestUri!.AbsolutePath.Contains("BSE") ? bse : nse),
+                });
+        }
     }
 
     [Theory]

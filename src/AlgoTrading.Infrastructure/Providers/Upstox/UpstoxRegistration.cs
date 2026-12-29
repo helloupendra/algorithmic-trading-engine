@@ -60,7 +60,11 @@ public static class UpstoxRegistration
 
         // Orders: the day's instrument list (public files, kept in memory for
         // the day), the per-day count, and the client every order goes through.
-        services.AddHttpClient(UpstoxInstruments.HttpClientName, client => client.Timeout = TimeSpan.FromMinutes(2));
+        services.AddHttpClient(UpstoxInstruments.HttpClientName, client =>
+        {
+            client.Timeout = TimeSpan.FromMinutes(2);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd(UpstoxInstruments.UserAgent);
+        });
         services.AddSingleton<UpstoxInstruments>();
         services.AddSingleton<UpstoxOrderCounter>();
         services.AddScoped<UpstoxOrderClient>();

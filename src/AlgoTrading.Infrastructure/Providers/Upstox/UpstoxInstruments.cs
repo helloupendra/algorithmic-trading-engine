@@ -43,6 +43,12 @@ public sealed class UpstoxInstruments
     /// <summary>The HTTP client for the lists: public files, no token, so plain.</summary>
     public const string HttpClientName = "upstox-instruments";
 
+    /// <summary>
+    /// The name every request for the lists carries. assets.upstox.com answers
+    /// HTTP 403 to a request with no User-Agent, and .NET sends none by itself.
+    /// </summary>
+    public const string UserAgent = "trading-desk/1.0";
+
     /// <summary>The underlyings whose options are kept.</summary>
     public static readonly IReadOnlySet<string> IndexUnderlyings =
         new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "SENSEX", "BANKEX" };

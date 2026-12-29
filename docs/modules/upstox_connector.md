@@ -231,7 +231,8 @@ the index options, and reads them again after 06:30 IST the next day (Upstox
 rebuilds the files about 06:00). A weekly desk symbol
 (`NSE:NIFTY26D2226000CE`) must match an expiry exactly. A monthly one
 (`NSE:NIFTY26DEC26000CE`) takes the last expiry in its month. A `BSE:` symbol
-looks in `BSE_FO`.
+looks in `BSE_FO`. The files' server answers HTTP 403 to a request that carries
+no `User-Agent`, so the desk sends one (`UpstoxInstruments.UserAgent`).
 
 **Settings** (`Upstox:Orders` in `appsettings`, or the server's `.env`):
 
