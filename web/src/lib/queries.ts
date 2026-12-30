@@ -1938,10 +1938,11 @@ export function useDhanAutoSignIn(enabled = true) {
  * (lib/footprint.ts, footprintPollMs). The bars stay on screen while another
  * session, bar size or row loads.
  */
-export function useFootprint(query: import('./footprint').FootprintQuery) {
+export function useFootprint(query: import('./footprint').FootprintQuery, enabled = true) {
   return useQuery({
     queryKey: ['dhan', 'footprint', query.date, query.barMinutes, query.step, query.securityId],
     queryFn: () => api.get<import('./footprint').Footprint>(footprintPath(query)),
+    enabled,
     placeholderData: keepPreviousData,
     refetchInterval: (q) => footprintPollMs(q.state.data, Date.now()),
   })

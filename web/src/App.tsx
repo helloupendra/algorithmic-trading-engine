@@ -20,6 +20,7 @@ const WatchlistPage = lazy(() => import('./pages/trader/WatchlistPage').then((m)
 const ChartPage = lazy(() => import('./pages/markets/chart/ChartPage').then((m) => ({ default: m.ChartPage })))
 const FootprintPage = lazy(() => import('./pages/markets/footprint/FootprintPage').then((m) => ({ default: m.FootprintPage })))
 const FlowChartPage = lazy(() => import('./pages/markets/flow/FlowChartPage').then((m) => ({ default: m.FlowChartPage })))
+const MarketSidePage = lazy(() => import('./pages/markets/side/MarketSidePage').then((m) => ({ default: m.MarketSidePage })))
 const VolumeProfilePage = lazy(() => import('./pages/markets/volume-profile/VolumeProfilePage').then((m) => ({ default: m.VolumeProfilePage })))
 const WorkspacePage = lazy(() => import('./pages/markets/workspace/WorkspacePage').then((m) => ({ default: m.WorkspacePage })))
 const PositionsPage = lazy(() => import('./pages/trade/PositionsPage').then((m) => ({ default: m.PositionsPage })))
@@ -241,6 +242,8 @@ export default function App() {
                     {/* NIFTY candle by candle with the chain and the future under each, and a sample score; its API is admin-only while the score is untested. */}
                     <Route path="/markets/flow" element={<FlowChartPage />} />
                     <Route path="/markets/volume-profile" element={<VolumeProfilePage />} />
+                    {/* Which side is ahead, the scene and that side's strike, from the footprint, the volume profile and the chain; it reads their admin-only endpoints. */}
+                    <Route path="/markets/side" element={<MarketSidePage />} />
                     {/* One chart with every indicator we have, and a strategy's buys, exits and scenes; it reads the admin-only flow and volume-profile endpoints. */}
                     <Route path="/markets/workspace" element={<WorkspacePage />} />
 

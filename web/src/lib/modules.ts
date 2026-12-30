@@ -175,6 +175,21 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         pages: [{ label: 'Chart', to: '/markets/chart', keywords: ['candles', 'smc', 'smart money', 'structure', 'bos', 'choch'] }],
       },
       {
+        // Who is ahead, buyers or sellers, the scene in words and that side's
+        // strike, joined from the pages below. Admin-only, as their APIs are.
+        key: 'side',
+        label: 'Market side',
+        home: '/markets/side',
+        requires: 'admin',
+        pages: [
+          {
+            label: 'Market side',
+            to: '/markets/side',
+            keywords: ['buyers', 'sellers', 'strong', 'direction', 'up', 'down', 'scene', 'strike', 'ce', 'pe', 'choppy', 'nifty'],
+          },
+        ],
+      },
+      {
         // The NIFTY near-month future's traded volume at each price, split by
         // the side that started it, from the trades recorder. Its API is admin-only.
         key: 'footprint',
