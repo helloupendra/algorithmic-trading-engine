@@ -103,10 +103,18 @@ Google Drive, outside AWS, refreshed every morning by `archive-to-drive.sh`:
 
 | What | On Drive | Kept |
 |---|---|---|
-| The database: every table but the raw ticks, with the data-protection keys (`backup-db-to-drive.sh`). Since 2 Dec 2026 the option chain in it starts at the first day the archive below does not hold (`migrate-db.sh dump --leave-archived`), so the dump is about 2.3 GB smaller; the 200-level depth (`dhan_depth200_updates`), the US listings' minute bars (`dhan_global_bars`) and the NIFTY future's trades for the footprint (`dhan_trade_packets`) are left to the archive the same way | `openfno-new:OpenFNO/database/algotrading-<stamp>.tar` | newest 30 |
+| The database: every table but the raw ticks, with the data-protection keys (`backup-db-to-drive.sh`). Since 2 Dec 2026 the option chain in it starts at the first day the archive below does not hold (`migrate-db.sh dump --leave-archived`), so the dump is about 2.3 GB smaller; the 200-level depth (`dhan_depth200_updates`), the US listings' minute bars (`dhan_global_bars`) and the NIFTY future's trades for the footprint (`dhan_trade_packets`) are left to the archive the same way | `openfno-new:OpenFNO/database/algotrading-<stamp>.tar.enc` | newest 30 |
 | Raw ticks, chain snapshots, live bars, the runs' P&L minutes, the 200-level depth and the US minute bars, one folder per day (`archive_to_drive.py`) | `ARCHIVE_REMOTE/YYYY/MM/DD/` | all |
 | `.env`, `appsettings.Local.json`, `rclone.conf`, the tunnel token, the systemd units, the crontab, the pager, the broker's `.env` and database — encrypted (`backup-config-to-drive.sh`) | `openfno-new:OpenFNO/config/config-<stamp>.tar.enc` | newest 30 |
 | Code | GitHub: `algorithmic-trading-engine`, `openfno-broker` | — |
+
+The database dump is encrypted since 31 Dec 2026 and opens only with the backup key
+(`scripts/lib/backup-crypt.sh`): on the server in `~/.config/openfno/db-backup.key`, on
+the Mac in `~/OpenFNO-server-backup/db-backup.key` (both mode 600), and in a password
+manager. It is not in the config bundle and never on Drive. Put it at the same path on
+the new server before the restore. `scripts/check-db-backup.sh` checks Drive every
+morning at 08:40; `scripts/aws/restore-check.sh` restores the newest dump into a
+throw-away database beside the live one.
 
 The config bundle opens only with `CONFIG_BACKUP_KEY`. Keep that key off the
 server: on the Mac in `~/OpenFNO-server-backup/config-backup.key` (mode 600) and
@@ -116,7 +124,7 @@ in a password manager.
 # on the Mac: the newest bundle and dump, and open the bundle
 rclone lsf openfno-new:OpenFNO/config | sort | tail -1      # → config-<stamp>.tar.enc
 rclone copy openfno-new:OpenFNO/config/config-<stamp>.tar.enc .
-rclone copy openfno-new:OpenFNO/database/algotrading-<stamp>.tar .   # 5 GB
+rclone copy openfno-new:OpenFNO/database/algotrading-<stamp>.tar.enc .   # 8.5 GB
 openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 \
   -in config-<stamp>.tar.enc -out config.tar -pass file:"$HOME/OpenFNO-server-backup/config-backup.key"
 tar -xf config.tar && cat config/MANIFEST.txt

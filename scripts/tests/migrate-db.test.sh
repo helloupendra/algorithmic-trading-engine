@@ -160,6 +160,19 @@ rm -f "$WORK"/repo/algotrading-*.tar
 mkdir "$WORK/oldstyle" && cp "$WORK/unpacked/algotrading.dump" "$WORK/oldstyle/"
 ( cd "$WORK/oldstyle" && tar -cf "$WORK/old.tar" . )
 
+echo "restore opens a daily backup (.tar.enc) with the backup key"
+KEYFILE="$WORK/home/.config/openfno/db-backup.key"
+mkdir -p "$(dirname "$KEYFILE")"; echo "test-key-0123456789-0123456789-0123456789" >"$KEYFILE"; chmod 600 "$KEYFILE"
+openssl enc -aes-256-cbc -pbkdf2 -iter 200000 -md sha256 -salt -in "$WORK/good.tar" -out "$WORK/good.tar.enc" -pass "file:$KEYFILE"
+fresh; out="$(script restore "$WORK/good.tar.enc")"
+check "it loads like the plain one" "$(says "$out" '^rc=0' && called pg_restore && called 'copy-in COPY public."mf_nav"'; echo $?)"
+echo "another-key-0123456789-0123456789-0123456789" >"$KEYFILE"
+fresh; out="$(script restore "$WORK/good.tar.enc")"
+check "another key: refused before anything is stopped" "$(says "$out" '^rc=1' && says "$out" 'cannot open' && ! called 'systemctl stop' && ! called TRUNCATE && ! called pg_restore; echo $?)"
+rm -f "$KEYFILE"
+fresh; out="$(script restore "$WORK/good.tar.enc")"
+check "no key: refused, naming where it should be" "$(says "$out" '^rc=1' && says "$out" 'there is no backup key at' && ! called 'systemctl stop' && ! called TRUNCATE; echo $?)"
+
 echo "restore refuses a database with data"
 HOLDING=$'app_user  6\ncandles  1001'
 fresh; out="$(FAKE_HOLDING="$HOLDING" script restore "$WORK/good.tar")"

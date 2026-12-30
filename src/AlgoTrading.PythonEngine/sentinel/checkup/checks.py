@@ -1162,6 +1162,39 @@ def archive(inp: Inputs) -> list[Item]:
                  f"Ran {when}: {_n(files, 'file')} copied and verified." + (" The next run is at 06:00." if early else ""))]
 
 
+DB_BACKUP_CHECK_AT = time(8, 40)         # the server's crontab: 40 8 * * * scripts/check-db-backup.sh
+
+
+def db_backup(inp: Inputs) -> list[Item]:
+    """What scripts/check-db-backup.sh found on Drive this morning: the backup itself, not its log."""
+    title = "Database backup"
+    found = None
+    for folder in inp.ctx.desk_state_dirs():
+        try:
+            found = json.loads((folder / "db-backup-check.json").read_text(encoding="utf-8"))
+            break
+        except (OSError, ValueError):
+            continue
+    if not isinstance(found, dict):
+        raise Unavailable("the backup has not been checked on this machine")
+    try:
+        checked = datetime.fromisoformat(str(found.get("checkedAt")).replace("Z", "+00:00")).astimezone(inp.ist.tzinfo)
+    except ValueError:
+        raise Unavailable("the backup check's answer cannot be read") from None
+    fix = ("On the server: ./scripts/backup-db-to-drive.sh, then ./scripts/check-db-backup.sh. An expired Drive sign-in "
+           "needs: rclone config reconnect openfno-new:")
+    when = f"{checked:%-d %b %H:%M}"
+    due = inp.ist.date() if inp.now >= inp.at_ist(DB_BACKUP_CHECK_AT) + ARCHIVE_GRACE else inp.ist.date() - timedelta(days=1)
+    if checked.date() < due:
+        return [Item("db-backup", DESK, title, State.FAIL, f"Not checked since {when}, so nobody knows whether it is there.",
+                     "The check runs from cron at 08:40: crontab -l on the server should list scripts/check-db-backup.sh.")]
+    if found.get("ok") is not True:
+        return [Item("db-backup", DESK, title, State.FAIL, f"{when}: {found.get('detail') or 'the check failed'}.", fix)]
+    size = float(found.get("bytes") or 0) / 1e9
+    return [Item("db-backup", DESK, title, State.OK,
+                 f"{found.get('file')} ({size:.1f} GB) is on Drive, encrypted, and opens with the key. Checked {when}.")]
+
+
 def _failover_settings(inp: Inputs) -> tuple[bool, bool]:
     """(Enabled, DryRun) as the API reads them: appsettings.json, then .Local.json, then the environment."""
     enabled, dry_run = True, True
@@ -1375,6 +1408,7 @@ CHECKS: dict[str, tuple[str, str, Check]] = {
     "desk-code": (DESK, "Desk supervisor", desk_code),
     "disk": (DESK, "Disk space", disk),
     "archive": (DESK, "Archive to Drive", archive),
+    "db-backup": (DESK, "Database backup", db_backup),
     "calendar-today": (CALENDAR, "Today's session", calendar_today),
     "calendar-week": (CALENDAR, "Holidays this week", calendar_week),
     "rule-changes": (CALENDAR, "Rule changes ahead", rule_changes),

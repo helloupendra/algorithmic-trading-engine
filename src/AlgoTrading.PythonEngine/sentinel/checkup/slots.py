@@ -42,7 +42,7 @@ class Slot:
 MORNING = Slot(
     "morning", "before the open", "Before the open", time(8, 55), time(12, 0), "trading",
     ("dhan-token", "dhan-plan", "option-contracts", "fyers-backup", "feeds", "plan", "forecasts-issued", "recorders",
-     "mutual-funds", "manual-books", "stale-runs", "orphaned-legs", "incidents", "deploy", "disk", "archive",
+     "mutual-funds", "manual-books", "stale-runs", "orphaned-legs", "incidents", "deploy", "disk", "archive", "db-backup",
      "calendar-today", "rule-changes"))
 
 CLOSE = Slot(
@@ -60,7 +60,7 @@ WEEKLY = Slot(
     "weekly", "for the week ahead", "Weekly review", time(18, 0), time(23, 0), "sunday",
     ("dhan-token", "dhan-plan", "option-contracts", "calendar-week", "recorders", "mutual-funds", "stale-runs",
      "orphaned-legs", "manual-books", "incidents", "incident-notes", "failover", "deploy", "desk-code", "disk",
-     "archive", "rule-changes"))
+     "archive", "db-backup", "rule-changes"))
 
 # Asked for from the console: everything that means something at any hour;
 # the time-bound checks (the plan, the forecasts) decide for themselves.
@@ -68,7 +68,7 @@ ON_REQUEST = Slot(
     "on-request", "right now", "On request", checks=(
         "dhan-token", "dhan-plan", "option-contracts", "fyers-backup", "feeds", "plan", "recorders", "mutual-funds",
         "manual-books", "stale-runs", "orphaned-legs", "incidents", "failover", "deploy", "desk-code", "disk",
-        "archive", "rule-changes"),
+        "archive", "db-backup", "rule-changes"),
     telegram=False)
 
 SCHEDULED = (MORNING, CLOSE, NIGHT, WEEKLY)

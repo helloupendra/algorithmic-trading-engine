@@ -31,6 +31,10 @@
 #          done, the rest stays loaded, it exits 4, and it prints the command to
 #          run once Drive can be reached.
 #
+#          A daily backup from Drive (<file.tar.enc>) is opened with the backup key
+#          (scripts/lib/backup-crypt.sh); a wrong or missing key stops the restore
+#          before anything is stopped or emptied.
+#
 #   ./scripts/aws/migrate-db.sh sync-ids
 #       -> moves every id counter past its table's highest id, and says which it
 #          moved. restore does this itself after loading; this is for a database
@@ -75,6 +79,7 @@
 # no PostgreSQL client is needed on either machine.
 
 set -euo pipefail
+LIB_DIR="$(cd "$(dirname "$0")/../lib" 2>/dev/null && pwd || true)"
 # REPO_ROOT may be given when the script runs from outside the checkout (the
 # first restore happens before the server's checkout carries this file).
 cd "${REPO_ROOT:-$(dirname "$0")/../..}"
@@ -214,7 +219,7 @@ restore_failed() {
 
 restore() {
   local tarfile="${1:-}" wipe_name=""
-  [ -f "$tarfile" ] || { echo "usage: $0 restore <algotrading-*.tar> [--wipe $DB_NAME]" >&2; exit 2; }
+  [ -f "$tarfile" ] || { echo "usage: $0 restore <algotrading-*.tar[.enc]> [--wipe $DB_NAME]" >&2; exit 2; }
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -222,14 +227,23 @@ restore() {
         wipe_name="${2:-}"
         [ -n "$wipe_name" ] || { echo "--wipe needs the database's name: --wipe $DB_NAME" >&2; exit 2; }
         shift 2 ;;
-      *) echo "unknown argument: $1" >&2; echo "usage: $0 restore <algotrading-*.tar> [--wipe $DB_NAME]" >&2; exit 2 ;;
+      *) echo "unknown argument: $1" >&2; echo "usage: $0 restore <algotrading-*.tar[.enc]> [--wipe $DB_NAME]" >&2; exit 2 ;;
     esac
   done
   . scripts/lib/desk-common.sh
   local work; work="$(mktemp -d)"
   # shellcheck disable=SC2064  # the path is known now, and this runs after the function's locals are gone
   trap "rm -rf '$work'" EXIT
-  tar -xf "$tarfile" -C "$work"
+  if [[ "$tarfile" == *.enc ]]; then
+    # shellcheck source=scripts/lib/backup-crypt.sh
+    . "$LIB_DIR/backup-crypt.sh"
+    local problem; problem="$(backup_key_problem)"
+    [ -z "$problem" ] || { echo "cannot open $tarfile: $problem. Nothing was stopped or changed." >&2; exit 1; }
+    backup_decrypt <"$tarfile" | tar -xf - -C "$work" \
+      || { echo "cannot open $tarfile with the key at $(backup_key_file). Nothing was stopped or changed." >&2; exit 1; }
+  else
+    tar -xf "$tarfile" -C "$work"
+  fi
   [ -f "$work/algotrading.dump" ] || { echo "no algotrading.dump inside $tarfile" >&2; exit 1; }
 
   # All of this before anything is stopped: a refused restore leaves a live desk

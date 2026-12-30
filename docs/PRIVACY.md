@@ -42,8 +42,8 @@ is sent and how to turn each feature off.
 ## Google user data
 
 The OpenFNO server uses one Google OAuth client ("openfno") for a single purpose: to back up the
-installation's own data, meaning full-database exports and the daily market-data archive, to the
-Google Drive of the site's operator.
+installation's own data, meaning full-database exports (encrypted before they leave the server) and
+the daily market-data archive, to the Google Drive of the site's operator.
 
 - **Permission:** `drive.file` only. The app can create files and read, update or delete only
   the files it created. It cannot see, open or change any other file in that Drive.
@@ -52,7 +52,7 @@ Google Drive of the site's operator.
 - **Sharing:** Google user data is not sold, not shared with third parties, not used for
   advertising and not used to train AI models. Nobody reads it except the operator restoring
   their own backup, or where the law requires it.
-- **Retention:** backups stay until the operator removes them. The server keeps the newest eight
+- **Retention:** backups stay until the operator removes them. The server keeps the newest thirty
   full-database backups and deletes older ones it created.
 - **Revoking access:** remove the app at
   [Google Account → Third-party apps](https://myaccount.google.com/permissions). Backups stop

@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import _bootstrap  # noqa: F401
 
@@ -666,6 +667,31 @@ class DeskTests(Base):
         self.assertEqual("Yesterday's archive failed.", self.one(checks.archive(self.inputs("night", now=ist(0, 15)))).detail)
         self.assertEqual("It has not run today; the last run was on 2026-09-27.",
                          self.one(checks.archive(self.inputs("on-request", now=ist(6, 45)))).detail)
+
+    def backup_check(self, **found):
+        state = self.repo / "state"
+        state.mkdir(exist_ok=True)
+        (state / "db-backup-check.json").write_text(json.dumps(
+            {"checkedAt": iso(ist(8, 40)), "ok": True, "file": "algotrading-20260928-0640.tar.enc", "bytes": 8.5e9,
+             "detail": "On Drive and opens with the key", **found}), encoding="utf-8")
+        inp = self.inputs("morning", now=found.pop("now", None) or ist(9, 20))
+        with mock.patch.object(type(inp.ctx), "desk_state_dirs", lambda _: [state]):
+            return self.one(checks.db_backup(inp))
+
+    def test_the_database_backup_is_what_the_check_found_on_drive(self):
+        item = self.backup_check()
+        self.assertIs(State.OK, item.state)
+        self.assertIn("algotrading-20260928-0640.tar.enc (8.5 GB) is on Drive, encrypted", item.detail)
+        item = self.backup_check(ok=False, detail="today's backup is not on Drive")
+        self.assertIs(State.FAIL, item.state)
+        self.assertIn("today's backup is not on Drive", item.detail)
+
+    def test_a_backup_nobody_checked_is_never_ok(self):
+        item = self.backup_check(checkedAt=iso(ist(8, 40, day=27)))
+        self.assertIs(State.FAIL, item.state)
+        self.assertIn("Not checked since 27 Sep 08:40", item.detail)
+        with self.assertRaises(checks.Unavailable):
+            checks.db_backup(self.inputs("morning"))
 
     def test_the_failover_reports_its_mode_and_what_it_would_have_done(self):
         api_dir = self.repo / "src" / "AlgoTrading.Api"
