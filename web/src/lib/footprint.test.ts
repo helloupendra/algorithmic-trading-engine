@@ -174,11 +174,15 @@ describe('when to ask again', () => {
     expect(footprintPollMs(footprint(), ist('15:48'))).toBe(false)
   })
 
-  it('never for a past day, a day off, a switched-off recorder or no answer', () => {
-    expect(footprintPollMs(footprint({ session: '2026-12-04', recorder: { tradingDay: null, legs: null } }), ist('11:00'))).toBe(false)
+  it('never for a past day that was picked, a day off or a switched-off recorder', () => {
+    expect(footprintPollMs(footprint({ session: '2026-12-04', recorder: { tradingDay: null, legs: null } }), ist('11:00'), '2026-12-04')).toBe(false)
     expect(footprintPollMs(footprint({ recorder: { tradingDay: false, legs: null } }), ist('11:00'))).toBe(false)
     expect(footprintPollMs(footprint({ recorder: { enabled: false } }), ist('11:00'))).toBe(false)
-    expect(footprintPollMs(undefined, ist('11:00'))).toBe(false)
+  })
+
+  it('asks again after a request that got no answer, and when the day it opened on is over', () => {
+    expect(footprintPollMs(undefined, ist('11:00'))).toBe(FOOTPRINT_WAIT_POLL_MS)
+    expect(footprintPollMs(footprint({ session: '2026-12-04', recorder: { tradingDay: null, legs: null } }), ist('08:00'))).toBe(FOOTPRINT_WAIT_POLL_MS)
   })
 })
 

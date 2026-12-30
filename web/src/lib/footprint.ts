@@ -237,11 +237,14 @@ export function gapBefore(bars: readonly FootprintBar[], i: number, barMinutes: 
 /**
  * How often to ask again: every few seconds while the recorder runs, every
  * half minute on a trading day before its last leg ends (so the first bars
- * appear on their own), and not at all for a past day.
+ * appear on their own), and not at all for a past day that was picked. A page
+ * left open on "today" overnight, or whose request failed, asks every half
+ * minute and so comes to the new day by itself.
  */
-export function footprintPollMs(data: Footprint | undefined, nowMs: number): number | false {
-  if (!data) return false
+export function footprintPollMs(data: Footprint | undefined, nowMs: number, asked: string | null = null): number | false {
+  if (!data) return FOOTPRINT_WAIT_POLL_MS
   if (data.recorder.recordingNow) return FOOTPRINT_LIVE_POLL_MS
+  if (asked == null && istDayOf(nowMs) !== data.session) return FOOTPRINT_WAIT_POLL_MS
   if (data.recorder.tradingDay !== true || !data.recorder.enabled || istDayOf(nowMs) !== data.session) return false
   const legs = data.recorder.legs ?? []
   if (legs.length === 0) return false

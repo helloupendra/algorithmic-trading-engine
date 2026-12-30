@@ -7,7 +7,7 @@
  * the minutes closed by the moment asked for) are bands on the chart and a table
  * under it. The chart has the page's full width, the day's figures are under
  * it, and "Full screen" gives it the whole window. Live while the market is open
- * (polled every 15 s). Facts only: no rule here has been tested.
+ * (polled every 5 s). Facts only: no rule here has been tested.
  */
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'

@@ -37,6 +37,31 @@ export function minutesOf(hm: string): number {
   return Number(hm.slice(0, 2)) * 60 + Number(hm.slice(3, 5))
 }
 
+/** How often a chart of today asks again while the market trades. */
+export const SESSION_LIVE_POLL_MS = 5_000
+
+/** How often it asks around the session: before the open, so the first candle appears on its own, and after the close. */
+export const SESSION_WAIT_POLL_MS = 30_000
+
+/** How often a page left open on "today" asks at night or on a day off, to move to the next day by itself. */
+export const SESSION_IDLE_POLL_MS = 5 * 60_000
+
+/**
+ * How often a chart of one day asks again. `asked` is the day picked ("yyyy-mm-dd"), null for the newest; `live` is
+ * what the last answer said, undefined while there is none (the first request failed, or is on its way).
+ *
+ * Until 31 Dec 2026 these pages asked again only when the last answer was live, so one opened before 09:15 never
+ * started, and one whose first request failed never recovered.
+ */
+export function sessionPollMs(asked: string | null, live: boolean | undefined, nowMs: number): number | false {
+  if (asked != null && asked !== istDayOf(nowMs)) return live === undefined ? SESSION_WAIT_POLL_MS : false
+  if (live) return SESSION_LIVE_POLL_MS
+  const at = new Date(nowMs + IST_OFFSET_MS)
+  const minute = at.getUTCHours() * 60 + at.getUTCMinutes()
+  const weekday = at.getUTCDay() % 6 !== 0
+  return weekday && minute >= minutesOf('08:30') && minute < minutesOf('16:00') ? SESSION_WAIT_POLL_MS : SESSION_IDLE_POLL_MS
+}
+
 /** A daytime IST "HH:MM" as the UTC "HH:MM" an ISO stamp carries: "15:30" is "10:00". */
 export function utcHm(istHm: string): string {
   const m = minutesOf(istHm) - 330

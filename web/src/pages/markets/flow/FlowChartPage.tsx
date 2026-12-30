@@ -2,7 +2,7 @@
  * /markets/flow (admin): NIFTY candle by candle with what the option chain and
  * the near-month future did under each one, a sample four-point score of the
  * side they favour, the strike with delta near 0.6, and a run's BUY / exit
- * marks. Live while the market is open (polled every 15 s), any recorded day
+ * marks. Live while the market is open (polled every 5 s), any recorded day
  * after. The score has not been tested; the page says so.
  */
 

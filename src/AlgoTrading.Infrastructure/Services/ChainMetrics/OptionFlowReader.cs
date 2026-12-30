@@ -12,7 +12,7 @@ namespace AlgoTrading.Infrastructure.Services.ChainMetrics;
 /// then hands them to <see cref="OptionFlowMath"/>.
 /// </summary>
 /// <remarks>
-/// Read-only. A session is read once and kept: 15 seconds while it is today,
+/// Read-only. A session is read once and kept: 4 seconds while it is today (the page asks every 5),
 /// two hours once it is over; the three timeframes share the read.
 /// </remarks>
 public sealed class OptionFlowReader
@@ -20,7 +20,7 @@ public sealed class OptionFlowReader
     /// <summary>The chain is read this far either side of spot (a fraction of it): enough for the window and for the walls.</summary>
     public const decimal ChainReach = 0.04m;
 
-    private static readonly TimeSpan TodayFor = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan TodayFor = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan PastFor = TimeSpan.FromHours(2);
 
     private readonly TradingDbContext _db;

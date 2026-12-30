@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { ApiError, api } from './api'
 import { useViewOnly } from './auth'
 import { answerAsOf, keepPageStamps, keepSentStamp, stampSent } from './asOf'
+import { sessionPollMs } from './marketHours'
 import { livePoll, useLiveAllState, useLiveConnection, useLivePrices } from './live'
 import type { LiveConnection } from './live'
 import {
@@ -1944,7 +1945,7 @@ export function useFootprint(query: import('./footprint').FootprintQuery, enable
     queryFn: () => api.get<import('./footprint').Footprint>(footprintPath(query)),
     enabled,
     placeholderData: keepPreviousData,
-    refetchInterval: (q) => footprintPollMs(q.state.data, Date.now()),
+    refetchInterval: (q) => footprintPollMs(q.state.data, Date.now(), query.date),
   })
 }
 
@@ -2515,7 +2516,7 @@ export function useOptionFlow(underlying: string, day: string | null, tf: FlowTi
       return api.get<FlowSession>(`/api/OptionChain/flow?${params}`)
     },
     enabled: Boolean(underlying),
-    refetchInterval: (query: { state: { data?: FlowSession } }) => (query.state.data?.live ? 15_000 : false),
+    refetchInterval: (query: { state: { data?: FlowSession } }) => sessionPollMs(day, query.state.data?.live, Date.now()),
     placeholderData: keepPreviousData,
   })
 }
@@ -2530,7 +2531,7 @@ export function useVolumeProfile(underlying: string, day: string | null, session
       return api.get<VpResponse>(`/api/OptionChain/volume-profile?${params}`)
     },
     enabled: Boolean(underlying),
-    refetchInterval: (query: { state: { data?: VpResponse } }) => (query.state.data?.live ? 15_000 : false),
+    refetchInterval: (query: { state: { data?: VpResponse } }) => sessionPollMs(day, query.state.data?.live, Date.now()),
     placeholderData: keepPreviousData,
   })
 }
@@ -2547,7 +2548,7 @@ export function useVolumeZones(q: { underlying: string; day: string | null; symb
       return api.get<VolumeZones>(`/api/OptionChain/volume-zones?${params}`)
     },
     enabled: options.enabled,
-    refetchInterval: options.live ? 15_000 : false,
+    refetchInterval: q.at ? false : () => sessionPollMs(q.day, options.live, Date.now()),
   })
 }
 

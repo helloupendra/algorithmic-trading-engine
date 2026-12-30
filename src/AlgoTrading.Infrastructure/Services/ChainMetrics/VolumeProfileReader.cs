@@ -13,10 +13,10 @@ namespace AlgoTrading.Infrastructure.Services.ChainMetrics;
 /// <see cref="VolumeProfileMath.Sessions"/>; and the volume zones at one moment,
 /// from the same bars, by <see cref="VolumeZones"/>.
 /// </summary>
-/// <remarks>Read-only. Kept 15 seconds while the last session is today, two hours once it is past.</remarks>
+/// <remarks>Read-only. Kept 4 seconds while the last session is today (the page asks every 5), two hours once it is past.</remarks>
 public sealed class VolumeProfileReader
 {
-    private static readonly TimeSpan TodayFor = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan TodayFor = TimeSpan.FromSeconds(4);
     private static readonly TimeSpan PastFor = TimeSpan.FromHours(2);
 
     private readonly TradingDbContext _db;

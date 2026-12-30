@@ -7,7 +7,7 @@
  * here on the desk's own data (wsLoad): the symbol's one-minute candles for
  * the day and the nine before it, and for NIFTY, BANKNIFTY or SENSEX the
  * near-month future's volume, the chain minute by minute, the straddle band,
- * the flow read and the day's runs. Today's data is read again every 15 s.
+ * the flow read and the day's runs. Today's data is read again every 5 s.
  *
  * Admin-only, like the Flow chart and Volume profile pages it draws from.
  * The symbol and day live in the address; the indicators, their numbers, the
