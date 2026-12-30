@@ -83,6 +83,7 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
 }
+.atr-panel .atr-row__reason { display: block; } /* the Agents page shows each reason whole */
 .atr-row.is-open .atr-row__reason { display: none; }
 
 .atr-more { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; margin-top: 8px; font-size: var(--fs-s); }

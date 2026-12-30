@@ -453,8 +453,8 @@ function AssistantExamPanel({ now }: { now: number }) {
  * today's looks, and every decision with the brief it read.
  */
 function AiTraderPanel({ now, wanted }: { now: number; wanted: boolean }) {
-  // Shut until asked for. A link to it or to a scoreboard row (`wanted`) opens it, and it stays open after.
-  const [opened, setOpened] = useState(wanted)
+  // Open from the start (owner, 30 Dec): why it decided what it did reads without a click. A link to it opens it again if it was shut.
+  const [opened, setOpened] = useState(true)
   useEffect(() => {
     if (wanted) setOpened(true)
   }, [wanted])
