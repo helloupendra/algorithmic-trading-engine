@@ -70,8 +70,15 @@ its legs or none (`backtest/engine.py`, `backtest/ledger.py`). Free money is the
 closed trades, less charges and what the open positions tie up, as the portfolio's available capital is counted. A
 bought option ties up its premium; a sold one the platform's flat margin per lot (NIFTY ₹1,20,000, BANKNIFTY
 ₹1,50,000), a round figure with no relief for a hedge; a share its full price. A refused entry is a skipped entry
-("not enough capital for 5 lots: ₹39,098 needed, ₹30,000 free"), counted as `capitalRefusals`. The lots are never reduced to
-fit. Runs before 30 Dec 2026 did not check this: run 1294 bought 5 lots for ₹39,098 on ₹30,000.
+("not enough capital for 5 lots: ₹39,098 needed, ₹30,000 free"), counted as `capitalRefusals`. Runs before
+30 Dec 2026 did not check this: run 1294 bought 5 lots for ₹39,098 on ₹30,000.
+
+**Lots by capital** (`lots_by_capital`, on in the console's form, off for a caller that does not send it): an entry the
+money cannot pay for in full is taken with as many lots as it can, and `lots` is the most. The lots grow and shrink
+with the account, every leg is cut in the same proportion, and an entry is refused only when not even the smallest size
+fits. These entries are counted as `capitalSized`. Each one puts nearly all the money into one trade. A strategy that
+closes part of a position by its own count (the Fulcrum quantity adjustments) can close more of a cut one than it means
+to.
 
 Every blocked entry and every rule-driven exit is counted in the run summary (`limitBlocks`,
 `runExits`, `limitDayCloses`) and explained in its data notes, so "it traded less" is never mistaken

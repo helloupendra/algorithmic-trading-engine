@@ -187,6 +187,7 @@ export function runSpecLabel(run: {
  */
 export const RESERVED_PARAM_KEYS: ReadonlySet<string> = new Set([
   'lots',
+  'lots_by_capital',
   'stop_loss',
   'target',
   'risk',

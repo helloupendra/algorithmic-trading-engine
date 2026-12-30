@@ -157,6 +157,8 @@ export function BacktestConfigurator({
   const [eodTime, setEodTime] = useState(initial?.eodSquareOffIst || DEFAULT_EOD)
   const [charges, setCharges] = useState(String(initial?.chargesPerLot ?? 0))
   const [capital, setCapital] = useState(String(initial?.initialCapital ?? DEFAULT_CAPITAL))
+  // On unless the run being repeated had it off: fewer lots, not no trade, when the money is short.
+  const [lotsByCapital, setLotsByCapital] = useState(() => parseJsonObject(initial?.parametersJson)?.lots_by_capital !== false)
   const [advanced, setAdvanced] = useState(false)
   // Strike distances get their own inputs above; the free-form grid drops them
   // along with the keys the API merges into every run's parametersJson.
@@ -394,6 +396,7 @@ export function BacktestConfigurator({
           ? { long_conditions: textToConditions(conditions.long), short_conditions: textToConditions(conditions.short) }
           : {}),
         ...rulesToParams(rules),
+        lots_by_capital: lotsByCapital,
       },
       initialCapital: cap,
     }
@@ -738,6 +741,10 @@ export function BacktestConfigurator({
                     ? `= ${formatNumber(units)} units (lot size ${lotSize})`
                     : 'whole lots of the chosen underlying'}
               </span>
+              <label className="field__help" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input type="checkbox" checked={lotsByCapital} onChange={(e) => setLotsByCapital(e.target.checked)} />
+                as many as the capital allows, at most this
+              </label>
             </div>
             <div className="field">
               <label className="field__label" htmlFor="bt-eod">
@@ -907,7 +914,9 @@ export function BacktestConfigurator({
                       onChange={(e) => setCapital(e.target.value)}
                     />
                     <span className="field__help">
-                      an entry that needs more than the money left (this, plus or minus the closed trades) is not taken
+                      {lotsByCapital
+                        ? `the money left (this, plus or minus the closed trades) sets the ${equity ? 'shares' : 'lots'} of each entry`
+                        : 'an entry that needs more than the money left (this, plus or minus the closed trades) is not taken'}
                     </span>
                   </div>
                 </div>

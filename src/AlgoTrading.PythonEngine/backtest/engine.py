@@ -33,6 +33,7 @@ with `[SKIP]` and listed in the summary's `skippedEntries`.
 
 from __future__ import annotations
 
+import math
 import sys
 import time
 import traceback
@@ -260,6 +261,7 @@ class BacktestSession:
         self.total_bars = 0
         self.skipped_entries: List[Dict[str, Any]] = []
         self.capital_refusals = 0            # entries the run's money could not pay for
+        self.capital_sized = 0               # entries taken with fewer lots, for the same reason (lots_by_capital)
         self.skipped_after_eod = 0
         self.eod_square_offs = 0
         #: Days closed early by a per-day overall rule.
@@ -355,6 +357,31 @@ class BacktestSession:
         """
         return (self.run.initial_capital + self.ledger.realized_pnl() - self.ledger.charges
                 - self.ledger.used_capital())
+
+    def _fit_to_capital(self, group_id: str, legs: List[Dict[str, Any]], free: float) -> bool:
+        """
+        Cut an entry's lots to the most `free` pays for, every leg in the same proportion (a 1:2 spread stays 1:2).
+        False, with the legs as they were, when not even the smallest size fits.
+        """
+        asked = [int(leg["quantity"]) for leg in legs]
+        parts = math.gcd(*asked)
+
+        def cost(size: int) -> float:
+            return self.ledger.cost_to_open(group_id, [
+                {**leg, "quantity": lots // parts * size} for leg, lots in zip(legs, asked)])
+
+        fits, too_many = 0, parts               # the whole entry is known not to fit
+        while too_many - fits > 1:
+            middle = (fits + too_many) // 2
+            if cost(middle) <= free:
+                fits = middle
+            else:
+                too_many = middle
+        if fits == 0:
+            return False
+        for leg, lots in zip(legs, asked):
+            leg["quantity"] = lots // parts * fits
+        return True
 
     def _skip(self, t_iso: str, symbol: str, reason: str) -> None:
         self.skipped_entries.append({"atUtc": t_iso, "symbol": symbol, "reason": reason})
@@ -980,7 +1007,9 @@ class BacktestSession:
 
         if sig.signal_type == "OPEN_GROUP":
             needed, free = self.ledger.cost_to_open(group_id, legs), self._free_capital()
-            if needed > max(0.0, free):
+            if needed > max(0.0, free) and self.run.lots_by_capital and self._fit_to_capital(group_id, legs, free):
+                self.capital_sized += 1
+            elif needed > max(0.0, free):
                 self.capital_refusals += 1
                 symbols = ", ".join(str(leg["symbol"]) for leg in legs) or group_id
                 # "for ...:" lets the run page put these on one line: it cuts a reason there (ReasonFamily in
@@ -1295,6 +1324,11 @@ class BacktestSession:
             breakdown = ", ".join(f"{rule} {count}" for rule, count in sorted(self.limiter.blocked.items(),
                                                                              key=lambda kv: -kv[1]))
             notes.append(f"Run limits refused {sum(self.limiter.blocked.values())} entry(ies): {breakdown}.")
+        if self.capital_sized:
+            notes.append(
+                f"Lots by capital: {self.capital_sized} entry(ies) were taken with fewer than the run's {self.lots} "
+                f"lots, as many as the money left could pay for."
+            )
         if self.capital_refusals:
             notes.append(
                 f"Not enough capital: {self.capital_refusals} entry(ies) cost more than the money the run had left "
@@ -1332,6 +1366,7 @@ class BacktestSession:
             "runRules": self.rules.to_dict(),
             "limitBlocks": dict(self.limiter.blocked),
             "capitalRefusals": self.capital_refusals,
+            "capitalSized": self.capital_sized,
             "runExits": dict(self.exit_manager.counts),
             "limitDayCloses": self.limit_day_closes,
             "realizedPnl": round(self.ledger.realized_pnl(), 4),

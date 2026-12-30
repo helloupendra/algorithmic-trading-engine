@@ -191,6 +191,38 @@ class CapitalTests(EngineRunner, unittest.TestCase):
         api, summary = self.run_with(150_000, script)
         self.assertEqual((2, 0), (len(api.signals), summary["capitalRefusals"]))
 
+    def lots_opened(self, api):
+        return [leg["quantity"] for s in api.signals if s["signalType"] == "OPEN_GROUP" for leg in s["legs"]]
+
+    def test_lots_by_capital_takes_what_the_money_pays_for(self):
+        # A lot costs 102 x 30 = 3,060: 10,000 pays for 3 of the 5 asked, 16,000 for all 5, 3,000 for none.
+        script = {2: open_ce(5), 9: close_ce(5)}
+        for capital, lots, sized, refused in ((10_000, [3], 1, 0), (16_000, [5], 0, 0), (3_000, [], 0, 1)):
+            with self.subTest(capital=capital):
+                api, summary = self.run_with(capital, script, lots_by_capital=True)
+                self.assertEqual(lots, self.lots_opened(api))
+                self.assertEqual((sized, refused), (summary["capitalSized"], summary["capitalRefusals"]))
+        # Closing asks for 5; only the 3 that are held are sold, and nothing is left or sold short.
+        api, summary = self.run_with(10_000, script, lots_by_capital=True)
+        self.assertEqual(3, api.signals[-1]["legs"][0]["quantity"])
+        self.assertAlmostEqual(7.0 * 3 * 30, summary["realizedPnl"])
+        self.assertIn("Lots by capital: 1 entry(ies)", " ".join(summary["dataNotes"]))
+
+    def test_the_lots_grow_and_shrink_with_the_money(self):
+        script = {1: open_ce(5, "g1"), 21: close_ce(5, "g1"), 22: open_ce(5, "g2")}
+        for bought, sold, capital, lots in ((100.0, 200.0, 6_000, [2, 4]),       # 6,000 became 12,000
+                                            (100.0, 50.0, 12_000, [4, 2])):      # 12,000 became 6,000
+            prices = {1: bought, 21: sold, 22: 100.0}
+            with self.subTest(sold=sold):
+                api, _ = self.run_with(capital, script, lambda i, p=prices: p.get(i, 100.0), lots_by_capital=True)
+                self.assertEqual(lots, self.lots_opened(api))
+
+    def test_every_leg_is_cut_in_the_same_proportion(self):
+        # 2 CE and 4 PE at bar 2: 102 and 79 a unit. Half of it is 102 x 30 + 79 x 60 = 7,800.
+        script = {2: open_legs([("atm_ce", "BUY", 2), ("atm_pe", "BUY", 4)])}
+        self.assertEqual([1, 2], self.lots_opened(self.run_with(8_000, script, lots_by_capital=True)[0]))
+        self.assertEqual([], self.lots_opened(self.run_with(7_799, script, lots_by_capital=True)[0]))
+
     def test_a_pair_is_taken_whole_or_not_at_all(self):
         straddle = {2: open_legs([("atm_ce", "SELL", 1), ("atm_pe", "SELL", 1)])}
         api, summary = self.run_with(299_999, straddle)

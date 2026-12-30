@@ -360,6 +360,8 @@ class BacktestRun:
     eod_square_off_ist: str = DEFAULT_EOD_SQUARE_OFF_IST
     charges_per_lot: float = 0.0
     initial_capital: float = DEFAULT_INITIAL_CAPITAL
+    # An entry the money cannot pay for in full is taken with as many lots as it can; `lots` is then the most.
+    lots_by_capital: bool = False
     user_id: Optional[int] = None
     params: Dict[str, Any] = field(default_factory=dict)
     risk: RiskRules = RiskRules()
@@ -386,6 +388,7 @@ class BacktestRun:
             f"risk=[{self.risk.describe()}] "
             f"eod_square_off_ist={self.eod_square_off_ist or 'none'} "
             f"charges_per_lot={self.charges_per_lot:g} initial_capital={self.initial_capital:g} "
+            f"{'lots_by_capital=yes ' if self.lots_by_capital else ''}"
             f"instrument_kind={self.instrument_kind}"
         )
 
@@ -478,6 +481,7 @@ def parse_run_row(run_row: Dict[str, Any], default_lots: int = 1) -> BacktestRun
         eod_square_off_ist=eod_square_off_ist,
         charges_per_lot=float(charges),
         initial_capital=float(capital),
+        lots_by_capital=str(params.get("lots_by_capital")).strip().lower() in ("true", "yes", "1"),
         user_id=int(user_id) if isinstance(user_id, (int, float)) else None,
         params=params,
         risk=risk,
