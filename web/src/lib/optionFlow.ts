@@ -126,7 +126,8 @@ export function istClock(utc: string): string {
 export interface StrikePick {
   strike: number
   ltp: number | null
-  delta: number
+  /** Null in the money when the price is no more than the option's own worth: it moves point for point with the index. */
+  delta: number | null
   iv: number | null
 }
 
@@ -136,6 +137,8 @@ export interface StrikePick {
  *
  * Looked for from the money inwards, up to the first strike at 0.6 or more, and
  * never past it: delta only rises that way, so nothing deeper can be nearer.
+ * In the money, a price with no delta counts as delta 1: on an expiry afternoon
+ * the time value is gone, and no volatility gives such a price.
  * A strike far in the money that has not traded for hours carries a delta worked
  * out from its old price. On all four expiry days of Dec 2026 one of those was the
  * nearest to 0.6 after lunch, once 1,673 points from the index.
@@ -149,13 +152,18 @@ export function pickStrikes(chain: OptionChain | null | undefined, target = 0.6)
 
   const from = (side: 'call' | 'put'): StrikePick | null => {
     let pick: StrikePick | null = null
+    let nearest = Infinity
     for (let i = atm; i >= 0 && i < sorted.length; i += side === 'call' ? -1 : 1) {
-      const leg = sorted[i][side]
-      if (leg?.delta == null) continue
-      const off = Math.abs(Math.abs(leg.delta) - target)
-      if (pick == null || off < Math.abs(Math.abs(pick.delta) - target))
-        pick = { strike: sorted[i].strikePrice, ltp: leg.lastTradedPrice, delta: leg.delta, iv: leg.impliedVolatility }
-      if (Math.abs(leg.delta) >= target) break
+      const { strikePrice: strike, [side]: leg } = sorted[i]
+      if (!leg) continue
+      const inTheMoney = spot != null && (side === 'call' ? strike < spot : strike > spot)
+      if (leg.delta == null && !(inTheMoney && leg.lastTradedPrice)) continue
+      const size = leg.delta == null ? 1 : Math.abs(leg.delta)
+      if (Math.abs(size - target) < nearest) {
+        nearest = Math.abs(size - target)
+        pick = { strike, ltp: leg.lastTradedPrice, delta: leg.delta, iv: leg.impliedVolatility }
+      }
+      if (size >= target) break
     }
     return pick
   }
@@ -163,7 +171,8 @@ export function pickStrikes(chain: OptionChain | null | undefined, target = 0.6)
 }
 
 /** Whether a pick is near the delta asked for. On an expiry afternoon no strike is: they are all near 0 or 1. */
-export const nearDelta = (pick: StrikePick, target = 0.6): boolean => Math.abs(Math.abs(pick.delta) - target) <= 0.15
+export const nearDelta = (pick: StrikePick, target = 0.6): boolean =>
+  pick.delta != null && Math.abs(Math.abs(pick.delta) - target) <= 0.15
 
 export interface FlowTrade {
   key: string

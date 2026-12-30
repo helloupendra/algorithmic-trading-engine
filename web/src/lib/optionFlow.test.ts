@@ -111,6 +111,23 @@ describe('the strike', () => {
     const { call, put } = pickStrikes(chain)
     expect([call?.strike, put?.strike]).toEqual([25600, 25800])
   })
+  it('stops at an in-the-money price that has no delta, on an expiry afternoon', () => {
+    // 8 Dec 2026 at 15:25: every put near the money was at its own worth, and the next one with a delta was 26850.
+    const bare = (ltp: number) => ({ ...leg(0, ltp), delta: null })
+    const chain = {
+      spotPrice: 25924,
+      strikes: [
+        { strikePrice: 25850, call: leg(0.9, 79), put: leg(-0.01, 0.05) },
+        { strikePrice: 25900, call: leg(0.8, 30), put: leg(-0.06, 0.05) },
+        { strikePrice: 25950, call: bare(0.05), put: bare(21) },
+        { strikePrice: 26000, call: bare(0.05), put: bare(71) },
+        { strikePrice: 26850, call: null, put: leg(-0.98, 915) },
+      ],
+    } as unknown as OptionChain
+    const { call, put } = pickStrikes(chain)
+    expect([call?.strike, put?.strike, put?.ltp, put?.delta]).toEqual([25900, 25950, 21, null])
+    expect(put && nearDelta(put)).toBe(false)
+  })
   it('gives nothing without a chain', () => {
     expect(pickStrikes(null)).toEqual({ call: null, put: null })
   })

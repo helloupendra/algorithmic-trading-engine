@@ -154,18 +154,18 @@ export function FlowPanel({
         <div className={`flow-pick${strong === 'CE' ? ' is-best' : ''}`}>
           <div className="flow-pick__k up">{pc ? `${pc.strike} CE` : '–'}</div>
           <div className="muted">
-            ₹{pc?.ltp?.toFixed(2) ?? '–'} · Δ {pc ? pc.delta.toFixed(2) : '–'} · IV {pc?.iv?.toFixed(1) ?? '–'}
+            ₹{pc?.ltp?.toFixed(2) ?? '–'} · Δ {pc?.delta?.toFixed(2) ?? '–'} · IV {pc?.iv?.toFixed(1) ?? '–'}
           </div>
         </div>
         <div className={`flow-pick${strong === 'PE' ? ' is-best is-put' : ''}`}>
           <div className="flow-pick__k down">{pp ? `${pp.strike} PE` : '–'}</div>
           <div className="muted">
-            ₹{pp?.ltp?.toFixed(2) ?? '–'} · Δ {pp ? pp.delta.toFixed(2) : '–'} · IV {pp?.iv?.toFixed(1) ?? '–'}
+            ₹{pp?.ltp?.toFixed(2) ?? '–'} · Δ {pp?.delta?.toFixed(2) ?? '–'} · IV {pp?.iv?.toFixed(1) ?? '–'}
           </div>
         </div>
       </div>
       {((pc && !nearDelta(pc)) || (pp && !nearDelta(pp))) && (
-        <p className="muted">No strike is near delta 0.6 on this candle, as on an expiry afternoon: this is the closest one at the money.</p>
+        <p className="muted">No strike is near delta 0.6 on this candle, as on an expiry afternoon: these are the closest to the money.</p>
       )}
 
       <h3>
