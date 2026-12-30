@@ -236,13 +236,13 @@ export interface ServerIpReport {
   registered: RegisteredIp[]
 }
 
-/** The line under a registered IP: what it means for the broker's calls. */
-export function registeredLine(row: RegisteredIp, serverIp: string | null): { tone: 'pos' | 'neg' | 'neutral'; text: string } {
-  if (!row.ip) return { tone: 'neutral', text: `not set (${row.setting})` }
-  if (!serverIp || row.matches === null) return { tone: 'neutral', text: `${row.ip} · cannot compare: the server's IP is not known` }
+/** How a registered IP stands: a word or two for the badge, and under it what to do when it is wrong. */
+export function registeredLine(row: RegisteredIp, serverIp: string | null): { tone: 'pos' | 'neg' | 'neutral'; text: string; help: string | null } {
+  if (!row.ip) return { tone: 'neutral', text: 'not set', help: null }
+  if (!serverIp || row.matches === null) return { tone: 'neutral', text: 'cannot compare', help: "The server's own IP is not known right now." }
   return row.matches
-    ? { tone: 'pos', text: `${row.ip} · matches the server` }
-    : { tone: 'neg', text: `${row.ip} · not the server's IP: the broker refuses calls until ${row.setting} and the broker app both name ${serverIp}` }
+    ? { tone: 'pos', text: 'matches the server', help: null }
+    : { tone: 'neg', text: "not this server's IP", help: `Register ${serverIp} in the broker's app, and have the address saved on the server changed to it. Until then the broker can refuse this server.` }
 }
 
 /** "3 of 3 sources agree", or what failed, for the line under the address. */

@@ -38,7 +38,8 @@ describe('dhanAutoSignInView', () => {
   it('names what is missing and keeps Connect as the answer until it is set', () => {
     const view = dhanAutoSignInView({ ...base, configured: false, missing: ['DHAN_PIN', 'DHAN_TOTP_SECRET'] })
     expect(view.label).toBe('Not set up')
-    expect(view.detail).toContain('DHAN_PIN and DHAN_TOTP_SECRET')
+    expect(view.detail).toContain('PIN and TOTP secret are saved on the server')
+    expect(view.detail).not.toMatch(/DHAN_|\.env/)
     expect(view.detail).toContain('Connect')
   })
 

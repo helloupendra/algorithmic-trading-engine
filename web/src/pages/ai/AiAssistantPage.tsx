@@ -667,8 +667,7 @@ export function AiAssistantPage() {
 
       {keyMissing && (
         <div className="alert alert--warn" role="status">
-          No NVIDIA key on the server, so no model can be asked. It goes in the server's .env as NVIDIA_API_KEY; the desk
-          regenerates its settings on the next deploy.
+          No NVIDIA key on the server, so no model can be asked. It is saved on the server, not on this page.
         </div>
       )}
       {switchedOff && (

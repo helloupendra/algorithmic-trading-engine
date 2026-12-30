@@ -27,6 +27,7 @@ import { formatAge, formatDateTime, formatNumber, shortSymbol } from '../../lib/
 import { Badge, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import { SymbolMastersPanel } from './SymbolMastersPanel'
 import { meaningfulError } from '../../lib/pulse'
+import { sourceInWords } from '../../lib/plainWords'
 import { feedsOverview, heartbeatView, recordingListCount } from '../../lib/feeds'
 import { IconArrowRight, IconDatabase, IconPulse, IconWarning } from '../../components/icons'
 import {
@@ -101,7 +102,7 @@ function NeedsAttention() {
 
   if (process.data && !isRunning && marketOpen) {
     items.push({
-      text: 'Market is open but the live ingestor is not running — no ticks are being captured.',
+      text: 'The market is open but no price feed is running, so no prices are being recorded.',
       to: '/data/feeds',
       action: 'Start feed',
     })
@@ -110,7 +111,7 @@ function NeedsAttention() {
   if (isRunning && unhealthy.length > 0) {
     items.push({
       text: `${unhealthy.length} feed source${unhealthy.length > 1 ? 's' : ''} unhealthy: ${unhealthy
-        .map((s) => `${s.sourceName} (${s.status})`)
+        .map((s) => `${sourceInWords(s.sourceName)} (${s.status.toLowerCase()})`)
         .join(', ')}.`,
       to: '/data/feeds',
       action: 'Diagnostics',
@@ -301,7 +302,7 @@ function LivePipelinePanel() {
     >
       <div className="kv-grid" style={{ marginBottom: 12 }}>
         <div>
-          <span className="muted">Ingestor</span>
+          <span className="muted">Price feed</span>
           <span className={isRunning ? 'pos' : 'muted'}>
             {process.isPending ? 'Checking…' : isRunning ? 'Running' : 'Stopped'}
           </span>
@@ -319,7 +320,7 @@ function LivePipelinePanel() {
                     label-value pair it either orphaned itself under the two
                     ages (1024) or wrapped every pair onto two lines. */}
                 <div className="ingestor__head">
-                  <b className="mono">{s.sourceName}</b>
+                  <b title={s.sourceName}>{sourceInWords(s.sourceName)}</b>
                   <Badge tone={heartbeatView(s, now).tone}>
                     {heartbeatView(s, now).label}
                   </Badge>

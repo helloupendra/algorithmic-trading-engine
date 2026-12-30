@@ -47,6 +47,7 @@ import {
   attentionLevel,
   attentionTone,
   dayTotals,
+  carriedOpen,
   splitCarried,
   decisionStatus,
   examText,
@@ -58,6 +59,7 @@ import {
   runStatus,
   sentinelState,
   todayTab,
+  tradingTitle,
   useToday,
 } from '../../lib/today'
 import type {
@@ -77,6 +79,8 @@ import type {
 } from '../../lib/today'
 import { Badge, EmptyState, InlineError, Loading, Panel } from '../../components/ui'
 import { PaperMark } from '../../components/PaperMark'
+import { useAuth } from '../../lib/auth'
+import { BeforeLive } from './BeforeLive'
 import { IconAlert, IconCandles, IconChip, IconInfo, IconLayers, IconPen, IconServer, IconSwitch, IconWarning } from '../../components/icons'
 import { StatusPill } from '../ai/parts'
 import { AiTraderVerdict } from '../ai/AiTraderParts'
@@ -213,26 +217,29 @@ function Kpis({ d, now, go }: { d: Today; now: number; go: (t: TodayTab) => void
   // beside it, never summed into "today" (it made a winning day read as a loss).
   const split = t ? splitCarried(t.runs, d.date || istDay(now)) : null
   const head = split && split.carried.runs > 0 ? split.today : null
+  // A book carried from an earlier day is open, but it is not a script running.
+  const books = t ? carriedOpen(t.runs, d.date || istDay(now)) : 0
   return (
     <section className="tdy-kpis" aria-label="The day in figures">
       <Kpi
-        label={head ? "Today's runs · net P&L" : 'Run net P&L'}
+        label="Headline P&L"
         value={totals ? formatInrSigned(head ? head.net : totals.net) : '—'}
         tone={totals ? moneyTone(head ? head.net : totals.net) : undefined}
         open={() => go('trading')}
         hint={
           head
             ? 'All accounts. Runs started today: realized + open P&L − charges. Books carried from earlier days are shown apart, under the figure. Opens Trading.'
-            : 'All accounts. Full-run realized + open P&L − charges. This is not the change since midnight. Opens Trading.'
+            : 'All accounts. Runs started today: realized + open P&L − charges. Opens Trading.'
         }
         sub={
           !totals || !split ? (
             <span className="warn">not known: trading did not come back</span>
           ) : totals.accounts === 0 ? (
-            'no live run today'
+            'no script run today'
           ) : head ? (
             <>
-              all accounts · realized net <Rupees value={head.realizedNet} /> · open <Rupees value={head.unrealized} /> · charges{' '}
+              <span className="tdy-basis">Paper · today only, carried left out · after charges · all accounts</span>
+              Breakdown: realized net <Rupees value={head.realizedNet} /> · open <Rupees value={head.unrealized} /> · charges{' '}
               <span className="tdy-n">{formatInrWhole(head.charges)}</span>
               <br />
               carried {split.carried.runs === 1 ? 'book' : `books (${split.carried.runs})`}
@@ -242,7 +249,8 @@ function Kpis({ d, now, go }: { d: Today; now: number; go: (t: TodayTab) => void
             </>
           ) : (
             <>
-              all accounts · realized net <Rupees value={totals.realizedNet} /> · open <Rupees value={totals.unrealized} /> · charges{' '}
+              <span className="tdy-basis">Paper · today only, nothing carried · after charges · all accounts</span>
+              Breakdown: realized net <Rupees value={totals.realizedNet} /> · open <Rupees value={totals.unrealized} /> · charges{' '}
               <span className="tdy-n">{formatInrWhole(totals.charges)}</span>
               {totals.partial && <span className="warn"> · some accounts not known</span>}
             </>
@@ -250,15 +258,16 @@ function Kpis({ d, now, go }: { d: Today; now: number; go: (t: TodayTab) => void
         }
       />
       <Kpi
-        label="Live runs"
-        value={totals ? totals.live : '—'}
+        label="Scripts running"
+        value={totals ? totals.live - books : '—'}
         open={() => go('trading')}
-        hint="Runs trading now, of today's live runs. Opens Trading."
+        hint="Scripts running now on paper, of today's. Whether one also trades at Upstox is on Trade → Live. Opens Trading."
         sub={
           totals && total > 0 ? (
             <>
-              of {total} · {totals.stopped} stopped
+              of {total - books} · {totals.stopped} stopped
               {totals.failed > 0 && <span className="neg"> · {totals.failed} failed</span>}
+              {books > 0 && <> · carried {books === 1 ? 'book' : `books (${books})`} not counted</>}
             </>
           ) : totals ? (
             'none started today'
@@ -289,7 +298,7 @@ function Kpis({ d, now, go }: { d: Today; now: number; go: (t: TodayTab) => void
         }
       />
       <Kpi
-        label={ai?.live ? 'AI Trader · live net' : 'AI Trader'}
+        label={ai?.live ? 'AI Trader · paper net' : 'AI Trader'}
         value={!ai ? 'Off' : ai.live ? formatInrSigned(ai.live.net) : ai.status === 'on' ? 'On' : ai.status === 'off' ? 'Off' : ai.status}
         tone={ai?.live ? netTone(ai.live.net) : undefined}
         open={() => go('ai')}
@@ -299,6 +308,7 @@ function Kpis({ d, now, go }: { d: Today; now: number; go: (t: TodayTab) => void
             'not switched on'
           ) : (
             <>
+              {ai.live && <span className="tdy-basis">Paper · today · after charges · its own account</span>}
               {ai.mode ? modeLabel(ai.mode).label : `status ${ai.status}`} · {plural(ai.actions, 'action')}
               {ai.refused > 0 && <span className="warn"> · {ai.refused} refused</span>}
             </>
@@ -434,7 +444,7 @@ function AccountsTable({ accounts }: { accounts: TodayAccount[] }) {
             <th className="num">Total net</th>
             <th className="num tdy-wide">Realized gross</th>
             <th className="num tdy-wide">Charges</th>
-            <th className="num">Live</th>
+            <th className="num">Running</th>
             <th className="num">Stopped</th>
             <th className="num">Open legs</th>
           </tr>
@@ -600,7 +610,7 @@ const RUNS_SHOWN = 8
  * {@link RUNS_SHOWN} runs, with the way to the rest; on the Trading tab, every
  * run with its stop reason.
  */
-function Trading({ t, now, brief, go }: { t: TodayTrading | null; now: number; brief?: boolean; go?: (t: TodayTab) => void }) {
+function Trading({ t, day, now, brief, go }: { t: TodayTrading | null; day: string; now: number; brief?: boolean; go?: (t: TodayTab) => void }) {
   const recaps = t ? recapText(t.recapsToday) : ''
   const runs = t ? (brief ? t.runs.slice(0, RUNS_SHOWN) : t.runs) : []
   const caption =
@@ -612,7 +622,7 @@ function Trading({ t, now, brief, go }: { t: TodayTrading | null; now: number; b
       className="tdy-trading"
       title={
         <>
-          <IconSwitch /> Trading today <span className="faint ai-title-note">live runs only</span>
+          <IconSwitch /> {tradingTitle(t, day)} <span className="faint ai-title-note">P&L breakdown</span>
         </>
       }
       actions={
@@ -635,7 +645,7 @@ function Trading({ t, now, brief, go }: { t: TodayTrading | null; now: number; b
             <EmptyState>No runs today or carried positions.</EmptyState>
           ) : (
             <>
-              <p className="small-note">Full-run P&L for today’s runs and carried books, including positions closed today. Total net = realized net + open P&L; this is not the change since midnight.</p>
+              <p className="small-note"><b>Paper · today’s runs and carried books · after charges.</b> Each figure is the run’s whole P&L: a carried book counts from the day it started, not from midnight. Total net = realized net + open P&L.</p>
               {t.accounts.length > 0 && <AccountsTable accounts={t.accounts} />}
               {runs.length > 0 && <RunsTable runs={runs} now={now} caption={caption} reasons={!brief} />}
               {runs.length > 0 && <RunList runs={runs} now={now} caption={caption} />}
@@ -767,7 +777,7 @@ function AiTrader({ t, now }: { t: TodayAiTrader; now: number }) {
           <div
             title={`Its own paper account today: ${t.live.positions} ${t.live.positions === 1 ? 'position' : 'positions'} in its manual book, net after the charges of today's fills; open ones at their marks. Nothing reaches a broker.`}
           >
-            <span className="tdy-kv__k">Live net</span>
+            <span className="tdy-kv__k">Paper net, after charges</span>
             <span className={`tdy-kv__v ${netTone(t.live.net)}`}>{t.live.net == null ? '—' : formatInrSigned(t.live.net)}</span>
             <span className="tdy-kv__s faint">
               {t.live.positions} {t.live.positions === 1 ? 'trade' : 'trades'} · {t.live.open} open
@@ -1281,6 +1291,7 @@ function failureText(error: unknown): string {
 }
 
 export function TodayPage() {
+  const { isAdmin } = useAuth()
   const today = useToday()
   // Ages ("4 min ago") and Sentinel's freshness move between reads.
   const now = useNow(15_000)
@@ -1300,6 +1311,7 @@ export function TodayPage() {
   return (
     <div className="page hp tdy">
       <Header d={d} updatedAt={today.dataUpdatedAt} refreshFailed={today.isError} now={now} />
+      {isAdmin && <BeforeLive />}
       <PaperMark what="The trades and P&L on this page" />
 
       {today.isPending ? (
@@ -1337,7 +1349,7 @@ export function TodayPage() {
               <>
                 <Kpis d={d} now={now} go={go} />
                 <div className="tdy-grid tdy-grid--main">
-                  <Trading t={d.trading} now={now} brief go={go} />
+                  <Trading t={d.trading} day={d.date || istDay(now)} now={now} brief go={go} />
                   <Attention items={d.attention} now={now} />
                 </div>
                 <div className="tdy-grid tdy-grid--three">
@@ -1347,7 +1359,7 @@ export function TodayPage() {
                 </div>
               </>
             )}
-            {tab === 'trading' && <Trading t={d.trading} now={now} />}
+            {tab === 'trading' && <Trading t={d.trading} day={d.date || istDay(now)} now={now} />}
             {tab === 'ai' && (
               <>
                 {d.aiTrader ? (

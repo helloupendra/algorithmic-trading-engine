@@ -94,6 +94,22 @@
 }
 .tdy-kpi__sub { color: var(--text-2); font-size: var(--fs-s); line-height: 1.4; overflow-wrap: anywhere; }
 
+/* What a P&L figure counts: said first, on its own line, before its parts. */
+.tdy-basis { display: block; color: var(--text); font-weight: 550; }
+
+/* --- before you can trade live -------------------------------------------------------------- */
+.tdy-ready { padding: 10px 16px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.tdy-ready__head { margin: 0 0 8px; font-size: 13px; font-weight: 650; }
+.tdy-ready__head span { margin-left: 6px; font-size: var(--fs-s); font-weight: 400; }
+.tdy-ready__list { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px 20px; margin: 0; padding: 0; list-style: none; }
+.tdy-ready__row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; font-size: var(--fs-s); }
+.tdy-ready__label { color: var(--text-2); }
+.tdy-ready__detail { flex-basis: 100%; color: var(--text-3); line-height: 1.4; }
+.tdy-ready .tdy-fold { margin-top: 0; }
+.tdy-ready .tdy-fold:disabled { color: var(--text-3); cursor: default; text-decoration: none; }
+@media (max-width: 1100px) { .tdy-ready__list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 520px) { .tdy-ready__list { grid-template-columns: minmax(0, 1fr); } }
+
 /* --- the overview's grids ---------------------------------------------------------------- */
 /* Cards hug their content (see desk.css .dk-sheet): a short card beside a long one ends where its content does. */
 .tdy-grid { display: grid; gap: 12px; align-items: start; min-width: 0; }

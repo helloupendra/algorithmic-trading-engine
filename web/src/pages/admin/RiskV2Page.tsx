@@ -7,7 +7,8 @@
  */
 
 import { useState } from 'react'
-import { useKillSwitch, useLiveRiskExposure, useRiskEvents, useRiskLimits, useSetKillSwitch, useUpdateRiskLimits } from '../../lib/queries'
+import { Link } from 'react-router-dom'
+import { useKillSwitch, useLiveOverview, useLiveRiskExposure, useRiskEvents, useRiskLimits, useSetKillSwitch, useUpdateRiskLimits } from '../../lib/queries'
 import {
   LIMIT_RANGES,
   dailyLossHelp,
@@ -18,7 +19,10 @@ import {
   limitsToDraft,
 } from '../../lib/riskLimits'
 import type { LimitsDraft, LimitsField } from '../../lib/riskLimits'
-import { formatDateTime, formatInr, formatInrWhole } from '../../lib/format'
+import { istDay } from '../../lib/desk'
+import { formatDateTime, formatInr, formatInrWhole, formatNumber } from '../../lib/format'
+import { shortWhen } from '../../lib/liveReady'
+import { onDay, riskLogRows } from '../../lib/riskLog'
 import { strategyName } from '../../lib/strategyNames'
 import { PaperMark } from '../../components/PaperMark'
 import { Badge, EmptyState, InlineError, Panel, QueryBoundary, StatTile } from '../../components/ui'
@@ -157,6 +161,7 @@ function LimitsPanel() {
         <label className="field__label" htmlFor={`rl-${key}`}>
           {label}
         </label>
+        {noCap(key) && <p className="limits-nocap">NO CAP</p>}
         <input
           id={`rl-${key}`}
           className="field__input"
@@ -180,6 +185,11 @@ function LimitsPanel() {
         </p>
       </div>
     )
+  }
+
+  /** 0 in these two fields is no limit at all, which a bare 0 does not say. */
+  function noCap(key: LimitsField): boolean {
+    return (key === 'maxConcurrentRuns' || key === 'maxRunsPerUser') && Number(shown?.[key].trim() || NaN) === 0
   }
 
   const lossTyped = shown?.maxDailyLossAmount.trim() ?? ''
@@ -260,7 +270,7 @@ function LimitsPanel() {
  * now, before charges. Today's figures cover every run of the day after
  * charges, so the two pages differ by design, not by error.
  */
-const RISK_SCOPE = 'running runs only · before charges'
+const RISK_SCOPE = 'paper · running now, carried books included · before charges'
 
 function ExposurePanel() {
   const exposure = useLiveRiskExposure()
@@ -270,6 +280,9 @@ function ExposurePanel() {
       <QueryBoundary query={exposure}>
         {(data) => (
           <>
+            <p className="small-note muted">
+              A breakdown of what is open now. The headline P&amp;L, today only and after charges, is on <Link to="/today">Today</Link>.
+            </p>
             <div className="stat-grid">
               <StatTile label="Active runs" value={String(data.activeRunsCount)} />
               <StatTile
@@ -325,15 +338,51 @@ function ExposurePanel() {
   )
 }
 
-function RiskEventsPanel() {
-  const events = useRiskEvents(50)
+/** When everything at the broker is closed for the day: a rule of the live desk, not a limit set on this page. */
+function SquareOffPanel() {
+  const overview = useLiveOverview()
+  const time = overview.data?.rules.squareOffIst
+  const known = overview.data !== undefined && !overview.isError
 
   return (
-    <Panel title="Risk log">
+    <Panel title="Square-off">
+      <p className={`limits-squareoff ${known && !time ? 'neg' : known ? '' : 'warn'}`} role="status">
+        Square-off: {known ? (time ? `${time} IST` : 'Not set') : overview.isError ? 'could not be read' : 'reading…'}
+      </p>
+      <p className="small-note muted">
+        Every position a script holds at Upstox is closed then, and no new entry is sent after it. A lot bought by hand, or with the test order on
+        the Upstox page, is not covered: sell it yourself. Paper positions follow their own script’s exit time.
+      </p>
+    </Panel>
+  )
+}
+
+/** The most the API sends in one answer. */
+const ALL_EVENTS = 500
+
+function RiskEventsPanel() {
+  const [all, setAll] = useState(false)
+  const events = useRiskEvents(all ? ALL_EVENTS : 100)
+  const today = istDay(Date.now())
+
+  return (
+    <Panel
+      title={all ? 'Risk log: all days' : 'Risk log: today'}
+      actions={
+        <button type="button" className="btn btn--ghost btn--sm" onClick={() => setAll(!all)}>
+          {all ? 'Today only' : 'Show all days'}
+        </button>
+      }
+    >
       {/* One state at a time: a failed read used to show its error AND a bare
           table head with no rows under it. */}
       <QueryBoundary query={events} empty="Nothing recorded yet.">
-        {(rows) => (
+        {(list) => {
+          const rows = riskLogRows(all ? list : onDay(list, today))
+          if (rows.length === 0) return <EmptyState>No risk event today.</EmptyState>
+          return (
+          <>
+          {all && list.length >= ALL_EVENTS && <p className="small-note muted">The newest {formatNumber(ALL_EVENTS)} events; older ones are not counted here.</p>}
           <div className="tablewrap tablewrap--tall">
             <table className="table">
               <thead>
@@ -345,12 +394,17 @@ function RiskEventsPanel() {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((ev) => (
+                {rows.map(({ event: ev, count, firstUtc }) => (
                   <tr key={ev.id}>
                     <td className="mono">{formatDateTime(ev.occurredUtc)}</td>
                     <td>
                       {ev.kind}
-                      {(ev.symbol || ev.simulationRunId) && (
+                      {count > 1 && (
+                        <b title={`The first of them: ${formatDateTime(firstUtc)}`}>
+                          {' '}×{formatNumber(count)}, last {shortWhen(ev.occurredUtc)}
+                        </b>
+                      )}
+                      {count === 1 && (ev.symbol || ev.simulationRunId) && (
                         <div className="small-note muted mono">
                           {ev.symbol}
                           {ev.symbol && ev.simulationRunId ? ' · ' : ''}
@@ -365,7 +419,9 @@ function RiskEventsPanel() {
               </tbody>
             </table>
           </div>
-        )}
+          </>
+          )
+        }}
       </QueryBoundary>
     </Panel>
   )
@@ -387,6 +443,7 @@ export function RiskV2Page() {
       <KillSwitchPanel />
       <PaperMark what="The runs and P&L below" />
       <ExposurePanel />
+      <SquareOffPanel />
       <LimitsPanel />
       <RiskEventsPanel />
     </div>

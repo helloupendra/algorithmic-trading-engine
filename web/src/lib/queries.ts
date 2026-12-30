@@ -15,10 +15,12 @@
 import { keepPreviousData, replaceEqualDeep, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FlowSession, FlowTimeframe } from './optionFlow'
 import type { VpResponse } from './volumeProfile'
-import type { LiveSummary } from './liveTrading'
+import type { LiveOverview, LiveSummary } from './liveTrading'
+import { atmContracts, contractCheck } from './liveReady'
+import type { ContractCheck, ContractWanted, UpstoxContract } from './liveReady'
 import type { InfiniteData, UseQueryResult } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api } from './api'
+import { ApiError, api } from './api'
 import { useViewOnly } from './auth'
 import { answerAsOf, keepPageStamps, keepSentStamp, stampSent } from './asOf'
 import { livePoll, useLiveAllState, useLiveConnection, useLivePrices } from './live'
@@ -1751,6 +1753,16 @@ export function useLiveSummary() {
   })
 }
 
+/** What Trade → Live shows, for the pages that need one line of it (admin only). The same query, read less often. */
+export function useLiveOverview(enabled = true) {
+  return useQuery({
+    queryKey: ['live-trading', 'overview'],
+    queryFn: () => api.get<LiveOverview>('/api/LiveTrading/overview'),
+    refetchInterval: 60_000,
+    enabled,
+  })
+}
+
 /** The summary while it can be trusted: a failed refresh makes it unknown again, never "paper only". */
 export function useLiveSummaryNow(): LiveSummary | undefined {
   const summary = useLiveSummary()
@@ -1833,6 +1845,30 @@ export function useUpstoxAccount() {
 export function useUpstoxTest() {
   return useMutation({
     mutationFn: () => api.get<import('./upstox').UpstoxTestReport>('/api/Upstox/test'),
+  })
+}
+
+/**
+ * Which Upstox contract an order would name, checked for the contracts given,
+ * or for NIFTY's at-the-money CE and PE on the desk's own chain. Reads the
+ * day's contract list on the server; nothing is sent to the exchange.
+ */
+export function useUpstoxContractCheck() {
+  return useMutation({
+    mutationFn: async (wanted: ContractWanted[] | null): Promise<ContractCheck[]> => {
+      const list = wanted ?? atmContracts(await api.get<OptionChain>('/api/OptionChain/view?underlying=NIFTY'))
+      if (list.length === 0) throw new Error("The desk's NIFTY option chain has no contract to check right now. Type one below.")
+      return Promise.all(
+        list.map(async (w) => {
+          try {
+            return contractCheck(w, await api.get<UpstoxContract>(`/api/Upstox/instruments/resolve?symbol=${encodeURIComponent(w.symbol)}`))
+          } catch (e) {
+            if (e instanceof ApiError && e.status === 404) return contractCheck(w, null)
+            throw e
+          }
+        }),
+      )
+    },
   })
 }
 

@@ -51,3 +51,8 @@
   font-size: 12px;
   color: var(--neg);
 }
+
+/* A limit of 0 is no limit: said in capitals over the field. */
+.limits-nocap { margin: 0; font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
+
+.limits-squareoff { margin: 0 0 4px; font-size: 18px; font-weight: 650; }

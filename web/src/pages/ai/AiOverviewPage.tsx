@@ -17,7 +17,7 @@ import { formatSeconds, formatTokens, callTime, healthByModel, modelName } from 
 import type { AiAgent, AiLimits, AiModelHealth, AiOverview, AiTier } from '../../lib/ai'
 import { useAiAgents, useAiOverview } from '../../lib/ai'
 import { formatAge, formatDateTime, formatTime } from '../../lib/format'
-import { Badge, EmptyState, InlineError, Loading, Panel, StatTile } from '../../components/ui'
+import { Advanced, Badge, EmptyState, InlineError, Loading, Panel, StatTile } from '../../components/ui'
 import { IconChip, IconClock, IconLayers, IconPulse, IconUsers } from '../../components/icons'
 import { BedrockLines, CallLink, ChainChips, HealthLine, KeyBadge, ModelLabel, StatusPill, nvidiaRole } from './parts'
 import { errorText, useNow } from './common'
@@ -43,9 +43,10 @@ function ProviderPanel({ o }: { o: AiOverview }) {
       {!p.keyConfigured && (
         <div className="alert alert--warn ai-flush" role="status">
           No NVIDIA key on the server, so no NVIDIA model can be asked
-          {p.bedrockOpen?.enabled || p.bedrock?.enabled ? ' (Amazon Bedrock still answers)' : ''}. The key goes in the server's{' '}
-          <code>.env</code> as{' '}
-          <code>NVIDIA_API_KEY</code>; the desk regenerates its settings on the next deploy. It is never entered here.
+          {p.bedrockOpen?.enabled || p.bedrock?.enabled ? ' (Amazon Bedrock still answers)' : ''}. The key is saved on the server and is never entered here.
+          <Advanced>
+            <code>NVIDIA_API_KEY</code> in <code>.env</code>; the desk regenerates its settings on the next deploy.
+          </Advanced>
         </div>
       )}
       {p.terms && <p className="small-note ai-flush">NVIDIA's terms: {p.terms}</p>}

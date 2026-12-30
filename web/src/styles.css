@@ -910,6 +910,18 @@ select.field__input { appearance: auto; }
   font-variant-numeric: tabular-nums;
 }
 
+/* System → Connectors, Server IP: one broker to a line; what to do when it is wrong wraps under it. */
+.reg-ips__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 0;
+  border-top: 1px dashed var(--line-soft);
+  font-size: 12.5px;
+}
+.reg-ips__help { flex-basis: 100%; color: var(--text-2); }
+
 .chip-row {
   display: flex;
   flex-wrap: wrap;

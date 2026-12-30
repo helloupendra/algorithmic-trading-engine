@@ -12,6 +12,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, fetchWithSession } from '../../lib/api'
+import { upstoxChip } from '../../lib/liveReady'
+import { useUpstoxOrderReadiness } from '../../lib/queries'
 import { formatPrice } from '../../lib/format'
 import {
   IST_TIME,
@@ -240,6 +242,8 @@ export function LiveTradingPage() {
     refetchInterval: 60_000,
   })
 
+  const readiness = useUpstoxOrderReadiness()
+
   const o = overview.data
   const today = o?.today ?? null
   const [day, setDay] = useState<string | null>(null)
@@ -268,15 +272,14 @@ export function LiveTradingPage() {
 
   const openOf = (m: 'SHADOW' | 'LIVE') => o.positions.filter((p) => p.mode === m && p.status === 'Open').length
   const routed = o.scripts.filter((s) => s.mode !== 'Off').length
+  const signedIn = readiness.isError ? null : (readiness.data?.signedIn ?? null)
+  const link = upstoxChip(o.ordersEnabled, signedIn)
 
   return (
     <div className="page tr lt">
       <div className="tr-bar">
-        <Chip tone={o.ordersEnabled ? 'live' : 'warn'} title="UPSTOX_ORDERS_ENABLED on the server">
-          Upstox orders {o.ordersEnabled ? 'on' : 'off'}
-        </Chip>
-        <Chip tone={o.brokerNotReady ? 'warn' : 'pos'} title={o.brokerNotReady ?? 'Signed in today'}>
-          {o.brokerNotReady ? 'Upstox not ready' : 'Upstox ready'}
+        <Chip tone={link.tone} title="A real order needs both: today's sign-in, and orders switched on on the server">
+          {link.text}
         </Chip>
         <Chip tone={o.killSwitchOn ? 'neg' : o.killSwitchOn == null ? 'warn' : undefined}>
           Kill switch {o.killSwitchOn == null ? 'not read' : o.killSwitchOn ? 'ON' : 'off'}
@@ -286,7 +289,8 @@ export function LiveTradingPage() {
         </span>
         {orderTotals(o.totals).map((t) => (
           <span key={t.mode} className="tr-summary">
-            <Chip tone={modeTone(t.mode) ?? undefined}>{t.mode}</Chip> {t.trades} trade{t.trades === 1 ? '' : 's'}, {t.open} open · closed{' '}
+            <Chip tone={modeTone(t.mode) ?? undefined}>{t.mode}</Chip> <span className="dk-t3">today, before charges:</span> {t.trades} trade
+            {t.trades === 1 ? '' : 's'}, {t.open} open · closed{' '}
             <Money value={t.grossPnl} />
             {t.open > 0 && <> · open {t.openPnl != null ? <Money value={t.openPnl} /> : <span className="dk-t3">no price</span>}</>}
             {t.trades > 0 && <span className="dk-t3"> · charges {formatPrice(t.charges)}</span>}
@@ -297,9 +301,14 @@ export function LiveTradingPage() {
       </div>
       {o.brokerNotReady && (
         <p className="dk-note warn" role="status">
-          {o.brokerNotReady} Shadow goes on and logs what live would do; a Live script sends nothing and alerts until Upstox is signed in.
+          {o.ordersEnabled ? o.brokerNotReady : 'Orders to Upstox are switched off on the server, so no real order can go.'} Shadow goes on and logs what
+          live would do; a Live script sends nothing and alerts{o.ordersEnabled ? ' until Upstox is signed in' : ' until orders are switched on'}.
         </p>
       )}
+      <p className="dk-note">
+        <b>P&L on this page</b> is a breakdown: the fills at Upstox (LIVE) or those that would have been sent (SHADOW), today, before charges. The
+        headline P&L, all scripts on paper after charges, is on Today.
+      </p>
       <p className="dk-note">
         <b>Kill switch:</b> {o.killSwitchEffect}
       </p>

@@ -10,7 +10,7 @@ import { api } from '../../lib/api'
 import { formatAge } from '../../lib/format'
 import { useServerIp } from '../../lib/queries'
 import { agreementLine, registeredLine, type ServerIpReport } from '../../lib/system'
-import { Badge, InlineError, Panel } from '../../components/ui'
+import { Advanced, Badge, InlineError, Panel, WaitText } from '../../components/ui'
 import { CopyButton } from '../ai/parts'
 
 export function ServerIpPanel() {
@@ -44,9 +44,9 @@ export function ServerIpPanel() {
     >
       <p className="muted" style={{ marginTop: 0 }}>
         The address this server calls brokers from. Register it as the static IP on a broker app that asks for one:
-        Angel One's SmartAPI refuses every other address.
+        Angel One's SmartAPI is one.
       </p>
-      {query.isLoading && <p className="muted">Asking…</p>}
+      {query.isLoading && <p className="muted" role="status"><WaitText label="Asking…" /></p>}
       {query.isError && <InlineError error={query.error} />}
       {error != null && <InlineError error={error} />}
       {report && (
@@ -60,23 +60,23 @@ export function ServerIpPanel() {
           <p className="muted" style={{ marginBottom: 12 }}>
             {agreementLine(report)} · checked {formatAge(report.checkedUtc)}
           </p>
-          <div className="kv-grid">
+          {/* A line to each broker: its state is a sentence long when something is wrong, too long for a grid cell. */}
+          <div className="reg-ips">
             {report.registered.map((row) => {
               const line = registeredLine(row, report.ip)
               return (
-                <div key={row.setting}>
+                <div key={row.setting} className="reg-ips__row">
                   <span>{row.name}</span>
-                  <span>
-                    {line.tone === 'neutral' ? (
-                      <span className="muted">{line.text}</span>
-                    ) : (
-                      <Badge tone={line.tone}>{line.text}</Badge>
-                    )}
-                  </span>
+                  {row.ip && <span className="mono">{row.ip}</span>}
+                  <Badge tone={line.tone}>{line.text}</Badge>
+                  {line.help && <span className="reg-ips__help">{line.help}</span>}
                 </div>
               )
             })}
           </div>
+          <Advanced>
+            Saved in the server's <code>.env</code>: <span className="mono">{report.registered.map((row) => row.setting).join(', ')}</span>.
+          </Advanced>
         </>
       )}
     </Panel>

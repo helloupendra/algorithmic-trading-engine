@@ -8,6 +8,8 @@
  * in", and when the desk will try next.
  */
 
+import { settingsInWords } from './plainWords'
+
 export interface DhanAutoSignInStatus {
   configured: boolean
   enabled: boolean
@@ -52,7 +54,7 @@ export function dhanAutoSignInView(status: DhanAutoSignInStatus | undefined): Dh
     return {
       tone: 'neutral',
       label: 'Not set up',
-      detail: `Add ${status.missing.join(' and ')} to the server's .env to let the desk sign in by itself. Until then, press Connect each morning.`,
+      detail: `The desk can sign in by itself once Dhan's ${settingsInWords(status.missing)} ${status.missing.length === 1 ? 'is' : 'are'} saved on the server. Until then, press Connect each morning.`,
     }
   }
 

@@ -2488,7 +2488,7 @@ export function askErrorText(status: number, body: unknown, retryAfter: number |
       return `${said ? withStop(said) : 'The AI is rate-limited or busy.'}${wait}`
     }
     case 503:
-      return "No NVIDIA key is configured on the server, so no model can be asked. It goes in the server's .env as NVIDIA_API_KEY; the desk regenerates its settings on the next deploy."
+      return "No NVIDIA key is configured on the server, so no model can be asked. It is saved on the server, not on this page."
     default:
       return `The API failed (HTTP ${status})${said ? `: ${withStop(said)}` : '.'}`
   }

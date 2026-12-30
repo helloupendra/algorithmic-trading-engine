@@ -21,7 +21,8 @@ describe('angelReadiness', () => {
     const r = angelReadiness({ ...base, missing: ['ANGEL_PIN', 'ANGEL_TOTP_SECRET'] })
     expect(r.tone).toBe('neg')
     expect(r.label).toContain('2 value(s) missing')
-    expect(r.detail).toContain('ANGEL_PIN, ANGEL_TOTP_SECRET')
+    expect(r.detail).toContain('PIN and TOTP secret')
+    expect(r.detail).not.toMatch(/ANGEL_|\.env/) // the names are under Advanced
   })
 
   it('separates configured from signed in', () => {
@@ -40,7 +41,7 @@ describe('angelFailureHint', () => {
       'registered with',
     )
     expect(angelFailureHint('Invalid totp [AB1050] — the TOTP secret or this machine’s clock is wrong.')).toContain(
-      'ANGEL_TOTP_SECRET',
+      'TOTP secret',
     )
   })
 

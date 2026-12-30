@@ -43,6 +43,7 @@ import { formatAge, formatDateTime, formatPrice, shortSymbol } from '../../lib/f
 import { classifySymbol, indexLabel, indexTileSymbols } from '../../lib/symbols'
 import { feedDiagnostics } from '../../lib/feeds'
 import { Badge, EmptyState, FlashPrice, InlineError, Panel, QueryBoundary } from '../../components/ui'
+import { sourceInWords } from '../../lib/plainWords'
 import {
   IconDatabase,
   IconPlay,
@@ -693,7 +694,7 @@ function DiagnosticsPanel() {
             <p className="small-note faint" style={{ margin: '8px 0 0' }}>
               Older heartbeats, not describing anything running now:{' '}
               {diagnostics.older
-                .map((o) => `${o.sourceName} (${o.status.toLowerCase()}, ${formatAge(o.lastHeartbeatUtc)})`)
+                .map((o) => `${sourceInWords(o.sourceName)} (${o.status.toLowerCase()}, ${formatAge(o.lastHeartbeatUtc)})`)
                 .join(' · ')}
             </p>
           )}

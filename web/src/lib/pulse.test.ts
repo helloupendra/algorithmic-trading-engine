@@ -305,9 +305,12 @@ describe('connectorsSummary', () => {
       session: { isConnected: false, connectedUtc: null, ageSeconds: null, needsReconnect: true },
     })
     const s = connectorsSummary([fyersP, dhanP, upstoxOut], [feed('dhan', true)], true, at)!
-    expect(s.pulse).toMatchObject({ label: 'Connectors 2/2 ready', tone: 'pos' })
+    // Counted, because it is named beside the count; never an alarm.
+    expect(s.pulse).toMatchObject({ label: 'Connectors 2/3 ready', tone: 'idle' })
     expect(s.lines.map((l) => l.key)).toContain('upstox')
     expect(s.pulse.title).toContain('Upstox: not signed in')
+    const signedIn = provider('upstox', 'Upstox', { kind: 'Execution', capabilities: nothing })
+    expect(connectorsSummary([fyersP, dhanP, signedIn], [], true, at)!.pulse).toMatchObject({ label: 'Connectors 3/3 ready', tone: 'pos' })
     const trading = provider('upstox', 'Upstox', { kind: 'Execution', capabilities: { ...nothing, orders: true }, session: upstoxOut.session })
     expect(connectorsSummary([fyersP, dhanP, trading], [], true, at)!.pulse).toMatchObject({ label: 'Upstox sign-in needed', tone: 'neg' })
   })

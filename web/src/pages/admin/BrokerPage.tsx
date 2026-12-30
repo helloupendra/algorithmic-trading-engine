@@ -21,7 +21,8 @@ import {
 } from '../../lib/queries'
 import type { Provider } from '../../lib/types'
 import { formatAge } from '../../lib/format'
-import { Badge, EmptyState, InlineError, Panel, QueryBoundary } from '../../components/ui'
+import { Advanced, Badge, EmptyState, InlineError, Panel, QueryBoundary } from '../../components/ui'
+import { feedChip } from '../../lib/plainWords'
 import { capabilitySummary, isReady, kindLabel, needsCredentials, signsInItself } from '../../lib/providers'
 import { ServerIpPanel } from './ServerIpPanel'
 
@@ -61,7 +62,7 @@ function ConnectorCard({ provider }: { provider: Provider }) {
               <>No credentials needed</>
             ) : provider.isConfigured ? (
               <>
-                Credentials {provider.credentials.source === 'config' ? 'from .env' : 'saved'}
+                Credentials {provider.credentials.source === 'config' ? 'saved on the server' : 'saved'}
                 {provider.session.isConnected && (
                   <> · token {formatAge(provider.session.connectedUtc)}</>
                 )}
@@ -400,33 +401,27 @@ export function BrokerPage() {
       <RoutingPanel />
 
       <Panel title="After connecting — start the data">
-        <ol className="broker-steps">
-          <li>
-            <b>Start the Python ingestor</b> on the API host:
-            <code>cd src/AlgoTrading.PythonEngine &amp;&amp; python algo.py</code> → live stream. It
-            reads the watchlist from the API and begins pushing ticks.
-          </li>
-          <li>
-            <b>Watch it come alive</b> — the ingestor heartbeat below should turn healthy within a
-            minute, and Watchlist quotes start updating.
-          </li>
-          <li>
-            <b>Optional:</b> run a daily-candle backfill under Data ingestion to fill historical
-            charts.
-          </li>
-        </ol>
-        <QueryBoundary query={ingestors} empty="No ingestor heartbeat recorded yet.">
+        <p className="muted">
+          Prices arrive once a feed runs. Start or stop one on <Link to="/data/feeds">Data → Feeds</Link>; within a minute it reads
+          “Working” here. One working feed is enough: the others are backups, and a stopped backup is not a fault.
+        </p>
+        <Advanced>
+          By hand on the server: <code>cd src/AlgoTrading.PythonEngine &amp;&amp; python algo.py</code>. It reads the watchlist from the
+          API and pushes ticks. A daily-candle backfill under Data ingestion fills historical charts.
+        </Advanced>
+        <QueryBoundary query={ingestors} empty="No feed has reported yet.">
           {(list) => (
             <div className="chip-row">
-              {list.map((s) => (
-                <span key={s.sourceName} className="badge badge--neutral mono">
-                  {s.sourceName}
-                  {'  '}
-                  <Badge tone={s.isHealthy ? 'pos' : 'warn'}>
-                    {s.isHealthy ? 'healthy' : `stale · ${formatAge(s.lastHeartbeatUtc)}`}
-                  </Badge>
-                </span>
-              ))}
+              {list.map((s) => {
+                const chip = feedChip(s, Date.now())
+                return (
+                  <span key={s.sourceName} className="badge badge--neutral" title={s.sourceName}>
+                    {chip.name}
+                    {'  '}
+                    <Badge tone={chip.view.tone}>{chip.view.label}</Badge>
+                  </span>
+                )
+              })}
             </div>
           )}
         </QueryBoundary>

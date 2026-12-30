@@ -288,8 +288,7 @@ function ArchivePanel({ report }: { report: SystemHostReport }) {
   if (!archive) {
     return (
       <p className="muted sys-flush">
-        Not set up yet: there is no archive manifest on this host. <span className="mono">scripts/archive_to_drive.py</span>{' '}
-        writes one on its first run.
+        Not set up yet: no archive has run on this server. The first run fills this in.
       </p>
     )
   }
@@ -572,7 +571,12 @@ export function HealthOverview() {
           value={session.data ? (session.data.isMarketOpen ? 'OPEN' : 'CLOSED') : '…'}
           tone={session.data?.isMarketOpen ? 'pos' : undefined}
           to="/system/calendar"
-          sub={session.data && `next open ${formatDateTime(session.data.nextMarketOpenUtc)}`}
+          sub={
+            session.data &&
+            (session.data.isMarketOpen
+              ? `closes ${formatDateTime(session.data.sessionCloseUtc)}`
+              : `next open ${formatDateTime(session.data.nextMarketOpenUtc)}`)
+          }
         />
       </div>
 

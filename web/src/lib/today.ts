@@ -814,6 +814,17 @@ export function splitCarried(runs: readonly TodayRun[], today: string): { today:
   return { today: sumRuns(fresh), carried: sumRuns(carried) }
 }
 
+/** Books carried from an earlier day that are still open: running, but not a script of today. */
+export function carriedOpen(runs: readonly TodayRun[], today: string): number {
+  return runs.filter((r) => ((r.startedUtc && istDayOf(r.startedUtc)) || today) < today && r.status.toLowerCase() === 'running').length
+}
+
+/** What the trading table holds, by name: paper runs of today, and the books carried from earlier days when there are any. */
+export function tradingTitle(t: TodayTrading | null, today: string): string {
+  const books = t ? splitCarried(t.runs, today).carried.runs : 0
+  return `Today's script runs (paper)${books > 0 ? ' + carried manual' : ''}`
+}
+
 /** How many items need a look at each level, most serious first: [["High", 2], ["Medium", 4]]; levels with none left out. */
 export function attentionCounts(items: readonly AttentionItem[]): { label: string; tone: Tone; n: number }[] {
   const by = new Map<string, { label: string; tone: Tone; rank: number; n: number }>()

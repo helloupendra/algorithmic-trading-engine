@@ -39,6 +39,7 @@ import { BUILD_UPS, formatDay, signTone } from '../../../lib/factors'
 import { formatAge, formatPrice, pnlClass, shortSymbol } from '../../../lib/format'
 import type { Mover } from '../../../lib/types'
 import { Badge, EmptyState, InlineError, Loading, Panel } from '../../../components/ui'
+import { settingsInWords, withoutServerNames } from '../../../lib/plainWords'
 import { ResearchNote, StatusLine } from '../factorParts'
 import './movers.css'
 
@@ -281,8 +282,8 @@ function AngelSection() {
         <Loading />
       ) : data.configured === false ? (
         <p className="muted small mvp-empty">
-          {data.message} These screens come from Angel One's SmartAPI: fill{' '}
-          <span className="mono">{(data.missing ?? []).join(', ')}</span> in <code>.env</code> and restart the API.
+          {withoutServerNames(data.message ?? '')} These screens come from Angel One, whose {settingsInWords(data.missing ?? []) || 'login details'} are not
+          saved on the server yet.
         </p>
       ) : (
         <>

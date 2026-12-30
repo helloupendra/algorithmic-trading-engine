@@ -89,6 +89,11 @@ export function formatTime(iso: string | null | undefined): string {
   return d.toLocaleTimeString('en-IN', { timeZone: MARKET_TIME_ZONE, hour12: false })
 }
 
+/** What a read that never came back says: "Not available — last checked 14:05 IST, still trying". */
+export function waitedText(sinceIso: string): string {
+  return `Not available — last checked ${formatTime(sinceIso).slice(0, 5)} IST, still trying`
+}
+
 /**
  * A time of day that names its day when it is not today in IST: "10:45:12" for
  * today, "9 Dec 10:45:12" for another day, "30 Dec 2025 10:45:12" in another

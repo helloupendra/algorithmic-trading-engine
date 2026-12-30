@@ -9,6 +9,7 @@ import type { Provider } from '../../lib/types'
 import {
   useUpstoxAccount,
   useUpstoxCancelOrder,
+  useUpstoxContractCheck,
   useUpstoxOrderBook,
   useUpstoxOrderReadiness,
   useUpstoxSaveToken,
@@ -17,9 +18,12 @@ import {
   useUpstoxTestOrder,
 } from '../../lib/queries'
 import { formatDateTime, formatInr, formatInrSigned, formatNumber, formatPrice } from '../../lib/format'
-import { Badge, EmptyState, InlineError, Panel } from '../../components/ui'
+import { Advanced, Badge, EmptyState, InlineError, Panel } from '../../components/ui'
 import { canSendTestOrder, looksLikeToken, positionsPnl, upstoxStatusView, yesNo } from '../../lib/upstox'
 import type { UpstoxProfileCard } from '../../lib/upstox'
+import { typedContract, upstoxListText } from '../../lib/liveReady'
+import type { ContractCheck } from '../../lib/liveReady'
+import { withoutServerNames } from '../../lib/plainWords'
 
 export function UpstoxPanel({ provider }: { provider: Provider }) {
   const connected = provider.session.isConnected
@@ -58,8 +62,7 @@ export function UpstoxPanel({ provider }: { provider: Provider }) {
       {status.isError && <InlineError error={status.error} />}
 
       <p className="muted small" style={{ marginTop: 10 }}>
-        Nothing is sent to Upstox from here: this reads the account the desk would trade in, so you can see it before
-        any order path exists. Each read is four calls to Upstox, so it runs only when you press the button.
+        Nothing is sent to Upstox from here: this reads the account the desk would trade in, so you can check it before an order goes. Each read is four calls to Upstox, so it runs only when you press the button.
       </p>
 
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
@@ -210,11 +213,16 @@ export function UpstoxOrdersPanel({ provider }: { provider: Provider }) {
           {r
             ? r.enabled
               ? 'Real orders can be sent to Upstox under the rules below.'
-              : 'Nothing can be sent to Upstox. Set UPSTOX_ORDERS_ENABLED=true in the server .env to allow it.'
+              : 'Nothing can be sent to Upstox. Orders are switched on on the server, not from this page.'
             : ''}
         </span>
       </div>
       {readiness.isError && <InlineError error={readiness.error} />}
+      {r && !r.enabled && (
+        <Advanced>
+          <code>UPSTOX_ORDERS_ENABLED=true</code> in the server's <code>.env</code>, then a restart of the API.
+        </Advanced>
+      )}
 
       {r && (
         <div className="kv-grid" style={{ marginTop: 12 }}>
@@ -235,8 +243,8 @@ export function UpstoxOrdersPanel({ provider }: { provider: Provider }) {
             <span>{r.algoNameSet ? 'set' : 'not set (not needed for a regular algo)'}</span>
           </div>
           <div>
-            <span>Instrument list</span>
-            <span>{r.instrumentsReadUtc ? `${formatNumber(r.instrumentCount)} options, read ${formatDateTime(r.instrumentsReadUtc)}` : 'read on the first order'}</span>
+            <span>Upstox contract list</span>
+            <span>{upstoxListText(r)}. Orders use this list.</span>
           </div>
         </div>
       )}
@@ -402,15 +410,38 @@ export function UpstoxProfileRows({ profile }: { profile: UpstoxProfileCard }) {
   )
 }
 
+/** One contract as Upstox lists it: the key an order would carry, and what that key is. */
+export function UpstoxContractRow({ check }: { check: ContractCheck }) {
+  const c = check.contract
+  return (
+    <li style={{ display: 'flex', gap: 8, alignItems: 'baseline', flexWrap: 'wrap', marginBottom: 6 }}>
+      <Badge tone={check.ok ? 'pos' : 'neg'}>{check.ok ? 'OK' : 'Problem'}</Badge>
+      <span>
+        <span className="mono">{check.symbol}</span> → <strong>{check.text}</strong>
+        {c && (
+          <>
+            {' '}
+            · Upstox key <span className="mono">{c.instrumentKey}</span> · expiry {c.expiry.slice(0, 10)} · lot {c.lotSize} · tick ₹{c.tickSize}
+          </>
+        )}
+      </span>
+    </li>
+  )
+}
+
 /**
  * Test API: checks the app's key and secret and today's token, then reads the
- * account's profile from Upstox. Also takes an access token made outside
+ * account's profile from Upstox, and shows which Upstox contract an order for
+ * NIFTY's at-the-money CE and PE would name. Also takes an access token made outside
  * Connect: the API asks Upstox whose it is before saving it.
  */
 export function UpstoxTestPanel() {
   const test = useUpstoxTest()
+  const contracts = useUpstoxContractCheck()
   const saveToken = useUpstoxSaveToken()
   const [token, setToken] = useState('')
+  const [symbol, setSymbol] = useState('')
+  const typed = typedContract(symbol)
   const report = test.data
   const saved = saveToken.data
 
@@ -418,10 +449,18 @@ export function UpstoxTestPanel() {
     <Panel title="Test API">
       <p className="muted small">
         Checks that the Upstox app's key and secret are saved and that there is a token for today, then asks Upstox for
-        the account's profile. It reads only: nothing is changed and no order is sent.
+        the account's profile, and finds NIFTY's at-the-money CE and PE in Upstox's contract list. It reads only: nothing is
+        changed and no order is sent.
       </p>
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        <button className="btn btn--primary" onClick={() => test.mutate()} disabled={test.isPending}>
+        <button
+          className="btn btn--primary"
+          onClick={() => {
+            test.mutate()
+            contracts.mutate(null)
+          }}
+          disabled={test.isPending}
+        >
           {test.isPending ? 'Testing…' : 'Test API'}
         </button>
       </div>
@@ -434,7 +473,7 @@ export function UpstoxTestPanel() {
               <li key={s.step} style={{ display: 'flex', gap: 8, alignItems: 'baseline', marginBottom: 6 }}>
                 <Badge tone={s.ok ? 'pos' : 'neg'}>{s.ok ? 'OK' : 'Problem'}</Badge>
                 <span>
-                  <strong>{s.step}</strong>: {s.detail}
+                  <strong>{s.step}</strong>: {withoutServerNames(s.detail)}
                 </span>
               </li>
             ))}
@@ -448,6 +487,46 @@ export function UpstoxTestPanel() {
             </>
           )}
         </>
+      )}
+
+      <h3 className="section-title" style={{ marginTop: 16 }}>
+        Contract check
+      </h3>
+      <p className="muted small">
+        Which Upstox contract an order would name. Test API checks NIFTY's at-the-money CE and PE; type another in the desk's
+        form, e.g. NSE:NIFTY2710525300CE (weekly) or NSE:NIFTY27JAN25300CE (monthly).
+      </p>
+      <form
+        className="form-row"
+        onSubmit={(e) => {
+          e.preventDefault()
+          if (typed) contracts.mutate([typed])
+        }}
+      >
+        <div className="field">
+          <label className="field__label" htmlFor="upx-contract">
+            Option symbol
+          </label>
+          <input
+            id="upx-contract"
+            className="field__input mono"
+            value={symbol}
+            onChange={(e) => setSymbol(e.target.value)}
+            autoComplete="off"
+            spellCheck={false}
+          />
+        </div>
+        <button className="btn" disabled={contracts.isPending || !typed}>
+          {contracts.isPending ? 'Checking…' : 'Check contract'}
+        </button>
+      </form>
+      {contracts.isError && <InlineError error={contracts.error} />}
+      {contracts.data && (
+        <ul className="small" style={{ listStyle: 'none', padding: 0, margin: '12px 0 0' }} role="status">
+          {contracts.data.map((c) => (
+            <UpstoxContractRow key={c.symbol} check={c} />
+          ))}
+        </ul>
       )}
 
       <h3 className="section-title" style={{ marginTop: 16 }}>

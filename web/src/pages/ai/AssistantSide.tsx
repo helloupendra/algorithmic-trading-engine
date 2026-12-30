@@ -31,7 +31,7 @@ import {
 } from '../../lib/ai'
 import type { AiTelegramPairing } from '../../lib/ai'
 import { ApiError } from '../../lib/api'
-import { Badge, Panel } from '../../components/ui'
+import { Badge, Panel, WaitText } from '../../components/ui'
 import { IconSearch } from '../../components/icons'
 import { errorText, useNow } from './common'
 
@@ -70,7 +70,7 @@ export function TelegramCard() {
   return (
     <Panel title={<>Telegram</>} className="ai-side">
       {status.isPending ? (
-        <p className="faint ai-flush">Asking the API about the bot…</p>
+        <p className="faint ai-flush" role="status"><WaitText label="Asking the API about the bot…" /></p>
       ) : !t ? (
         <p className="small-note warn ai-flush">
           {status.error instanceof ApiError && status.error.status === 404
@@ -229,7 +229,7 @@ export function DocsSearchCard() {
           <span title={d.index.model}>{modelName(d.index.model)}</span>
         </p>
       ) : search.isPending ? (
-        <p className="faint ai-flush">Asking the API about the index…</p>
+        <p className="faint ai-flush" role="status"><WaitText label="Asking the API about the index…" /></p>
       ) : null}
       <p className="small-note ai-flush">What the Desk Assistant finds when it searches the desk's docs and strategy specs.</p>
       <form className="ai-docs__form" onSubmit={onSubmit} role="search">

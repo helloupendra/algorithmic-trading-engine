@@ -9,7 +9,9 @@
  */
 
 import { useEffect, useRef, useState } from 'react'
-import { useAddWatchlistSymbol, useInstrumentMasters, useInstrumentSearch } from '../../lib/queries'
+import { useAddWatchlistSymbol, useInstrumentMasters, useInstrumentSearch, useUpstoxOrderReadiness } from '../../lib/queries'
+import { useAuth } from '../../lib/auth'
+import { upstoxListText } from '../../lib/liveReady'
 import { formatNumber } from '../../lib/format'
 import { Badge, InlineError, Panel, QueryBoundary } from '../../components/ui'
 import { IconPlus, IconSearch } from '../../components/icons'
@@ -227,6 +229,19 @@ function MasterSearchPanel() {
   )
 }
 
+/** What this page is, and what it is not: brokers name contracts their own way, and those names are not here. */
+function MasterNote() {
+  const { isAdmin } = useAuth()
+  const readiness = useUpstoxOrderReadiness(isAdmin)
+  return (
+    <p className="small-note muted" role="note">
+      Internal master.{' '}
+      {isAdmin && <>Upstox list: {upstoxListText(readiness.isError ? undefined : readiness.data)}. </>}
+      Broker keys not shown.
+    </p>
+  )
+}
+
 export function InstrumentsFnoPage() {
   return (
     <div className="page data-page">
@@ -240,6 +255,7 @@ export function InstrumentsFnoPage() {
         </div>
       </header>
 
+      <MasterNote />
       <MasterSearchPanel />
     </div>
   )

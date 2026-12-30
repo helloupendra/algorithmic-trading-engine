@@ -289,8 +289,8 @@ export interface ConnectorLine {
   signsInDaily: boolean
   /**
    * Gives the desk nothing yet: no data and no orders (Upstox while only its
-   * sign-in and account view are built). Listed, but never counted in the
-   * headline or raised as a sign-in to make: signing it in feeds nothing.
+   * sign-in and account view are built). Listed and counted, but never raised
+   * as a sign-in to make: signing it in feeds nothing.
    */
   deliversNothing: boolean
 }
@@ -442,12 +442,16 @@ export function connectorsSummary(
   } else {
     // An unchecked API-key connector is counted but not called ready, and does
     // not raise the alarm: the data runs on a feed that is.
-    const ready = configured.filter((l) => l.state === 'ready').length
+    // Every connector set up is counted, as every one is named beside the
+    // count: leaving Upstox out read "2/4 ready" over three ticks and five
+    // names (30 Dec 2026).
+    const setUp = lines.filter((l) => l.state !== 'not-set-up')
+    const ready = setUp.filter((l) => l.state === 'ready').length
     pulse = {
       key: 'connectors',
-      label: configured.length === 0 ? 'No connectors' : `Connectors ${ready}/${configured.length} ready`,
-      short: configured.length === 0 ? 'No connectors' : ready === configured.length ? 'Ready' : `${ready}/${configured.length} ready`,
-      tone: configured.length === 0 ? 'warn' : ready === configured.length ? 'pos' : 'idle',
+      label: setUp.length === 0 ? 'No connectors' : `Connectors ${ready}/${setUp.length} ready`,
+      short: setUp.length === 0 ? 'No connectors' : ready === setUp.length ? 'Ready' : `${ready}/${setUp.length} ready`,
+      tone: setUp.length === 0 ? 'warn' : ready === setUp.length ? 'pos' : 'idle',
       title: detail,
     }
   }

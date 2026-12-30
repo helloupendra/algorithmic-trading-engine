@@ -303,6 +303,7 @@ a.st--neg:hover { color: var(--neg); filter: brightness(1.15); }
 /* The kill switch at rest: quiet, but one press from the dialog that pulls it. */
 .st--ks svg { width: 13px; height: 13px; color: var(--text-3); flex: none; }
 .st--ks:hover svg { color: var(--neg); }
+.st__ks-short { display: none; }
 
 /* Holds a popover's trigger; the popover itself is fixed to the window. */
 .st-anchor { display: inline-flex; min-width: 0; }
@@ -661,6 +662,8 @@ button.pop__row:focus-visible { outline-offset: -2px; }
   .shell__search kbd { display: none; }
   .shell__status { gap: 9px; }
   .st--market .st__label { display: none; }
+  .st__ks { display: none; }
+  .st__ks-short { display: inline; }
 
   .shell__avatar { width: 32px; height: 32px; }
   /* A finger's width between the kill switch and the account menu. */

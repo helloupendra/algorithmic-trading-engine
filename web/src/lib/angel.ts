@@ -8,6 +8,8 @@
  * to say so instead of offering a form that would not work.
  */
 
+import { settingsInWords } from './plainWords'
+
 export interface AngelStatus {
   provider: string
   displayName: string
@@ -43,7 +45,7 @@ export function angelReadiness(status: AngelStatus | undefined): AngelReadiness 
     return {
       tone: 'neg',
       label: `Not configured — ${status.missing.length} value(s) missing`,
-      detail: `Add ${status.missing.join(', ')} to .env and restart the API.`,
+      detail: `Not saved on the server yet: ${settingsInWords(status.missing)}. The desk cannot use Angel One until they are.`,
     }
   }
   if (status.hasSession) {
@@ -62,8 +64,8 @@ export function angelFailureHint(message: string): string | null {
   if (text.includes('static ip'))
     return 'The SmartAPI app answers only from the IP it was registered with — try it on the server.'
   if (text.includes('totp') || text.includes('clock'))
-    return 'Check ANGEL_TOTP_SECRET, and that this machine’s clock is right.'
+    return 'Check the TOTP secret saved on the server, and that the server’s clock is right.'
   if (text.includes('not configured'))
-    return 'Fill the missing values in .env, then restart the API.'
+    return 'Some of Angel One’s login details are not saved on the server yet.'
   return null
 }

@@ -24,10 +24,11 @@ describe('agreementLine', () => {
 })
 
 describe('registeredLine', () => {
-  it('an unset static IP names the setting to fill', () => {
+  it('an unset static IP says so', () => {
     expect(registeredLine({ name: 'Angel One (SmartAPI)', setting: 'ANGEL_STATIC_IP', ip: null, matches: null }, '203.0.113.7')).toEqual({
       tone: 'neutral',
-      text: 'not set (ANGEL_STATIC_IP)',
+      text: 'not set',
+      help: null,
     })
   })
 
@@ -35,10 +36,11 @@ describe('registeredLine', () => {
     expect(registeredLine({ name: 'Angel One (SmartAPI)', setting: 'ANGEL_STATIC_IP', ip: '203.0.113.7', matches: true }, '203.0.113.7').tone).toBe('pos')
   })
 
-  it('a mismatch says the broker refuses and what both must name', () => {
+  it('a mismatch keeps the badge short and says below it what to do', () => {
     const line = registeredLine({ name: 'Angel One (SmartAPI)', setting: 'ANGEL_STATIC_IP', ip: '10.0.0.4', matches: false }, '203.0.113.7')
     expect(line.tone).toBe('neg')
-    expect(line.text).toBe('10.0.0.4 · not the server\'s IP: the broker refuses calls until ANGEL_STATIC_IP and the broker app both name 203.0.113.7')
+    expect(line.text).toBe("not this server's IP")
+    expect(line.help).toBe("Register 203.0.113.7 in the broker's app, and have the address saved on the server changed to it. Until then the broker can refuse this server.")
   })
 
   it('cannot compare without the server address', () => {

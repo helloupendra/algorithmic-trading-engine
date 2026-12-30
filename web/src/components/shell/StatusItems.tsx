@@ -329,7 +329,7 @@ function KillSwitchItem({ isAdmin }: { isAdmin: boolean }) {
     const body = (
       <>
         <span className="st__dot" aria-hidden="true" />
-        <span className="st__long">Kill switch on</span>
+        <span className="st__long">Kill switch: ON</span>
         <span className="st__short">Halted</span>
       </>
     )
@@ -356,7 +356,8 @@ function KillSwitchItem({ isAdmin }: { isAdmin: boolean }) {
         onClick={() => setPulling(true)}
       >
         <IconPower aria-hidden="true" />
-        <span className="st__long">Kill switch off</span>
+        <span className="st__ks">Kill switch: OFF</span>
+        <span className="st__ks-short">Kill: OFF</span>
       </button>
       {pulling && <KillSwitchDialog onClose={() => setPulling(false)} />}
     </>

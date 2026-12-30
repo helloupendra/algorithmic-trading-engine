@@ -21,15 +21,18 @@ import {
   useLiveSummaryNow,
   useProviderBindings,
   useProviderUsage,
+  useUpstoxOrderReadiness,
   useProviders,
   useSaveProviderCredentials,
   useTestProvider,
 } from '../../lib/queries'
 import type { Provider, ProviderTestResult } from '../../lib/types'
 import { formatAge, formatDateTime } from '../../lib/format'
-import { Badge, EmptyState, InlineError, Loading, Panel } from '../../components/ui'
+import { Advanced, Badge, EmptyState, InlineError, Loading, Panel } from '../../components/ui'
 import { CAPABILITY_LABELS, kindLabel, signsInItself as signsInAutomatically } from '../../lib/providers'
 import { usageView } from '../../lib/usage'
+import { upstoxUsageRow } from '../../lib/liveReady'
+import { settingsInWords } from '../../lib/plainWords'
 import { disconnectQuestion } from '../../lib/liveTrading'
 import { angelFailureHint, angelReadiness } from '../../lib/angel'
 import { dhanAutoSignInView } from '../../lib/dhanSignIn'
@@ -78,8 +81,8 @@ function AngelPanel() {
           )}
           {status.data.missing.length > 0 && (
             <div>
-              <span>Missing in .env</span>
-              <span className="mono">{status.data.missing.join(', ')}</span>
+              <span>Missing on the server</span>
+              <span>{settingsInWords(status.data.missing)}</span>
             </div>
           )}
         </div>
@@ -88,8 +91,12 @@ function AngelPanel() {
       <p className="muted small" style={{ marginTop: 10 }}>
         {status.data?.note ??
           'The SmartAPI app answers only from the static IP it was registered with.'}{' '}
-        Credentials are read from <code>.env</code> (ANGEL_*), so a change there needs an API restart.
+        The login details are kept on the server, not on this page.
       </p>
+      <Advanced>
+        Read from <code>.env</code> (ANGEL_*); a change there needs an API restart.
+        {(status.data?.missing.length ?? 0) > 0 && <> Missing: <span className="mono">{status.data!.missing.join(', ')}</span>.</>}
+      </Advanced>
 
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
         <button
@@ -167,7 +174,7 @@ function DhanAutoSignInPanel() {
           className="btn"
           onClick={() => signIn.mutate()}
           disabled={signIn.isPending || status.data?.configured === false}
-          title={status.data?.configured === false ? 'Add DHAN_PIN and DHAN_TOTP_SECRET to .env first' : undefined}
+          title={status.data?.configured === false ? "Dhan's PIN and TOTP secret are not saved on the server yet" : undefined}
         >
           {signIn.isPending ? 'Signing in…' : 'Sign in now'}
         </button>
@@ -191,6 +198,9 @@ function DhanAutoSignInPanel() {
 function UsagePanel({ provider }: { provider: Provider }) {
   const usage = useProviderUsage(provider.key)
   const view = usageView(usage)
+  const isUpstox = provider.key === 'upstox'
+  const readiness = useUpstoxOrderReadiness(isUpstox)
+  const rows = isUpstox ? view.rows.map((row) => upstoxUsageRow(row, readiness.data)) : view.rows
 
   return (
     <Panel title={`What we take from ${provider.displayName}`}>
@@ -205,7 +215,7 @@ function UsagePanel({ provider }: { provider: Provider }) {
             </tr>
           </thead>
           <tbody>
-            {view.rows.map((row) => (
+            {rows.map((row) => (
               <tr key={row.id}>
                 <td>{row.label}</td>
                 <td>
@@ -280,7 +290,7 @@ function CredentialsForm({ provider }: { provider: Provider }) {
         {provider.credentials.source === 'database' ? (
           <Badge tone="pos">saved by {provider.credentials.updatedBy ?? 'admin'}</Badge>
         ) : provider.credentials.source === 'config' ? (
-          <Badge tone="accent">server configuration (.env)</Badge>
+          <Badge tone="accent">saved on the server</Badge>
         ) : (
           <Badge tone="warn">not configured</Badge>
         )}
@@ -546,7 +556,7 @@ export function ConnectorDetailPage() {
 
       {connected === '1' && (
         <div className="alert alert--success" role="status">
-          {provider.displayName} connected — the token is saved. You can start the ingestor now.
+          {provider.displayName} connected — the token is saved. You can start its feed now, on Data → Feeds.
           <button
             type="button"
             className="btn btn--ghost btn--sm"

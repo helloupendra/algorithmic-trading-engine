@@ -376,7 +376,7 @@ describe('formats', () => {
       'Rate limit: 30 questions in 10 minutes. Try again in 20 s.',
     )
     expect(askErrorText(429, null, null)).toBe('The AI is rate-limited or busy. Try again in a minute.')
-    expect(askErrorText(503, { error: 'No key' }, null)).toMatch(/NVIDIA_API_KEY/)
+    expect(askErrorText(503, { error: 'No key' }, null)).toMatch(/No NVIDIA key is configured on the server/)
     expect(askErrorText(409, { error: 'Desk Assistant is switched off' }, null)).toBe(
       'Desk Assistant is switched off. It can be switched on in the Agents tab.',
     )

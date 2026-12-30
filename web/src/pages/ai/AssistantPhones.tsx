@@ -16,7 +16,7 @@ import { clockTime } from '../../lib/ai'
 import { iraAskUrl, phoneLabelProblem, shortcutSteps, useCreatePhone, usePhones, useRevokePhone } from '../../lib/ira'
 import type { PhoneTokenMade } from '../../lib/ira'
 import { ApiError } from '../../lib/api'
-import { Badge, Panel } from '../../components/ui'
+import { Badge, Panel, WaitText } from '../../components/ui'
 import { CopyButton } from './parts'
 import { errorText, useNow } from './common'
 
@@ -50,7 +50,7 @@ export function PhonesCard({ className = 'ai-side', showAppLink = true }: { clas
   return (
     <Panel title={<>Phones</>} className={`ai-phones ${className}`}>
       {phones.isPending ? (
-        <p className="faint ai-flush">Asking the API…</p>
+        <p className="faint ai-flush" role="status"><WaitText label="Asking the API…" /></p>
       ) : !p ? (
         <p className="small-note warn ai-flush">
           {phones.error instanceof ApiError && phones.error.status === 404

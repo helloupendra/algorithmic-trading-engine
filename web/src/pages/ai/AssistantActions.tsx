@@ -34,7 +34,7 @@ import {
 import type { ActionOutcome, CloseItems, ProposedAction } from '../../lib/aiActions'
 import { ApiError } from '../../lib/api'
 import { formatInrSigned } from '../../lib/format'
-import { Badge, Panel } from '../../components/ui'
+import { Badge, Panel, WaitText } from '../../components/ui'
 import { errorText, useNow } from './common'
 
 type CardState = 'waiting' | 'done' | 'partly' | 'failed' | 'cancelled' | 'expired' | 'locked' | 'closed' | 'replaced'
@@ -299,7 +299,7 @@ export function ActionPinCard() {
   return (
     <Panel title={<>Action PIN</>} className="ai-side">
       {status.isPending ? (
-        <p className="faint ai-flush">Asking the API…</p>
+        <p className="faint ai-flush" role="status"><WaitText label="Asking the API…" /></p>
       ) : !s ? (
         <p className="small-note warn ai-flush">
           {status.error instanceof ApiError && status.error.status === 404

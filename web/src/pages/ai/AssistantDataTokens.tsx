@@ -24,7 +24,7 @@ import {
 } from '../../lib/dataTokens'
 import type { DataScope, DataTokenMade } from '../../lib/dataTokens'
 import { ApiError } from '../../lib/api'
-import { Badge, Panel } from '../../components/ui'
+import { Badge, Panel, WaitText } from '../../components/ui'
 import { CopyButton } from './parts'
 import { errorText, useNow } from './common'
 
@@ -77,7 +77,7 @@ export function DataTokensCard({ className = 'ai-side' }: { className?: string }
   return (
     <Panel title={<>Data tokens</>} className={`ai-phones ${className}`}>
       {tokens.isPending ? (
-        <p className="faint ai-flush">Asking the API…</p>
+        <p className="faint ai-flush" role="status"><WaitText label="Asking the API…" /></p>
       ) : !t ? (
         <p className="small-note warn ai-flush">
           {tokens.error instanceof ApiError && tokens.error.status === 404

@@ -8,7 +8,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { UseQueryResult } from '@tanstack/react-query'
-import { formatPrice } from '../lib/format'
+import { formatPrice, waitedText } from '../lib/format'
 
 export function Panel({
   title,
@@ -135,11 +135,39 @@ export function InlineError({ error }: { error: unknown }) {
   )
 }
 
+/** How long a read may take before the page stops calling it "loading". */
+const WAIT_LIMIT_MS = 20_000
+
+/**
+ * `label` while a read is young; past the limit, that it is not available and
+ * since when. The answer replaces this whenever it comes: a late one is still
+ * shown, but nobody is left looking at "Asking…" for good.
+ */
+export function WaitText({ label }: { label: string }) {
+  const [since] = useState(() => new Date().toISOString())
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setLate(true), WAIT_LIMIT_MS)
+    return () => clearTimeout(timer)
+  }, [])
+  return <>{late ? waitedText(since) : label}</>
+}
+
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
     <p className="empty" role="status">
-      {label}
+      <WaitText label={label} />
     </p>
+  )
+}
+
+/** Names of settings, processes and commands, out of the owner's way but one press from whoever works on the server. */
+export function Advanced({ children }: { children: ReactNode }) {
+  return (
+    <details className="sys-details">
+      <summary>Advanced</summary>
+      {children}
+    </details>
   )
 }
 
