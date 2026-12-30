@@ -901,11 +901,14 @@ export function BacktestConfigurator({
                       id="bt-capital"
                       className="field__input"
                       type="number"
-                      min={100000}
-                      step={100000}
+                      min={1000}
+                      step={1000}
                       value={capital}
                       onChange={(e) => setCapital(e.target.value)}
                     />
+                    <span className="field__help">
+                      an entry that needs more than the money left (this, plus or minus the closed trades) is not taken
+                    </span>
                   </div>
                 </div>
                 <div className="field">

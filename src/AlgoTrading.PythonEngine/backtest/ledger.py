@@ -26,7 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
-from core.charges import CostModel
+from core.charges import CostModel, segment_of
 from strategies.base_strategy import StrategySignal
 
 LONG = "LONG"
@@ -147,6 +147,24 @@ def _side_for(leg_side: str) -> str:
     return LONG if str(leg_side).upper() == "BUY" else SHORT
 
 
+# The margin a sold option blocks, in rupees a lot: the platform's own round figures, not an exchange's SPAN sheet, and
+# with no relief for a hedge. Keep in step with GetMarginHeuristic (PaperTradingService.cs). The first match counts.
+SHORT_MARGIN_PER_LOT = (("BANKNIFTY", 150_000.0), ("FINNIFTY", 100_000.0), ("MIDCPNIFTY", 75_000.0),
+                        ("NIFTY", 120_000.0), ("SENSEX", 100_000.0), ("BANKEX", 150_000.0))
+OTHER_MARGIN_PER_LOT = 100_000.0
+
+
+def capital_of(side: str, symbol: str, price: float, lots: int, lot_size: int) -> float:
+    """
+    The money one leg ties up: price x quantity for a long leg, the margin for a short one (UsedCapitalOf in
+    PaperTradingService.cs). A share sold short is counted at its full value: its "lot" is one share.
+    """
+    if side == SHORT and not segment_of(symbol).endswith("-equity"):
+        name = str(symbol).upper()
+        return lots * next((margin for key, margin in SHORT_MARGIN_PER_LOT if key in name), OTHER_MARGIN_PER_LOT)
+    return abs(price) * lots * lot_size
+
+
 class PaperLedger:
     """Positions in lots x lot size, with realized/unrealized P&L and charges."""
 
@@ -234,8 +252,34 @@ class PaperLedger:
         return self.realized_pnl() + self.unrealized_pnl() - self.charges
 
     def used_capital(self) -> float:
-        """Premium notional of the open book (avg x lots x lot size)."""
-        return sum(abs(p.avg_price) * p.lots * p.lot_size for p in self._open.values())
+        """What the open book ties up: premium paid for long legs, margin for short ones."""
+        return sum(capital_of(p.side, p.symbol, p.avg_price, p.lots, p.lot_size) for p in self._open.values())
+
+    def cost_to_open(self, group_id: str, legs: List[Dict[str, Any]]) -> float:
+        """
+        What an entry takes from the run's money: a bought leg its premium after slippage, a sold leg its margin, and
+        the charges of both. A leg that only reduces an open position of the same group opens nothing and costs
+        nothing here.
+        """
+        total = 0.0
+        for leg in legs or []:
+            order, symbol = str(leg.get("side") or "").upper(), str(leg.get("symbol") or "")
+            if order not in ("BUY", "SELL") or leg.get("price") is None:
+                continue
+            lots, side = int(leg.get("quantity") or 0), _side_for(order)
+            pos = self._open.get((str(group_id), symbol))
+            if pos is not None and pos.side != side:
+                lots -= pos.lots
+            if lots <= 0:
+                continue
+            price = float(leg["price"])
+            if self.costs is None:
+                charges = self.charges_per_lot * lots
+            else:
+                price = self.costs.fill_price(order, price)
+                charges = self.costs.for_symbol(symbol).fill_charges(order, price * lots * self.lot_size)
+            total += capital_of(side, symbol, price, lots, self.lot_size) + charges
+        return total
 
     @property
     def trades(self) -> int:

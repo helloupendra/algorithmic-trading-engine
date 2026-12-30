@@ -65,6 +65,14 @@ are enforced in the **backtest only** (the live runner applies `filters`, not th
 | `contract` | For a bare BUY/SELL signal: how many strikes in or out of the money, and whether to flip the side | `backtest/rules.py` |
 | `costs` | Off unless the run sets it: setting any of its fields turns it on, with the defaults for the rest. On, every fill pays slippage a side, `slippage_percent` of the premium (0.5% by default) and at least ₹0.05 (`min_slippage`); 0.5% is about four times the half-spread measured at the money from the desk's own bid and ask (0.12% NIFTY, 0.15% BANKNIFTY, 0.12% SENSEX, 34 sessions to 30 Oct 2026), the rest standing for latency and a fast market, so a buy fills above the bar's price and a sell below it; and brokerage, STT, exchange, SEBI, stamp duty and GST on its turnover. The flat charge per lot is then ignored. Off, fills pay no slippage (see Data honesty). MCX fills take MCX's own rates: CTT 0.05% (options) or 0.01% (futures) on the sell side, MCX's 0.0418% or 0.0021%, stamp 0.003% or 0.002% on the buy side. NSE and BSE futures and shares take theirs too (table in the strategies module, section 11), shares always as intraday; a run's own STT, exchange or stamp figure applies only to options, as on MCX | `core/charges.py` (`CostModel`), applied in `backtest/ledger.py`; shared with the research harness and, rate for rate, with the live run history (`ChargeSchedule` in `OptionCharges.cs`) |
 
+**The capital is a limit too, for every strategy.** An entry is taken only when the run's free money covers it, all
+its legs or none (`backtest/engine.py`, `backtest/ledger.py`). Free money is the starting capital, plus or minus the
+closed trades, less charges and what the open positions tie up, as the portfolio's available capital is counted. A
+bought option ties up its premium; a sold one the platform's flat margin per lot (NIFTY ₹1,20,000, BANKNIFTY
+₹1,50,000), a round figure with no relief for a hedge; a share its full price. A refused entry is a skipped entry
+("not enough capital: ₹39,098 needed, ₹30,000 free"), counted as `capitalRefusals`. The lots are never reduced to
+fit. Runs before 30 Dec 2026 did not check this: run 1294 bought 5 lots for ₹39,098 on ₹30,000.
+
 Every blocked entry and every rule-driven exit is counted in the run summary (`limitBlocks`,
 `runExits`, `limitDayCloses`) and explained in its data notes, so "it traded less" is never mistaken
 for "it traded better". The console edits all of this on `/research/backtests/new`

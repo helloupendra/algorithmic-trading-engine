@@ -259,6 +259,7 @@ class BacktestSession:
         self.bars_processed = 0
         self.total_bars = 0
         self.skipped_entries: List[Dict[str, Any]] = []
+        self.capital_refusals = 0            # entries the run's money could not pay for
         self.skipped_after_eod = 0
         self.eod_square_offs = 0
         #: Days closed early by a per-day overall rule.
@@ -346,6 +347,14 @@ class BacktestSession:
     def _note(self, text: str) -> None:
         if text not in self.data_notes:
             self.data_notes.append(text)
+
+    def _free_capital(self) -> float:
+        """
+        The money an entry can use, as the portfolio's available capital is counted: the starting capital, plus what
+        closed trades made or lost, less charges and the premium of what is open. An open profit is not money yet.
+        """
+        return (self.run.initial_capital + self.ledger.realized_pnl() - self.ledger.charges
+                - self.ledger.used_capital())
 
     def _skip(self, t_iso: str, symbol: str, reason: str) -> None:
         self.skipped_entries.append({"atUtc": t_iso, "symbol": symbol, "reason": reason})
@@ -969,6 +978,14 @@ class BacktestSession:
                         self.log(f"[CLOSE] {leg['symbol']}: no candle at {format_ist(t)} IST, using last mark {price:.2f}")
                 leg["price"] = price
 
+        if sig.signal_type == "OPEN_GROUP":
+            needed, free = self.ledger.cost_to_open(group_id, legs), self._free_capital()
+            if needed > max(0.0, free):
+                self.capital_refusals += 1
+                symbols = ", ".join(str(leg["symbol"]) for leg in legs) or group_id
+                self._skip(t_iso, symbols, f"not enough capital: ₹{needed:,.0f} needed, ₹{max(0.0, free):,.0f} free")
+                return
+
         result = self.ledger.apply(sig.signal_type, group_id, legs, t_iso, sig.reason)
         if sig.signal_type == "CLOSE_GROUP":
             self._book_closes(result, t)
@@ -1272,6 +1289,11 @@ class BacktestSession:
             breakdown = ", ".join(f"{rule} {count}" for rule, count in sorted(self.limiter.blocked.items(),
                                                                              key=lambda kv: -kv[1]))
             notes.append(f"Run limits refused {sum(self.limiter.blocked.values())} entry(ies): {breakdown}.")
+        if self.capital_refusals:
+            notes.append(
+                f"Not enough capital: {self.capital_refusals} entry(ies) cost more than the money the run had left "
+                f"(₹{self.run.initial_capital:,.0f} to start, plus or minus its trades) and were not taken."
+            )
         if self.exit_manager.counts:
             breakdown = ", ".join(f"{rule.replace('_', ' ')} {count}"
                                   for rule, count in sorted(self.exit_manager.counts.items(), key=lambda kv: -kv[1]))
@@ -1303,6 +1325,7 @@ class BacktestSession:
             "slippage": round(self.ledger.slippage, 4),
             "runRules": self.rules.to_dict(),
             "limitBlocks": dict(self.limiter.blocked),
+            "capitalRefusals": self.capital_refusals,
             "runExits": dict(self.exit_manager.counts),
             "limitDayCloses": self.limit_day_closes,
             "realizedPnl": round(self.ledger.realized_pnl(), 4),

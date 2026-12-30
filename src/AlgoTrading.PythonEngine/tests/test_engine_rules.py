@@ -22,6 +22,7 @@ from test_engine import (  # the shared fake API, scripted strategy and helpers
     contract_symbol,
     make_api,
     open_ce,
+    open_legs,
     option_rows,
     reason_of,
     run_row,
@@ -134,6 +135,65 @@ class ContractTests(EngineRunner, unittest.TestCase):
         api.candles[(itm, "5")] = option_rows(itm, [DAY1], lambda i: 150.0 + i)
         self.run_engine(api, {2: buy_signal()}, run_row(DAY1, DAY1, contract={"strike_offset": 1}))
         self.assertEqual(opened_symbols(api), [itm])
+
+
+class CapitalTests(EngineRunner, unittest.TestCase):
+    """The run's capital pays for its entries. A lot is 30 units; the CE costs 100 + the bar's number."""
+
+    def run_with(self, capital, script, price=lambda i: 100.0 + i, **params):
+        api = make_api(price)
+        self.run_engine(api, script, {**run_row(DAY1, DAY1, **params), "initialCapital": capital})
+        return api, summary_of(api)
+
+    def test_an_entry_the_capital_cannot_pay_for_is_not_taken(self):
+        # 5 lots at 102: 102 x 150 = 15,300.
+        api, summary = self.run_with(15_000, {2: open_ce(5)})
+        self.assertEqual([], api.signals)
+        self.assertEqual(1, summary["capitalRefusals"])
+        self.assertEqual("not enough capital: ₹15,300 needed, ₹15,000 free", summary["skippedEntries"][0]["reason"])
+        self.assertIn("Not enough capital: 1 entry(ies)", " ".join(summary["dataNotes"]))
+
+    def test_an_entry_that_costs_exactly_the_capital_is_taken(self):
+        api, summary = self.run_with(15_300, {2: open_ce(5)})
+        self.assertEqual([CE], opened_symbols(api))
+        self.assertEqual(0, summary["capitalRefusals"])
+        self.assertNotIn("Not enough capital", " ".join(summary["dataNotes"]))
+
+    def test_the_premium_of_an_open_position_is_not_free(self):
+        # g1 holds 102 x 30 = 3,060 of 6,000; g2 asks 103 x 30 = 3,090 and gets it only once g1 is sold.
+        script = {2: open_ce(1, "g1"), 3: open_ce(1, "g2"), 5: close_ce(1, "g1"), 6: open_ce(1, "g3")}
+        api, summary = self.run_with(6_000, script)
+        self.assertEqual(2, len(opened_symbols(api)))
+        self.assertEqual(1, summary["capitalRefusals"])
+
+    def test_a_loss_leaves_less_and_a_profit_more(self):
+        script = {1: open_ce(1, "g1"), 21: close_ce(1, "g1"), 22: open_ce(1, "g2")}
+        # Up: 101 -> 121 makes 600, so 3,100 becomes 3,700 and pays 122 x 30 = 3,660.
+        self.assertEqual(0, self.run_with(3_100, script)[1]["capitalRefusals"])
+        # Down: 199 -> 179 loses 600, so 5,970 becomes 5,370; 5,400 is asked at bar 22 with the price back at 180.
+        prices = {1: 199.0, 21: 179.0, 22: 180.0}
+        self.assertEqual(1, self.run_with(5_970, script, lambda i: prices.get(i, 185.0))[1]["capitalRefusals"])
+
+    def test_charges_count_too(self):
+        # 102 x 30 = 3,060, and Rs 40 a lot.
+        self.assertEqual(1, self.run_with(3_099, {2: open_ce(1)}, charges_per_lot=40)[1]["capitalRefusals"])
+        self.assertEqual(0, self.run_with(3_100, {2: open_ce(1)}, charges_per_lot=40)[1]["capitalRefusals"])
+        # A cost model's slippage and charges are in the price as well.
+        costs = {"slippage_percent": 0.5}
+        self.assertEqual(1, self.run_with(3_060, {2: open_ce(1)}, costs=costs)[1]["capitalRefusals"])
+
+    def test_a_sold_option_needs_its_margin_and_buying_it_back_is_never_refused(self):
+        # BANKNIFTY blocks Rs 1,50,000 a lot, whatever the premium.
+        script = {2: open_legs([("atm_ce", "SELL", 1)]), 40: open_legs([("atm_ce", "BUY", 1)])}
+        api, summary = self.run_with(149_999, {2: script[2]})
+        self.assertEqual((0, 1), (len(api.signals), summary["capitalRefusals"]))
+        api, summary = self.run_with(150_000, script)
+        self.assertEqual((2, 0), (len(api.signals), summary["capitalRefusals"]))
+
+    def test_a_pair_is_taken_whole_or_not_at_all(self):
+        straddle = {2: open_legs([("atm_ce", "SELL", 1), ("atm_pe", "SELL", 1)])}
+        self.assertEqual([], self.run_with(299_999, straddle)[0].signals)
+        self.assertEqual(2, len(opened_symbols(self.run_with(300_000, straddle)[0])))
 
 
 class CostTests(EngineRunner, unittest.TestCase):
