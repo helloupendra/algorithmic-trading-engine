@@ -65,6 +65,20 @@ and retention limits. Disabling one provider or the scheduler does not disable e
   ([Providers](#providers-nvidia-and-amazon-bedrock)).
 - **Text a model reads is data, not instructions.** This matters from Phase 3, when agents read news and filings.
 
+## What it costs
+
+`GET /api/Ai/costs?days=7` answers the rupees per agent and per IST day, with each day's total. `/ai` shows today's
+total and the table; `/ai/calls` shows the same table and what each call added.
+
+| Who answered | What is shown |
+|---|---|
+| `claude-code:` (the owner's Claude subscription) | ₹0 extra: the monthly fee is paid whatever the desk asks |
+| NVIDIA (`owner/model`) | ₹0: the free tier |
+| Bedrock (`bedrock:`, `bedrock-oss:`) | an estimate from the list prices in the settings, in rupees at the latest recorded USDINR close |
+| Any other paid service, or a model with no price in the settings | "not known", never ₹0 |
+
+Cached input tokens are counted at the full input price, so an estimate is never below the bill (`AiCosts`).
+
 ## Tiers and chains
 
 A tier is an ordered chain of models. When a model fails, the call moves to the next one. A model fails when it:

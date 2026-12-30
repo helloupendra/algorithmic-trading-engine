@@ -84,6 +84,38 @@ export interface AiTier {
   updatedBy: string | null
 }
 
+/**
+ * Who pays for a call: the owner's Claude subscription or a free tier (nothing extra), a bill by the token, a paid
+ * service whose price is not known here, or nobody, when no model answered.
+ */
+export type CostBasis = 'subscription' | 'free' | 'metered' | 'unpriced' | 'none'
+
+/** One IST day. `rupees` is null when calls were billed and the dollar's rate was not on record. */
+export interface AiCostDay {
+  date: string
+  calls: number
+  tokens: number
+  rupees: number | null
+  /** Calls on the Claude subscription, billed by the token, and billed at a price not known here. */
+  subscription: number
+  metered: number
+  unpriced: number
+}
+
+export interface AiCostAgent {
+  key: string
+  name: string
+  days: AiCostDay[]
+}
+
+/** Newest day first, in the totals and in every agent. */
+export interface AiCosts {
+  days: AiCostDay[]
+  agents: AiCostAgent[]
+  rupeesPerDollar: number | null
+  rateDate: string | null
+}
+
 export interface AiToday {
   calls: number
   ok: number
@@ -280,6 +312,10 @@ export interface AiCallSummary {
   rounds: number
   /** The owner's 👍 (1) or 👎 (-1) on the answer; null when none was given. */
   feedback: FeedbackScore | null
+  /** Who pays for it; undefined from an API build before costs. */
+  costBasis?: CostBasis
+  /** Rupees it added to a bill; null when it was billed and the amount is not known. */
+  costRupees?: number | null
   /** Memories the answer was given; null from an API without memory. */
   memoryCount: number | null
 }
@@ -390,6 +426,28 @@ function readHealth(h: AiModelHealth): AiModelHealth {
   }
 }
 
+export function readCosts(raw: unknown): AiCosts {
+  const o = need<AiCosts>(raw, ['days', 'agents'], 'AI cost')
+  return { days: list(o.days), agents: list<AiCostAgent>(o.agents).map((a) => ({ ...a, days: list(a.days) })), rupeesPerDollar: o.rupeesPerDollar ?? null, rateDate: o.rateDate ?? null }
+}
+
+/** Rupees of a day or a call: "₹0", "₹0.42", "₹1,250"; "not known" for a billed amount nobody can work out. */
+export function costText(rupees: number | null | undefined, unpriced = 0): string {
+  if (rupees == null) return 'not known'
+  const amount = rupees > 0 && rupees < 100 ? `₹${rupees.toFixed(2)}` : `₹${grouped.format(Math.round(rupees))}`
+  return unpriced > 0 ? `${amount} + ?` : amount
+}
+
+/** Why a day's cost is what it is, in one sentence. */
+export function costReason(d: Pick<AiCostDay, 'calls' | 'subscription' | 'metered' | 'unpriced'>): string {
+  if (d.calls === 0) return 'No call to a model.'
+  const parts: string[] = []
+  if (d.metered > 0) parts.push(`${grouped.format(d.metered)} billed by the token, estimated from list prices`)
+  if (d.unpriced > 0) parts.push(`${grouped.format(d.unpriced)} billed at a price not known here`)
+  if (parts.length > 0) return `${parts.join('; ')}.`
+  return d.subscription > 0 ? 'In the Claude subscription: nothing extra is paid.' : 'Free: nothing was billed.'
+}
+
 export function readAgents(raw: unknown): AiAgentsResponse {
   const o = need<AiAgentsResponse>(raw, ['agents'], 'agent list')
   return {
@@ -476,6 +534,15 @@ export function useAiOverview() {
     queryKey: ['ai', 'overview'],
     queryFn: async () => readOverview(await api.get<unknown>('/api/Ai/overview')),
     refetchInterval: 15_000,
+  })
+}
+
+/** What the AI cost in rupees, per agent and day. */
+export function useAiCosts(days = 7) {
+  return useQuery({
+    queryKey: ['ai', 'costs', days],
+    queryFn: async () => readCosts(await api.get<unknown>(`/api/Ai/costs?days=${days}`)),
+    refetchInterval: 30_000,
   })
 }
 

@@ -10,6 +10,8 @@ import {
   catalogGroups,
   chainProblem,
   chatReducer,
+  costReason,
+  costText,
   decodeStreamEvent,
   fallbackNote,
   formatSeconds,
@@ -24,6 +26,7 @@ import {
   parseInline,
   parseSse,
   readCallsPage,
+  readCosts,
   readModels,
   readOverview,
   retryAfterSeconds,
@@ -1699,5 +1702,26 @@ describe('the Phase 4 agents on the Reports tab', () => {
     expect(toolLabel('get_data_checks', '{"reportId":5}').label).toBe('Data check #5')
     expect(toolLabel('get_circulars', '{"applies":"yes"}')).toEqual({ label: 'Circulars', detail: 'applies: yes' })
     expect(toolLabel('get_research_notes', '{"week":"2026-10-11"}').label).toBe('Research note 2026-10-11')
+  })
+})
+
+describe('what the AI cost', () => {
+  const day = (over: object) => ({ calls: 5, subscription: 0, metered: 0, unpriced: 0, ...over })
+
+  it('writes rupees, and never a missing amount as zero', () => {
+    expect([costText(0), costText(0.4216), costText(1250.4), costText(null)]).toEqual(['₹0', '₹0.42', '₹1,250', 'not known'])
+    expect(costText(27, 2)).toBe('₹27.00 + ?')
+  })
+
+  it('says why a day cost what it did', () => {
+    expect(costReason(day({ subscription: 5 }))).toBe('In the Claude subscription: nothing extra is paid.')
+    expect(costReason(day({}))).toBe('Free: nothing was billed.')
+    expect(costReason(day({ calls: 0 }))).toBe('No call to a model.')
+    expect(costReason(day({ metered: 3, unpriced: 2 }))).toBe('3 billed by the token, estimated from list prices; 2 billed at a price not known here.')
+  })
+
+  it('reads the answer, with the dollar only when it was needed', () => {
+    const c = readCosts({ days: [{ date: '2026-12-31', rupees: 0 }], agents: [{ key: 'ai-trader', name: 'AI Trader', days: [] }] })
+    expect([c.days.length, c.agents[0].name, c.rupeesPerDollar, c.rateDate]).toEqual([1, 'AI Trader', null, null])
   })
 })

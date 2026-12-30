@@ -4,7 +4,7 @@
  * Where the models come from (the provider, its base URL, whether the
  * server holds a key, the free tier's terms), the tiers with their chains in
  * fallback order, what the AI did today (calls, outcomes, tokens, time,
- * fallbacks, per model), the rate limits as they stand, the last answer and
+ * fallbacks, per model), what it cost in rupees per agent and day, the rate limits as they stand, the last answer and
  * the last error, and every agent with its status. Each part links to the tab
  * that has it in full.
  *
@@ -13,12 +13,13 @@
  */
 
 import { Link } from 'react-router-dom'
-import { formatSeconds, formatTokens, callTime, healthByModel, modelName } from '../../lib/ai'
+import { costReason, costText, formatSeconds, formatTokens, callTime, healthByModel, modelName } from '../../lib/ai'
 import type { AiAgent, AiLimits, AiModelHealth, AiOverview, AiTier } from '../../lib/ai'
-import { useAiAgents, useAiOverview } from '../../lib/ai'
+import { useAiAgents, useAiCosts, useAiOverview } from '../../lib/ai'
 import { formatAge, formatDateTime, formatTime } from '../../lib/format'
 import { Advanced, Badge, EmptyState, InlineError, Loading, Panel, StatTile } from '../../components/ui'
 import { IconChip, IconClock, IconLayers, IconPulse, IconUsers } from '../../components/icons'
+import { AiCostPanel } from './AiCostPanel'
 import { BedrockLines, CallLink, ChainChips, HealthLine, KeyBadge, ModelLabel, StatusPill, nvidiaRole } from './parts'
 import { errorText, useNow } from './common'
 import '../system/health/health.css'
@@ -56,8 +57,10 @@ function ProviderPanel({ o }: { o: AiOverview }) {
 
 function TodayTiles({ o }: { o: AiOverview }) {
   const t = o.today
+  const cost = useAiCosts().data?.days[0]
   return (
     <div className="stat-grid stat-grid--pair ai-tiles">
+      <StatTile label="Extra cost today" value={cost ? costText(cost.rupees, cost.unpriced) : '—'} sub={cost ? costReason(cost) : 'adding up'} />
       <StatTile
         label="Calls today"
         value={formatTokens(t.calls)}
@@ -374,6 +377,7 @@ export function AiOverviewPage() {
         <>
           <ProviderPanel o={o} />
           <TodayTiles o={o} />
+          <AiCostPanel />
           <div className="two-col ai-cols">
             <TiersPanel tiers={o.tiers} health={o.health} now={now} />
             <div className="stack-list">

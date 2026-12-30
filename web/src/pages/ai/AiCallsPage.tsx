@@ -30,6 +30,8 @@ import {
   attemptLabel,
   sourceLabel,
   callTime,
+  costReason,
+  costText,
   formatSeconds,
   formatTokens,
   modelName,
@@ -42,6 +44,7 @@ import {
 import type { AiCallDetail, AiCallFilters, AiCallSummary } from '../../lib/ai'
 import { formatAge, formatDateTime } from '../../lib/format'
 import { EmptyState, InlineError, Loading, Panel } from '../../components/ui'
+import { AiCostPanel } from './AiCostPanel'
 import { AnswerText } from './AnswerText'
 import { ChainChips, FeedbackMark, MemoryLinks, ModelLabel, OutcomeBadge, ToolStepRow } from './parts'
 import { useNow } from './common'
@@ -63,6 +66,19 @@ function Tokens({ call }: { call: Pick<AiCallSummary, 'promptTokens' | 'completi
     <span title={`${formatTokens(call.promptTokens)} in · ${formatTokens(call.completionTokens)} out`}>
       {formatTokens(call.totalTokens)}
       <span className="ai-only-s faint"> tokens</span>
+    </span>
+  )
+}
+
+/** Rupees the call added to a bill; "—" when no model answered. */
+function Cost({ call }: { call: Pick<AiCallSummary, 'costBasis' | 'costRupees'> }) {
+  const basis = call.costBasis
+  if (!basis || basis === 'none') return <span className="faint">—</span>
+  const one = { calls: 1, subscription: 0, metered: 0, unpriced: 0 }
+  return (
+    <span title={costReason(basis === 'free' ? one : { ...one, [basis]: 1 })}>
+      {costText(call.costRupees)}
+      <span className="ai-only-s faint"> cost</span>
     </span>
   )
 }
@@ -122,6 +138,13 @@ function CallDetail({ call, now }: { call: AiCallDetail; now: number }) {
         <div>
           <span className="muted">Tokens in all</span>
           <span>{formatTokens(call.totalTokens)}</span>
+        </div>
+        <div>
+          <span className="muted">Extra cost</span>
+          <span>
+            <Cost call={call} />
+            {call.costBasis === 'subscription' && <span className="faint"> in the subscription</span>}
+          </span>
         </div>
         <div>
           <span className="muted">Finish reason</span>
@@ -324,6 +347,9 @@ function CallRow({ call, selected, now, onOpen }: { call: AiCallSummary; selecte
       <td className={`num ai-c-tokens ${call.totalTokens == null ? 'ai-c-none' : ''}`}>
         <Tokens call={call} />
       </td>
+      <td className={`num ai-c-cost ${!call.costBasis || call.costBasis === 'none' ? 'ai-c-none' : ''}`}>
+        <Cost call={call} />
+      </td>
       <td className="ai-c-summary">
         <span className="ai-c-summary__text">{call.summary || <span className="faint">—</span>}</span>
         {call.error && call.outcome !== 'ok' && (
@@ -428,6 +454,8 @@ export function AiCallsPage() {
         </Panel>
       )}
 
+      <AiCostPanel />
+
       <div className="ai-tools">
         <select className="field__input field__input--sm ai-select" aria-label="Agent" value={filters.agent} onChange={(e) => setFilter('agent', e.target.value)}>
           <option value="">Every agent</option>
@@ -497,6 +525,9 @@ export function AiCallsPage() {
                   </th>
                   <th className="num">Seconds</th>
                   <th className="num">Tokens</th>
+                  <th className="num" title="Rupees the call added to a bill. A call on the Claude subscription adds nothing.">
+                    Extra cost
+                  </th>
                   <th>Question</th>
                 </tr>
               </thead>

@@ -980,6 +980,10 @@ a.ai-call-link:hover { text-decoration: underline; }
 /* --- calls ---------------------------------------------------------------------------- */
 /* Words a stacked row needs that a column header says on a desk screen. */
 .ai-only-s { display: none; }
+.table.ai-costs tbody th { text-align: left; font-weight: 500; white-space: normal; }
+.table.ai-costs .ai-costs__total th,
+.table.ai-costs .ai-costs__total td { font-weight: 700; background: var(--brand-soft); }
+.table.ai-costs .cell-sub { font-weight: 400; }
 .ai-calls .ai-c-summary { max-width: 420px; }
 .ai-c-summary__text,
 .ai-c-summary__err {
@@ -1431,6 +1435,7 @@ a.ai-subject:hover { text-decoration: underline; }
   .table.ai-calls .ai-c-model,
   .table.ai-calls .ai-c-secs,
   .table.ai-calls .ai-c-tokens,
+  .table.ai-calls .ai-c-cost,
   .table.ai-calls .ai-c-tools,
   .table.ai-calls .ai-c-fb { order: 4; font-size: 12px; text-align: left; }
   .table.ai-calls .ai-c-who { order: 5; font-size: 12px; }

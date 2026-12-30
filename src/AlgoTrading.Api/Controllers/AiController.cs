@@ -340,9 +340,88 @@ public class AiController : ControllerBase
             .ToListAsync(cancellationToken);
 
         var now = Now();
-        var page = rows.Take(take).Select(r => ToSummary(r, now)).ToList();
+        var page = await WithCostAsync(rows.Take(take).Select(r => ToSummary(r, now)).ToList(), cancellationToken);
         return Ok(new AiCallPage(page, rows.Count > take ? page[^1].Id : null));
     }
+
+    // ---------- costs -------------------------------------------------------
+
+    /// <summary>
+    /// What the AI cost in rupees: every agent, day by day (IST), newest day first, with each day's total. A call on the
+    /// owner's Claude subscription adds nothing; one billed by the token is an estimate from list prices.
+    /// </summary>
+    [HttpGet("costs")]
+    public async Task<IActionResult> Costs([FromQuery] int days = 7, CancellationToken cancellationToken = default)
+    {
+        days = Math.Clamp(days, 1, MaxCostDays);
+        var today = IstTime.DateOf(Now());
+        var dates = Enumerable.Range(0, days).Select(i => today.AddDays(-i)).ToList();
+        var since = IstTime.StartOfDayUtc(dates[^1]);
+
+        var rows = await _db.AiCalls.AsNoTracking()
+            .Where(x => x.CreatedUtc >= since)
+            .Select(x => new { x.CreatedUtc, x.AgentKey, x.Model, x.PromptTokens, x.CompletionTokens, x.TotalTokens })
+            .ToListAsync(cancellationToken);
+
+        var settings = _settings.CurrentValue;
+        var priced = rows
+            .Select(r => new CostRow(IstTime.DateOf(r.CreatedUtc), r.AgentKey, r.TotalTokens ?? (r.PromptTokens ?? 0) + (r.CompletionTokens ?? 0),
+                AiCosts.Of(r.Model, r.PromptTokens ?? 0, r.CompletionTokens ?? 0, settings)))
+            .ToList();
+        var rate = priced.Any(r => r.Cost.Usd > 0) ? await RupeesPerDollarAsync(cancellationToken) : null;
+
+        var agents = priced
+            .GroupBy(r => r.AgentKey, StringComparer.Ordinal)
+            .Select(g => new AiCostAgent(g.Key, AiCatalog.AgentName(g.Key), CostDays(g.ToList(), dates, rate?.Rate)))
+            .OrderByDescending(a => a.Days.Sum(d => d.Rupees ?? 0m))
+            .ThenByDescending(a => a.Days.Sum(d => d.Tokens))
+            .ThenBy(a => a.Name, StringComparer.Ordinal)
+            .ToList();
+        return Ok(new AiCostsDto(CostDays(priced, dates, rate?.Rate), agents, rate?.Rate, rate?.Date));
+    }
+
+    private static IReadOnlyList<AiCostDay> CostDays(IReadOnlyList<CostRow> rows, IReadOnlyList<DateOnly> dates, decimal? rate)
+    {
+        var byDay = rows.ToLookup(r => r.Day);
+        return dates.Select(d =>
+        {
+            var day = byDay[d].ToList();
+            decimal usd = day.Sum(r => r.Cost.Usd ?? 0m);
+            return new AiCostDay(d, day.Count, day.Sum(r => r.Tokens),
+                usd == 0m ? 0m : rate is null ? null : Math.Round(usd * rate.Value, 2),
+                day.Count(r => r.Cost.Basis == AiCosts.Subscription),
+                day.Count(r => r.Cost.Basis == AiCosts.Metered),
+                day.Count(r => r.Cost.Basis == AiCosts.Unpriced));
+        }).ToList();
+    }
+
+    /// <summary>The dollar in rupees at its latest recorded daily close; null when none is on record.</summary>
+    private async Task<RupeeRate?> RupeesPerDollarAsync(CancellationToken cancellationToken) =>
+        await _db.MarketGlobalDaily.AsNoTracking()
+            .Where(g => g.Symbol == "USDINR" && g.Close > 0)
+            .OrderByDescending(g => g.Date)
+            .Select(g => new RupeeRate(g.Close, g.Date))
+            .FirstOrDefaultAsync(cancellationToken);
+
+    /// <summary>The calls with what each added to a bill.</summary>
+    private async Task<List<AiCallSummary>> WithCostAsync(IReadOnlyList<AiCallSummary> calls, CancellationToken cancellationToken)
+    {
+        var settings = _settings.CurrentValue;
+        var costs = calls.Select(c => AiCosts.Of(c.Model, c.PromptTokens ?? 0, c.CompletionTokens ?? 0, settings)).ToList();
+        var rate = costs.Any(c => c.Usd > 0) ? await RupeesPerDollarAsync(cancellationToken) : null;
+        return calls.Zip(costs, (call, cost) => call with
+        {
+            CostBasis = cost.Basis,
+            CostRupees = cost.Usd is not decimal usd ? null : usd == 0m ? 0m : rate is null ? null : Math.Round(usd * rate.Rate, 2),
+        }).ToList();
+    }
+
+    private sealed record CostRow(DateOnly Day, string AgentKey, long Tokens, AiCost Cost);
+
+    private sealed record RupeeRate(decimal Rate, DateOnly Date);
+
+    /// <summary>The most days one costs answer covers.</summary>
+    private const int MaxCostDays = 31;
 
     /// <summary>One call in full: what was sent, every model tried, the reasoning and the answer.</summary>
     [HttpGet("calls/{id:long}")]
@@ -351,9 +430,9 @@ public class AiController : ControllerBase
         var x = await _db.AiCalls.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
         if (x is null) return NotFound(new { error = $"No call {id}." });
 
-        var summary = ToSummary(new CallRow(x.Id, x.CreatedUtc, x.CompletedUtc, x.AgentKey, x.Tier, x.Source, x.RequestedBy, x.Model,
+        var summary = (await WithCostAsync([ToSummary(new CallRow(x.Id, x.CreatedUtc, x.CompletedUtc, x.AgentKey, x.Tier, x.Source, x.RequestedBy, x.Model,
             x.Outcome, x.AttemptsJson, x.Seconds, x.PromptTokens, x.CompletionTokens, x.TotalTokens, x.Summary, x.Error, x.ConversationId,
-            x.ToolCalls, x.Rounds, x.FeedbackScore, x.MemoryIdsJson), Now());
+            x.ToolCalls, x.Rounds, x.FeedbackScore, x.MemoryIdsJson), Now())], cancellationToken))[0];
 
         return Ok(new AiCallDetail(
             summary.Id, summary.Utc, summary.CompletedUtc, summary.AgentKey, summary.AgentName, summary.Tier, summary.Source,
@@ -372,6 +451,8 @@ public class AiController : ControllerBase
                 // A voice note's transcription and a spoken reply are one request and one answer each.
                 x.AgentKey is not (AiCatalog.VoiceTranscribe or AiCatalog.VoiceSpeak)))
         {
+            CostBasis = summary.CostBasis,
+            CostRupees = summary.CostRupees,
             MemoryIds = AiGateway.MemoryIds(x.MemoryIdsJson),
             Feedback = x.FeedbackScore is int score
                 ? new AiFeedbackDto(score, x.FeedbackNote, x.FeedbackBy, Utc(x.FeedbackUtc) ?? Utc(x.CreatedUtc)!.Value)
@@ -1815,7 +1896,21 @@ public sealed record AiCallSummary(
 
     /// <summary>How many memories the call was given.</summary>
     public int MemoryCount { get; init; }
+
+    /// <summary>Who pays: <c>subscription</c>, <c>free</c>, <c>metered</c>, <c>unpriced</c>, or <c>none</c> when no model answered (<see cref="AiCosts"/>).</summary>
+    public string CostBasis { get; init; } = AiCosts.None;
+
+    /// <summary>Rupees the call added to a bill; null when it was billed and the amount is not known.</summary>
+    public decimal? CostRupees { get; init; }
 }
+
+/// <summary>One IST day's calls and rupees. <c>Rupees</c> is null when calls were billed and the dollar's rate is not on record.</summary>
+public sealed record AiCostDay(DateOnly Date, int Calls, long Tokens, decimal? Rupees, int Subscription, int Metered, int Unpriced);
+
+public sealed record AiCostAgent(string Key, string Name, IReadOnlyList<AiCostDay> Days);
+
+/// <summary>Every day's total and every agent's days, newest day first; the dollar's rate only when it was needed.</summary>
+public sealed record AiCostsDto(IReadOnlyList<AiCostDay> Days, IReadOnlyList<AiCostAgent> Agents, decimal? RupeesPerDollar, DateOnly? RateDate);
 
 public sealed record AiCallPage(IReadOnlyList<AiCallSummary> Calls, long? NextBeforeId);
 
@@ -1844,6 +1939,12 @@ public sealed record AiCallDetail(
     public IReadOnlyList<long> MemoryIds { get; init; } = [];
 
     public AiFeedbackDto? Feedback { get; init; }
+
+    /// <summary>As on <see cref="AiCallSummary.CostBasis"/>.</summary>
+    public string CostBasis { get; init; } = AiCosts.None;
+
+    /// <summary>As on <see cref="AiCallSummary.CostRupees"/>.</summary>
+    public decimal? CostRupees { get; init; }
 }
 
 /// <summary>The owner's verdict on an answer, and what it should have said with a 👎.</summary>
