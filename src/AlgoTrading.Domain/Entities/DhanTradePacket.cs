@@ -83,7 +83,7 @@ public class DhanTradePacket
     /// (stored or not): the volume this packet moved, all of it at
     /// <see cref="LastPricePaise"/> as far as the feed says. Null on a
     /// <see cref="DhanTradePacketKinds.Snapshot"/> (the volume before it is not
-    /// this socket's) and where the volume fell (a restarted count).
+    /// this socket's) and where the volume fell (a late packet, or a restarted count).
     /// </summary>
     public long? VolumeDelta { get; set; }
 

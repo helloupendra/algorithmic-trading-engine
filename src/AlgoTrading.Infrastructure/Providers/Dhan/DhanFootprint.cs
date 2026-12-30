@@ -93,7 +93,7 @@ public sealed record DhanFootprintBar(
 /// restarted count, or in rows that never reached the table.
 /// </param>
 /// <param name="UnplacedAtStart">The part of <see cref="Unplaced"/> already on the counter at the session's first packet.</param>
-/// <param name="DayVolume">Dhan's cumulative volume at the last row read.</param>
+/// <param name="DayVolume">Dhan's cumulative volume as of the last row read; a late packet's lower count does not take it back.</param>
 /// <param name="TickPaise">The finest step the placed prices move by (their greatest common divisor); null with no prices.</param>
 public sealed record DhanFootprintTotals(
     long Buy,
@@ -229,6 +229,16 @@ public static class DhanFootprint
         openUtc is { } open && row.ReceivedUtc < open && row.TradeTimeUtc is null;
 
     /// <summary>
+    /// Whether a count below the one before it is Dhan's counter starting again,
+    /// not a packet that came late. A late packet is a few lots behind (at most 585
+    /// units, under 0.5% of the count, from 7 to 30 Dec 2026) and the next one makes
+    /// it up; a restarted counter begins from nothing. Until 31 Dec 2026 every fall
+    /// was read as a restart, and each late packet added the whole day's volume to
+    /// what has no price: 48 million on 30 Dec, a day of 5 million.
+    /// </summary>
+    public static bool Restarted(long volume, long before) => volume < before / 2;
+
+    /// <summary>
     /// The side of one trade and the rule that gave it. A trade is the pre-open
     /// auction's when its packet came before the open, or its trade time falls in
     /// the pre-open though the packet came after (a trade time hours away is a
@@ -287,6 +297,7 @@ public static class DhanFootprint
                 // What the counter added that this row does not place: everything
                 // before the first packet, a jump across a reconnect (a snapshot),
                 // the count since a restart, and rows that never reached the table.
+                // A late packet's count is behind the counter and adds nothing.
                 if (row.Volume is { } volume)
                 {
                     if (counter is not { } before)
@@ -301,7 +312,7 @@ public static class DhanFootprint
                     }
                     else
                     {
-                        unplaced += volume >= before ? volume - before : volume;
+                        unplaced += Restarted(volume, before) ? volume : Math.Max(0, volume - before);
                     }
                 }
 
@@ -342,7 +353,7 @@ public static class DhanFootprint
                 }
             }
 
-            if (row.Volume is { } seen) counter = seen;
+            if (row.Volume is { } seen) counter = counter is { } known && !Restarted(seen, known) ? Math.Max(known, seen) : seen;
             if (row.PricePaise is { } traded) tick.See(traded);
         }
 

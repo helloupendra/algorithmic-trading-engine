@@ -57,8 +57,8 @@ public class DhanFootprintTests
             return this;
         }
 
-        /// <summary>A trade row whose delta is empty: Dhan's count restarted at <paramref name="volume"/>.</summary>
-        public Tape Restart(DateTime at, int price, long volume)
+        /// <summary>A trade row whose delta is empty: its count, <paramref name="volume"/>, is below the packet before's.</summary>
+        public Tape Fell(DateTime at, int price, long volume)
         {
             _volume = volume;
             Rows.Add(new DhanFootprintRow(at, ++_seq, DhanTradePacketKinds.Trade, price, 75, at, volume, null, 2601190, 2601200));
@@ -218,7 +218,7 @@ public class DhanFootprintTests
             .Trade(Ist(10, 2, 1), 2601310, 75, ask: 2601310)
             .Lost(150)                                          // rows that went to the recorder's file
             .Trade(Ist(10, 2, 3), 2601310, 75, ask: 2601310)
-            .Restart(Ist(10, 3), 2601320, 300)                  // Dhan's count started again
+            .Fell(Ist(10, 3), 2601320, 300)                     // Dhan's count started again
             .Build();
 
         var t = footprint.Totals;
@@ -227,6 +227,57 @@ public class DhanFootprintTests
         Assert.Equal(300L, t.DayVolume);
         Assert.Equal(225L, footprint.Bars.Sum(b => b.Volume));
         Assert.Equal(2601310, footprint.Bars[0].ClosePaise);   // the restart's price placed nothing, so it is no close
+    }
+
+    [Fact]
+    public void A_late_packet_with_a_slightly_lower_count_is_no_restart()
+    {
+        // 30 Dec 2026, 14:16:25: 455 behind the packet before it, and the next one past both.
+        var tape = new Tape()
+            .Snapshot(Ist(14, 16), 2525500, 4_189_000)
+            .Trade(Ist(14, 16, 25), 2525500, 770)
+            .Fell(Ist(14, 16, 25, 120), 2525500, 4_189_315)
+            .Trade(Ist(14, 16, 26), 2525110, 845);
+
+        var t = tape.Build().Totals;
+        Assert.Equal((4_189_000L, 4_189_000L), (t.Unplaced, t.UnplacedAtStart));   // only what traded before the first packet
+        Assert.Equal(4_190_160L, t.DayVolume);
+
+        // A late packet just before a reconnect: the gap is counted from the highest count, not the late one.
+        t = tape.Fell(Ist(14, 17), 2525100, 4_190_095).Build().Totals;
+        Assert.Equal((4_189_000L, 4_190_160L), (t.Unplaced, t.DayVolume!.Value));
+        t = tape.Snapshot(Ist(14, 18), 2525200, 4_191_160).Build().Totals;
+        Assert.Equal((4_189_000L + 1_000, 4_191_160L), (t.Unplaced, t.DayVolume!.Value));
+    }
+
+    [Fact]
+    public void A_restarted_count_is_followed_from_where_it_starts_again()
+    {
+        var footprint = new Tape()
+            .Snapshot(Ist(11, 0), 2601200, 2_000_000)
+            .Trade(Ist(11, 0, 1), 2601210, 75, ask: 2601210)
+            .Fell(Ist(11, 1), 2601200, 300)                     // the count since the restart has no price
+            .Trade(Ist(11, 1, 1), 2601210, 75, ask: 2601210)
+            .Snapshot(Ist(11, 3), 2601300, 1_000)               // a reconnect: 625 more on the new count
+            .Build();
+
+        var t = footprint.Totals;
+        Assert.Equal(150L, t.Placed);
+        Assert.Equal((2_000_000L + 300 + 625, 2_000_000L), (t.Unplaced, t.UnplacedAtStart));
+        Assert.Equal(1_000L, t.DayVolume);
+    }
+
+    [Theory]
+    [InlineData(911_430, 911_950, false)]       // 24 Dec 2026, 10:54:26: 520 behind
+    [InlineData(4_189_315, 4_189_770, false)]   // 30 Dec 2026, 14:16:25
+    [InlineData(1_000, 1_000, false)]           // no fall
+    [InlineData(1_065, 1_000, false)]
+    [InlineData(0, 1_000, true)]
+    [InlineData(300, 1_875, true)]
+    [InlineData(120_000, 4_000_000, true)]      // seen some time after it started again
+    public void A_count_that_starts_again_is_told_from_a_late_packet(long volume, long before, bool restarted)
+    {
+        Assert.Equal(restarted, DhanFootprint.Restarted(volume, before));
     }
 
     // ---------- price rows and bars ----------

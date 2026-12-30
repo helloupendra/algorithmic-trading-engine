@@ -1579,8 +1579,9 @@ trade met.
   it cannot be placed at a price.
 - **`trade`**: every later packet on the connection that changed one of the four.
   `VolumeDelta` is its cumulative volume less the packet before it on the connection,
-  stored or not. It is empty when the volume fell (Dhan restarted its count), which
-  the recorder says once in its log.
+  stored or not. It is empty when the volume fell, which the recorder says once in its
+  log as a restarted count. On every session from 7 to 30 Dec 2026 the falls after the
+  open were late packets instead, 65 to 585 units behind the one before.
 - **`disconnect`** and **`unknown`**: a disconnect's reason, or bytes the parser could
   not place, kept with their bytes (as are the first packet of every connection; at
   most 50 a process).
@@ -1604,7 +1605,7 @@ a range scan on it.
 | `ResponseCode` | Dhan's packet code: 8 Full, 4 Quote, 50 disconnect |
 | `LastPricePaise`, `LastQuantity` | The LTP in paise (NIFTY's future ticks in 10 paise, so nothing is rounded away) and the LTQ |
 | `TradeTimeRaw`, `TradeTimeUtc` | Dhan's last trade time as sent, and read as UTC (below) |
-| `Volume`, `VolumeDelta` | The day's cumulative volume; its rise since the packet before on the connection, empty on a snapshot or after a restart |
+| `Volume`, `VolumeDelta` | The day's cumulative volume; its rise since the packet before on the connection, empty on a snapshot or when the volume fell |
 | `AvgPricePaise`, `TotalBuyQuantity`, `TotalSellQuantity` | Dhan's average traded price, and the total resting buy and sell quantity (orders waiting, not trades) |
 | `BidPricePaise`, `BidQuantity`, `AskPricePaise`, `AskQuantity` | The best bid and ask in this packet, after its trades (Full packets only) |
 | `PriorBidPaise`, `PriorAskPaise` | The best bid and ask of the packet before it on the connection: **the quote this packet's trades met** |
@@ -1627,11 +1628,14 @@ For a bar of one instrument, read its rows in `ReceivedUtc`, `Seq` order
 (`GET /api/Dhan/trades/range`, or the key range in SQL), and for each `trade` row:
 
 1. **Volume and price.** Place `VolumeDelta` at `LastPricePaise`. Rows with an empty
-   `VolumeDelta` (snapshots, restarts) place nothing: their volume is the day's total
-   at that moment, not this bar's. A row from before 09:15 with no `TradeTimeUtc` is
-   not a trade: until the auction matches (about 09:09) Dhan repeats the day before's
-   last price with a count that goes up and down as orders come and go. The auction's
-   own row, the first with a trade time, places the whole `Volume`.
+   `VolumeDelta` (snapshots, falls) place nothing: their volume is the day's total
+   at that moment, not this bar's. A fall to under half the count before is Dhan's
+   counter starting again, and the new count is volume with no price; a smaller one is
+   a late packet, and adds nothing to the day (`DhanFootprint.Restarted`). A row from
+   before 09:15 with no `TradeTimeUtc` is not a trade: until the auction matches (about
+   09:09) Dhan repeats the day before's last price with a count that goes up and down
+   as orders come and go. The auction's own row, the first with a trade time, places
+   the whole `Volume`.
 2. **The quote rule**: compare the price with the quote the trades met,
    `PriorBidPaise` and `PriorAskPaise`.
    - At or above the prior ask: **buyer-initiated** (a buy order took the offer).
