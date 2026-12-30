@@ -52,6 +52,7 @@ import { AnswerText } from './AnswerText'
 import { CallLink } from './parts'
 import { ReportData, ReportStatusBadge, ReportSubject } from './reportParts'
 import { useNow } from './common'
+import { strategyName } from '../../lib/strategyNames'
 import '../system/health/health.css'
 import './ai.css'
 
@@ -148,7 +149,7 @@ function ResearchSection() {
             <ol className="ai-report-list">
               {note.ideas.map((i, k) => (
                 <li key={k}>
-                  <b>{i.strategy}</b>: {i.idea} <span className="faint">Test: {i.test}</span>
+                  <b>{strategyName(i.strategy)}</b>: {i.idea} <span className="faint">Test: {i.test}</span>
                 </li>
               ))}
             </ol>

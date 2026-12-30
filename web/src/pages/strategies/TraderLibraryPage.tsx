@@ -138,7 +138,7 @@ function RunningTable({ rows }: { rows: readonly RunRow[] }) {
             return (
               <tr key={run.runId}>
                 <td>
-                  <b>{s.name}</b> <CategoryBadge category={s.category} />
+                  <b>{strategyName(s.name)}</b> <CategoryBadge category={s.category} />
                   <span className="faint"> · #{run.runId}</span>
                 </td>
                 <td className="mono">{v?.underlying ?? run.underlying}</td>

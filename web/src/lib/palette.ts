@@ -12,6 +12,7 @@ import type { NavWorkspace, Side } from './modules'
 import type { Instrument, LiveRunSummary, StrategyListItem } from './types'
 import { UNDERLYINGS } from './optionChain'
 import { instrumentKind, instrumentName } from './symbols'
+import { strategyName } from './strategyNames'
 
 export type PaletteKind = 'page' | 'symbol' | 'strategy' | 'run'
 
@@ -148,12 +149,12 @@ export function strategyItems(strategies: readonly StrategyListItem[] | undefine
   if (!query.trim()) return []
   // Name and category only: nearly every strategy trades NIFTY, so matching the
   // underlyings would answer "nifty" with the whole catalogue.
-  return ranked(strategies ?? [], (s) => matchScore(query, s.name, [s.category]), limit).map((s) => {
+  return ranked(strategies ?? [], (s) => matchScore(query, strategyName(s.name), [s.name, s.category]), limit).map((s) => {
     const live = s.activeRuns?.length ?? 0
     return {
       id: `strategy:${s.id}`,
       kind: 'strategy',
-      label: s.name,
+      label: strategyName(s.name),
       detail: s.category || undefined,
       meta: live > 0 ? `${live} live` : undefined,
       tone: live > 0 ? 'live' : undefined,
@@ -182,12 +183,12 @@ export function runItems(runs: readonly LiveRunSummary[] | undefined, side: Side
   )
   return ranked(
     ordered,
-    (r) => matchScore(query, `${r.strategyName} ${r.underlying}`, [r.userName ?? '', String(r.runId), r.status]),
+    (r) => matchScore(query, `${strategyName(r.strategyName)} ${r.underlying}`, [r.strategyName, r.userName ?? '', String(r.runId), r.status]),
     limit,
   ).map((r) => ({
     id: `run:${r.runId}`,
     kind: 'run',
-    label: `${r.strategyName} · ${r.underlying}`,
+    label: `${strategyName(r.strategyName)} · ${r.underlying}`,
     detail: [side === 'admin' ? r.userName : null, r.isActive ? 'running' : r.status.toLowerCase(), `#${r.runId}`]
       .filter(Boolean)
       .join(' · '),

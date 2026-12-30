@@ -48,6 +48,7 @@ import { BacktestDialog } from './BacktestDialog'
 import { DailyPnlChart, EquityCurveChart } from './charts'
 import { MaxDrawdownLine, MonthlyPnlPanel } from './results'
 import { BacktestStatusBadge, formatDayRange, isActiveStatus, runSpecLabel } from './shared'
+import { hasOwnName, strategyName } from '../../lib/strategyNames'
 
 /* ---------------------------------------------------------- positions table */
 
@@ -206,7 +207,8 @@ export function BacktestRunPage() {
       <header className="page__header">
         <div>
           <h1 className="page__title" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {view ? view.strategyName : `Backtest #${id}`}
+            {view ? strategyName(view.strategyName) : `Backtest #${id}`}
+            {hasOwnName(view?.strategyName) && <span className="faint mono" style={{ fontSize: 12 }}>{view?.strategyName}</span>}
             {strategy && <CategoryBadge category={strategy.category} />}
             {view && (
               <BacktestStatusBadge

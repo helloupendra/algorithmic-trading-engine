@@ -370,7 +370,7 @@ export function BacktestOverviewPage() {
         </QueryBoundary>
         {recent.length > 0 && (
           <p className="small-note">
-            Latest: {runSpecLabel(recent[0])} · {recent[0].strategyName}.
+            Latest: {runSpecLabel(recent[0])} · {strategyName(recent[0].strategyName)}.
           </p>
         )}
       </Panel>

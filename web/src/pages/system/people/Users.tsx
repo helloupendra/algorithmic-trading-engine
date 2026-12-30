@@ -33,6 +33,7 @@ import {
 import type { PlatformModuleInfo, SimBrokerCredentials, UserAdmin } from '../../../lib/types'
 import { formatAge, formatInr } from '../../../lib/format'
 import { Badge, EmptyState, InlineError, Panel, QueryBoundary } from '../../../components/ui'
+import { strategyNameWithId } from '../../../lib/strategyNames'
 
 function RoleBadge({ role }: { role: string }) {
   if (role === 'Admin') return <Badge tone="accent">Admin</Badge>
@@ -637,7 +638,7 @@ function StrategyAccessSection({
                           )
                         }
                       />
-                      {entry.name}
+                      {strategyNameWithId(entry.name)}
                     </span>
                     <span className="grant__desc">{entry.category}</span>
                   </label>

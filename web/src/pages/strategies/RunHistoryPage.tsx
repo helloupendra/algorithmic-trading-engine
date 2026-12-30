@@ -29,7 +29,7 @@ import { riskChips } from '../../lib/risk'
 import { historyListPending, recapBadge, runDurationSeconds, runNetPnl, runSpan, runStatusTone, runUserLabel, shortStopReason } from '../../lib/runHistory'
 import { DateField } from '../../components/DateField'
 import { isoToDmy } from '../../lib/dates'
-import { hasOwnName, strategyName } from '../../lib/strategyNames'
+import { hasOwnName, strategyName, strategyNameWithId } from '../../lib/strategyNames'
 import { Badge, InlineError, Loading, Panel, StatTile } from '../../components/ui'
 import { IconClock, IconPlay, IconUsers } from '../../components/icons'
 import type { LiveRunSummary, LiveRunUserSummary } from '../../lib/types'
@@ -367,8 +367,8 @@ export function RunHistoryPage({ mode }: { mode: RunHistoryMode }) {
 
   const strategyOptions = useMemo(() => {
     const byId = new Map<number, string>()
-    for (const s of strategies.data ?? []) byId.set(s.id, s.name)
-    for (const r of rows) if (!byId.has(r.strategyId)) byId.set(r.strategyId, r.strategyName)
+    for (const s of strategies.data ?? []) byId.set(s.id, strategyNameWithId(s.name))
+    for (const r of rows) if (!byId.has(r.strategyId)) byId.set(r.strategyId, strategyNameWithId(r.strategyName))
     return [...byId.entries()].sort((a, b) => a[1].localeCompare(b[1]))
   }, [strategies.data, rows])
 

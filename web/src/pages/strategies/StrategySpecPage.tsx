@@ -15,6 +15,7 @@ import type { StrategyListItem } from '../../lib/types'
 import { CategoryBadge, LaunchDialog } from './shared'
 import { TrackRecordPanel } from './TrackRecordPanel'
 import './spec.css'
+import { hasOwnName, strategyName, withOwnNames } from '../../lib/strategyNames'
 
 const StrategySpecPanel = lazy(() => import('./StrategySpecPanel'))
 const README_URL = 'https://github.com/helloupendra/algorithmic-trading-engine/blob/main/docs/strategies/README.md'
@@ -86,7 +87,7 @@ function Summary({ s, facts, headings, hasSpec }: { s: StrategyListItem; facts: 
     <section className="spec-sum" aria-label="Summary">
       <div className="spec-sum__grid">
         <SummaryItem title="What it does" wide>
-          <Description text={s.description} />
+          <Description text={withOwnNames(s.description ?? '')} />
         </SummaryItem>
 
         <SummaryItem title="Legs">
@@ -280,7 +281,8 @@ export function StrategySpecPage({ mode = 'admin' }: { mode?: 'admin' | 'trader'
             {backLabel}
           </Link>
           <h1 className="page__title spec-page__title">
-            {strategy?.name ?? spec.data?.name ?? `Strategy ${id}`}
+            {strategyName(strategy?.name ?? spec.data?.name) || `Strategy ${id}`}
+            {hasOwnName(strategy?.name) && <span className="faint mono" style={{ fontSize: 12 }}>{strategy?.name}</span>}
             {strategy && <CategoryBadge category={strategy.category} />}
           </h1>
           {strategy && <StateLine s={strategy} runHref={runHref} />}
@@ -375,7 +377,7 @@ export function StrategySpecPage({ mode = 'admin' }: { mode?: 'admin' | 'trader'
                   </div>
                 ) : (
                   <p className="spec-page__pending">
-                    The written specification for <b>{strategy.name}</b> is not done yet — the rule as
+                    The written specification for <b>{strategyName(strategy.name)}</b> is not done yet — the rule as
                     maths, the exits and a worked example from a real run (the{' '}
                     <a href={README_URL} target="_blank" rel="noreferrer">authoring guide</a> lists the
                     sections). The summary above comes from the code and is current.

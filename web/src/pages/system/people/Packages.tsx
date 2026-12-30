@@ -21,6 +21,7 @@ import {
 import type { SaveStrategyPackageInput, StrategyPackage } from '../../../lib/types'
 import { formatAge } from '../../../lib/format'
 import { Badge, EmptyState, InlineError, Panel, QueryBoundary } from '../../../components/ui'
+import { strategyNameWithId } from '../../../lib/strategyNames'
 
 const EMPTY_FORM: SaveStrategyPackageInput = {
   key: '',
@@ -281,7 +282,7 @@ function PackageEditor({ pkg }: { pkg: StrategyPackage }) {
                             disabled={setStrategies.isPending}
                             onChange={() => toggleStrategy(entry.name)}
                           />
-                          {entry.name}
+                          {strategyNameWithId(entry.name)}
                         </span>
                         {entry.description && (
                           <span className="grant__desc grant__desc--clamp" title={entry.description}>

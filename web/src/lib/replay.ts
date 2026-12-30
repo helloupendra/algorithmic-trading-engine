@@ -24,6 +24,7 @@
 import { dayMonth, weekdayOf } from './desk'
 import { formatNumber } from './format'
 import type { StartStrategyRequest } from './types'
+import { strategyName } from './strategyNames'
 
 // ---------- the rules the page shows ------------------------------------------------
 
@@ -566,14 +567,14 @@ export function setupError(
     const s = d.strategyId == null ? undefined : strategies.get(d.strategyId)
     if (!s) return aiTrader ? `Run${n}: pick a strategy, or remove the run to replay with the AI Trader alone.` : `Run${n}: pick a strategy.`
     if (!(REPLAY_UNDERLYINGS as readonly string[]).includes(d.underlying)) return `Run${n}: pick NIFTY, BANKNIFTY or SENSEX.`
-    if (!s.underlyings.includes(d.underlying)) return `Run${n}: ${s.name} does not trade ${d.underlying}.`
+    if (!s.underlyings.includes(d.underlying)) return `Run${n}: ${strategyName(s.name)} does not trade ${d.underlying}.`
     const lots = Number(d.lots)
     if (!Number.isInteger(lots) || lots < 1) return `Run${n}: lots must be a whole number of at least 1.`
     if (s.takenFor?.(d.ownerUserId).has(d.underlying)) {
-      return `Run${n}: ${s.name} is already running on ${d.underlying} in that account. Stop it first, or pick another account.`
+      return `Run${n}: ${strategyName(s.name)} is already running on ${d.underlying} in that account. Stop it first, or pick another account.`
     }
     const key = `${s.id}|${d.underlying}|${d.ownerUserId ?? 'me'}`
-    if (seen.has(key)) return `Run${n}: ${s.name} on ${d.underlying} is in the list twice for the same account.`
+    if (seen.has(key)) return `Run${n}: ${strategyName(s.name)} on ${d.underlying} is in the list twice for the same account.`
     seen.add(key)
   }
   return null

@@ -54,7 +54,7 @@ import {
 } from '../../lib/contracts'
 import { activeUnderlyings, blockedUnderlyings } from '../../lib/strategyList'
 import { startsAs } from '../../lib/liveTrading'
-import { hasOwnName, strategyName } from '../../lib/strategyNames'
+import { hasOwnName, strategyName, withOwnNames } from '../../lib/strategyNames'
 import { Badge, InlineError, Loading } from '../../components/ui'
 import { RiskRulesForm } from '../../components/RiskRulesForm'
 import { IconArrowRight, IconChevronDown, IconChevronRight, IconPlay, IconX } from '../../components/icons'
@@ -271,7 +271,8 @@ export function StrategyCard({
       aria-selected={selected || undefined}
     >
       <div className="strategy-card__head">
-        <span className="strategy-card__name">{s.name}</span>
+        <span className="strategy-card__name">{strategyName(s.name)}</span>
+        {hasOwnName(s.name) && <span className="faint mono" style={{ fontSize: 11 }}>{s.name}</span>}
         <CategoryBadge category={s.category} />
         {s.isActive && (
           <Badge tone="pos">
@@ -279,8 +280,8 @@ export function StrategyCard({
           </Badge>
         )}
       </div>
-      <p className="strategy-card__desc" title={s.description || undefined}>
-        {s.description || 'No description provided by the strategy.'}
+      <p className="strategy-card__desc" title={s.description ? withOwnNames(s.description) : undefined}>
+        {s.description ? withOwnNames(s.description) : 'No description provided by the strategy.'}
       </p>
       {s.supportedUnderlyings.length > 0 && (
         <div className="chip-row">
@@ -772,7 +773,7 @@ export function StrategyAside({ strategy, titleId }: { strategy: StrategyListIte
         </div>
       </div>
       <p className="card__muted" style={{ fontSize: 12.5, lineHeight: 1.5 }}>
-        {strategy.description || 'No description provided by the strategy.'}
+        {withOwnNames(strategy.description ?? '') || 'No description provided by the strategy.'}
       </p>
       <dl className="detail-list">
         <div>

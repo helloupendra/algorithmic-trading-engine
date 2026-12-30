@@ -87,7 +87,7 @@ import { runStatusTone } from '../../lib/runHistory'
 import { formatDateTime, formatInrSigned, formatTime, pnlClass } from '../../lib/format'
 import { formatBytes } from '../../lib/system'
 import { prefersReducedMotion } from '../../lib/motion'
-import { strategyName } from '../../lib/strategyNames'
+import { strategyName, strategyNameWithId } from '../../lib/strategyNames'
 import { Badge, InlineError, Loading, Panel } from '../../components/ui'
 import { IconCalendar, IconClock, IconPlay, IconPlus, IconStop, IconX } from '../../components/icons'
 import { ConsoleOutput, Disclosure } from '../strategies/shared'
@@ -672,7 +672,7 @@ function SetupPanel({ day, status }: { day: ReplayDay | null; status: ReplayStat
       const s = catalog.info.get(d.strategyId as number)!
       const owner = accountName(d.ownerUserId)
       return {
-        label: `${s.name} on ${d.underlying}${owner ? ` (${owner})` : ''}`,
+        label: `${strategyName(s.name)} on ${d.underlying}${owner ? ` (${owner})` : ''}`,
         strategyId: s.id,
         body: recapStartBody(d, day.date, me),
       }
@@ -769,7 +769,7 @@ function SetupPanel({ day, status }: { day: ReplayDay | null; status: ReplayStat
                             <option value="">Pick a strategy</option>
                             {catalog.list.map((x) => (
                               <option key={x.id} value={x.id}>
-                                {x.name}
+                                {strategyNameWithId(x.name)}
                               </option>
                             ))}
                           </select>
@@ -836,7 +836,7 @@ function SetupPanel({ day, status }: { day: ReplayDay | null; status: ReplayStat
                         <div className="rp-run__notes">
                           {taken && s && (
                             <span className="field__help warn">
-                              {s.name} is already running on {d.underlying} in this account: the API will refuse a second run there.
+                              {strategyName(s.name)} is already running on {d.underlying} in this account: the API will refuse a second run there.
                             </span>
                           )}
                           {note && <span className="field__help warn">{note}</span>}

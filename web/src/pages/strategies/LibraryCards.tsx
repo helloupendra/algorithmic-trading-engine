@@ -16,7 +16,7 @@ import { useLiveRuns } from '../../lib/queries'
 import type { RunLegs } from '../../lib/liveMarks'
 import { runNetPnl } from '../../lib/runHistory'
 import { activeUnderlyings } from '../../lib/strategyList'
-import { familyName, hasOwnName, strategyName } from '../../lib/strategyNames'
+import { familyName, hasOwnName, strategyName, withOwnNames } from '../../lib/strategyNames'
 import {
   builtInExit,
   dataLabel,
@@ -165,7 +165,7 @@ function Actions({ s, onStart }: { s: StrategyListItem; onStart: (s: StrategyLis
 
 export function LibraryCard({ strategy: s, ctx }: { strategy: StrategyListItem; ctx: CardContext }) {
   const on = activeUnderlyings(s)
-  const line = oneLiner(s.description)
+  const line = oneLiner(withOwnNames(s.description ?? ''))
   return (
     <article className={`lib-card${on.length > 0 ? ' lib-card--running' : ''}`}>
       <div className="lib-card__head">
@@ -226,7 +226,7 @@ export function FamilyCard({
       </div>
       <p className="lib-card__line" title={base.description || undefined}>
         <span className="faint">{strategyName(base.name)}: </span>
-        {oneLiner(base.description, 100) || 'no description'}
+        {oneLiner(withOwnNames(base.description ?? ''), 100) || 'no description'}
       </p>
       <Chips s={base} facts={ctx.facts.get(base.id)} />
       <div className="lib-card__foot">

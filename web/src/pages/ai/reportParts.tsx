@@ -47,6 +47,7 @@ import { formatDateTime, formatNumber } from '../../lib/format'
 import { Badge } from '../../components/ui'
 import { IconChip } from '../../components/icons'
 import { AnswerText } from './AnswerText'
+import { strategyName } from '../../lib/strategyNames'
 // incident-detail__label (a section label's spacing) lives with the incidents page; a report opened from the AI or
 // the run page is a separate lazy chunk and came without it.
 import '../admin/incidents.css'
@@ -608,7 +609,7 @@ export function ReportData({ detail }: { detail: AiReportDetail }) {
             <ol className="ai-report-list">
               {n.ideas.map((i, k) => (
                 <li key={k}>
-                  <b>{i.strategy}</b>: {i.idea}
+                  <b>{strategyName(i.strategy)}</b>: {i.idea}
                   <span className="cell-sub">Test: {i.test}</span>
                   {i.why && <span className="cell-sub">Why: {i.why}</span>}
                 </li>
@@ -710,7 +711,7 @@ function ResearchChecks({ checks }: { checks: ResearchCheck[] }) {
             const said = c.verdict ? readingBadge(c.verdict) : null
             return (
               <tr key={`${c.strategy}|${c.check}`}>
-                <td>{c.strategy}</td>
+                <td>{strategyName(c.strategy)}</td>
                 <td className="mono">{c.check}</td>
                 <td>
                   <Badge tone={code.tone}>{code.label}</Badge>

@@ -43,7 +43,7 @@ import {
   writeSceneDraft,
 } from '../../lib/whiteboard'
 import type { SceneConflict, SceneDraft, WhiteboardDetail } from '../../lib/whiteboard'
-import { strategyName } from '../../lib/strategyNames'
+import { strategyName, strategyNameWithId } from '../../lib/strategyNames'
 import { SymbolCombobox } from '../../components/SymbolCombobox'
 import { ChunkErrorBoundary } from '../../components/ChunkErrorBoundary'
 import { CopyButton } from '../../components/CopyButton'
@@ -482,7 +482,7 @@ function InsertToolbar({ onInsert, disabled }: { onInsert: (card: CardSpec) => v
             <option value="">{strategies.isPending ? 'Loading…' : 'Pick a strategy'}</option>
             {strategyRows.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.name} — {s.category}
+                {strategyNameWithId(s.name)} — {s.category}
               </option>
             ))}
           </select>

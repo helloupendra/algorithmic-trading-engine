@@ -66,6 +66,7 @@ import { useReplayClock } from './useReplayClock'
 import { PlainWordsCard } from './PlainWordsCard'
 import { formatInrSigned } from '../../../lib/format'
 import { alertLink } from '../../../lib/levelAlerts'
+import { strategyName } from '../../../lib/strategyNames'
 
 // --- columns ----------------------------------------------------------------------
 
@@ -247,7 +248,7 @@ function heldTitle(positions: OptionChainPosition[]): string {
     .map((p) => {
       const side = p.direction.toUpperCase() === 'SHORT' ? 'Sold' : 'Bought'
       const pnl = p.unrealizedPnl != null ? ` · P&L ${formatInrSigned(p.unrealizedPnl)}` : ''
-      return `${side} ${p.quantity} lot${p.quantity === 1 ? '' : 's'} @ ${price(p.averagePrice)} — ${p.isManual ? 'Manual' : p.strategyName} (run #${p.runId})${pnl}`
+      return `${side} ${p.quantity} lot${p.quantity === 1 ? '' : 's'} @ ${price(p.averagePrice)} — ${p.isManual ? 'Manual' : strategyName(p.strategyName)} (run #${p.runId})${pnl}`
     })
     .join('\n')
 }
@@ -310,7 +311,7 @@ function PositionsPanel({
               return (
                 <tr key={`${p.runId}-${p.symbol}-${p.groupId}`}>
                   <td>
-                    <Link to={runLink(p.runId)}>{p.isManual ? 'Manual' : p.strategyName}</Link>
+                    <Link to={runLink(p.runId)}>{p.isManual ? 'Manual' : strategyName(p.strategyName)}</Link>
                     <span className="faint"> #{p.runId}{p.userName ? ` · ${p.userName}` : ''}</span>
                   </td>
                   <td title={p.symbol}>

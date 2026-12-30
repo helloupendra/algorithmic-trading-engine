@@ -28,7 +28,7 @@ import {
 import { monthLabel, type MonthRef } from '../../lib/backtestMonths'
 import { formatInrSigned, formatInrWhole, formatLots, formatNumber, formatPercent } from '../../lib/format'
 import { resolutionLabel } from '../../lib/symbols'
-import { strategyName } from '../../lib/strategyNames'
+import { strategyName, strategyNameWithId } from '../../lib/strategyNames'
 import { InlineError, Loading, Panel } from '../../components/ui'
 import { IconActivity, IconArrowRight, IconLayers } from '../../components/icons'
 import type { BacktestRunView } from '../../lib/types'
@@ -64,7 +64,7 @@ interface Row {
 }
 
 const ROWS: Row[] = [
-  { label: 'Strategy', cell: (s) => s.strategyName },
+  { label: 'Strategy', cell: (s) => strategyNameWithId(s.strategyName) },
   { label: 'Underlying', cell: (s) => <span className="mono">{s.underlying}</span> },
   { label: 'Bars', cell: (s) => resolutionLabel(s.resolution) },
   {

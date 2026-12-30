@@ -36,6 +36,7 @@ import { ApiError } from '../../lib/api'
 import { formatInrSigned } from '../../lib/format'
 import { Badge, Panel, WaitText } from '../../components/ui'
 import { errorText, useNow } from './common'
+import { strategyName } from '../../lib/strategyNames'
 
 type CardState = 'waiting' | 'done' | 'partly' | 'failed' | 'cancelled' | 'expired' | 'locked' | 'closed' | 'replaced'
 
@@ -233,7 +234,7 @@ function CloseList({ items }: { items: CloseItems }) {
         {items.runs.map((r) => (
           <li key={`run-${r.runId}`} className="ai-close__item">
             <span className="ai-close__what">
-              Run <span className="mono">#{r.runId}</span> · {r.strategy} · {r.underlying}
+              Run <span className="mono">#{r.runId}</span> · {strategyName(r.strategy)} · {r.underlying}
             </span>
             <span className="ai-close__meta faint">
               {r.openLegs === 0 ? 'no open leg' : `${r.openLegs} open leg${r.openLegs === 1 ? '' : 's'}`}

@@ -22,7 +22,17 @@ export function strategyName(id: string | null | undefined): string {
 
 /** True when the shown name differs from the id, so a page can keep the id visible beside it. */
 export function hasOwnName(id: string | null | undefined): boolean {
-  return !!id && id in NAMES
+  return !!id && Object.hasOwn(NAMES, id)
+}
+
+/** Every renamed id inside a sentence as the owner's name: "TrendRiderV2 with a breakeven step" reads "Breaker with …". */
+export function withOwnNames(text: string): string {
+  return text.replace(/\w+/g, (word) => (hasOwnName(word) ? NAMES[word] : word))
+}
+
+/** True when a search finds the strategy by the name shown or by its id; `needle` is lower case. */
+export function nameMatches(id: string, needle: string): boolean {
+  return id.toLowerCase().includes(needle) || strategyName(id).toLowerCase().includes(needle)
 }
 
 /** A family's heading in the library: "Trend family" for TrendRider's variants, else "<root> variants". */

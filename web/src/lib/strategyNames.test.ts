@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { familyName, hasOwnName, strategyName, strategyNameWithId } from './strategyNames'
+import { familyName, hasOwnName, nameMatches, strategyName, strategyNameWithId, withOwnNames } from './strategyNames'
 
 describe('familyName', () => {
   it('names the TrendRider variants the trend family', () => {
@@ -37,5 +37,23 @@ describe('strategyName', () => {
     expect(hasOwnName('Ghost')).toBe(false)
     expect(strategyNameWithId('TrendRiderV2OB')).toBe('Sniper (TrendRiderV2OB)')
     expect(strategyNameWithId('Ghost')).toBe('Ghost')
+  })
+})
+
+describe('withOwnNames', () => {
+  it('names the renamed ids inside a sentence, each as itself', () => {
+    expect(withOwnNames('TrendRiderV2BE with the stop of TrendRider, unlike TrendRiderV2.')).toBe('Guard with the stop of Opener, unlike Breaker.')
+  })
+
+  it('leaves every other word alone', () => {
+    expect(withOwnNames('SparkHold beside Spark; TrendRiders and the constructor')).toBe('SparkHold beside Spark; TrendRiders and the constructor')
+  })
+})
+
+describe('nameMatches', () => {
+  it('finds a strategy by the name shown and by its id', () => {
+    expect(nameMatches('TrendRiderV2OB', 'snip')).toBe(true)
+    expect(nameMatches('TrendRiderV2OB', 'trendrider')).toBe(true)
+    expect(nameMatches('TrendRiderV2OB', 'opener')).toBe(false)
   })
 })

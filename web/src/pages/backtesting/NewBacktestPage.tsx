@@ -20,6 +20,7 @@ import type { StrategyListItem } from '../../lib/types'
 import { StrategyCard } from '../strategies/shared'
 import { BacktestConfigurator } from './BacktestDialog'
 import './backtesting.css'
+import { nameMatches } from '../../lib/strategyNames'
 
 export function NewBacktestPage() {
   const strategies = useStrategies()
@@ -43,7 +44,7 @@ export function NewBacktestPage() {
       if (category && (s.category || 'Other') !== category) return false
       if (!needle) return true
       return (
-        s.name.toLowerCase().includes(needle) ||
+        nameMatches(s.name, needle) ||
         (s.description ?? '').toLowerCase().includes(needle) ||
         s.supportedUnderlyings.some((u) => u.toLowerCase().includes(needle))
       )
