@@ -131,8 +131,8 @@ public class OptionChainMetricsController : ControllerBase
     }
 
     /// <summary>
-    /// The volume profile page's sessions: the busiest near-month future's
-    /// one-minute bars over the last <paramref name="sessions"/> sessions up to
+    /// The volume profile page's sessions: the near-month future's one-minute bars
+    /// over the last <paramref name="sessions"/> sessions up to
     /// <paramref name="day"/>, with each day's premium over the index. The page
     /// builds the profile from them. Admins only while it is a sample.
     /// </summary>
@@ -153,6 +153,39 @@ public class OptionChainMetricsController : ControllerBase
         if (sessions is < 1 or > VolumeProfileMath.MaxSessions)
             return BadRequest(new { message = $"sessions must be 1 to {VolumeProfileMath.MaxSessions}." });
         return Ok(await profile.GetAsync(underlying, day, sessions, cancellationToken));
+    }
+
+    /// <summary>
+    /// Support and resistance from volume (R1–R5 and S1–S5) and the thin gaps, for
+    /// one moment and from the minutes closed by then only. For looking at: no script
+    /// reads it, and it has not been tested as a rule. Admins only.
+    /// </summary>
+    /// <param name="day">The IST session; omitted, today.</param>
+    /// <param name="symbol">The future to read; omitted, the nearest to expire that day.</param>
+    /// <param name="at">An IST clock on the day ("11:00"); omitted, now, or the close of a day that is over.</param>
+    /// <param name="mode">"fixed": the last <paramref name="candles"/> candles. "session": the day alone.</param>
+    /// <param name="timeframe">Candle minutes: 1, 5 (default) or 15.</param>
+    /// <param name="candles">30 to 1000 (default 360); only for "fixed".</param>
+    [HttpGet("volume-zones")]
+    [Authorize(Policy = AuthorizationPolicies.AdminOnly)]
+    public async Task<ActionResult<VolumeZonesResponse>> GetVolumeZones(
+        [FromServices] VolumeProfileReader profile,
+        [FromQuery] string underlying,
+        [FromQuery] DateOnly? day,
+        [FromQuery] string? symbol,
+        [FromQuery] TimeOnly? at,
+        [FromQuery] string mode = VolumeZones.Fixed,
+        [FromQuery] int timeframe = 5,
+        [FromQuery] int candles = VolumeZones.DefaultCandles,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(underlying)) return BadRequest(new { message = "underlying is required." });
+        if (InFuture(day)) return BadRequest(new { message = "day is in the future; nothing has been recorded for it." });
+        if (mode is not (VolumeZones.Fixed or VolumeZones.Session)) return BadRequest(new { message = "mode is fixed or session." });
+        if (!VolumeZones.Timeframes.Contains(timeframe)) return BadRequest(new { message = $"timeframe is one of {string.Join(", ", VolumeZones.Timeframes)}." });
+        if (candles is < VolumeZones.MinCandles or > VolumeZones.MaxCandles)
+            return BadRequest(new { message = $"candles must be {VolumeZones.MinCandles} to {VolumeZones.MaxCandles}." });
+        return Ok(await profile.GetZonesAsync(new(underlying, day, symbol, at, mode, timeframe, candles), cancellationToken));
     }
 
     /// <summary>How far the chain-minutes table has been filled, live and by the backfill.</summary>

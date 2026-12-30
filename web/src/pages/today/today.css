@@ -208,6 +208,10 @@ a.tdy-run:hover { color: var(--brand-hi); text-decoration: underline; }
 .table td.tdy-reason { white-space: normal; min-width: 170px; max-width: 340px; color: var(--text-2); line-height: 1.4; }
 
 /* --- markets, agents ------------------------------------------------------------------------ */
+.tdy-zones__pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 24px; margin-bottom: 8px; }
+.tdy-zones__side { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; font-size: var(--fs-s); }
+.tdy-zones__name { font-weight: 600; }
+@media (max-width: 720px) { .tdy-zones__pair { grid-template-columns: minmax(0, 1fr); } }
 .table.tdy-mkt th { position: static; background: transparent; padding: 0 0 6px; border-bottom: 1px solid var(--line-soft); }
 .table.tdy-mkt th:first-child, .table.tdy-mkt td:first-child { padding-left: 0; }
 .table.tdy-mkt th:last-child, .table.tdy-mkt td:last-child { padding-right: 0; }

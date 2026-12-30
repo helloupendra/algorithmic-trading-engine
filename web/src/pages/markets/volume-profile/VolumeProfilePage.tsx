@@ -3,13 +3,16 @@
  * contract for every day shown, the nearest to expire on the last of them), built from its one-minute bars: where in price the day's volume
  * traded, the POC and the 70% value area, against yesterday's. One day with
  * its profile, or the last six side by side; drag across a day for the
- * profile of just those minutes. Live while the market is open (polled every
+ * profile of just those minutes. Support and resistance zones (the server's, from
+ * the minutes closed by the moment asked for) are bands on the chart and a table
+ * under it. Live while the market is open (polled every
  * 15 s). Facts only: no rule here has been tested.
  */
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useVolumeProfile } from '../../../lib/queries'
+import { useVolumeProfile, useVolumeZones } from '../../../lib/queries'
+import { ZONE_TIMES, type ZoneMode } from '../../../lib/volumeZones'
 import {
   SWEEP_AFTER,
   SWEEP_NAMES,
@@ -40,6 +43,7 @@ import {
   type VpTimeframe,
 } from '../../../lib/volumeProfile'
 import { VolumeProfileChart, type VpMode } from './VolumeProfileChart'
+import { VolumeZonesSection } from './VolumeZonesSection'
 import './volumeProfile.css'
 
 const UNDERLYING = 'NIFTY'
@@ -61,6 +65,9 @@ export function VolumeProfilePage() {
   const row = (VP_ROWS.find((r) => String(r) === params.get('row')) ?? 10) as VpRow
   const showPrev = params.get('prev') !== '0'
   const showSweeps = params.get('sweeps') !== '0'
+  const zoneChoice = params.get('zones')
+  const zoneMode: ZoneMode | null = zoneChoice === 'off' ? null : zoneChoice === 'session' ? 'session' : 'fixed'
+  const zoneAt = ZONE_TIMES.find((t) => t === params.get('at')) ?? null
   const set = (changes: Record<string, string | null>) =>
     setParams(
       (p) => {
@@ -104,6 +111,13 @@ export function VolumeProfilePage() {
   }
 
   const session = sessions[di]
+  // The zones of the day shown, in the contract shown; with all days side by side, of the newest.
+  const zoneDay = mode === 'all' ? sessions[sessions.length - 1] : session
+  const zones = useVolumeZones(
+    { underlying: UNDERLYING, day: zoneDay?.date ?? null, symbol: zoneDay?.futureSymbol ?? null, at: zoneAt, mode: zoneMode ?? 'fixed', timeframe: tf },
+    { enabled: zoneMode != null && zoneDay != null, live: Boolean(data?.live && zoneDay && !zoneDay.complete) },
+  )
+  const zonesShown = zoneMode ? (zones.data ?? null) : null
   const newest = sessions[sessions.length - 1]
   const fixedProfile = useMemo(() => {
     if (!fixed || !session || mode !== 'day') return null
@@ -163,6 +177,33 @@ export function VolumeProfilePage() {
         <button type="button" className={`vp__toggle${showSweeps ? ' is-on' : ''}`} aria-pressed={showSweeps} onClick={() => set({ sweeps: showSweeps ? '0' : null })}>
           Sweeps
         </button>
+        <div className="seg" role="group" aria-label="Support and resistance zones">
+          <span className="vp__seg-label">Zones</span>
+          {(
+            [
+              ['fixed', '360 candles'],
+              ['session', 'This day'],
+              ['off', 'Off'],
+            ] as const
+          ).map(([m, label]) => (
+            <button key={m} type="button" className={`seg__btn${m === (zoneMode ?? 'off') ? ' is-active' : ''}`} aria-pressed={m === (zoneMode ?? 'off')} onClick={() => set({ zones: m === 'fixed' ? null : m })}>
+              {label}
+            </button>
+          ))}
+        </div>
+        {zoneMode && (
+          <label className="vp__field" title="Only what had traded by then is read">
+            <span>Zones as of</span>
+            <select value={zoneAt ?? ''} onChange={(e) => set({ at: e.target.value || null })}>
+              <option value="">{zoneDay?.complete ? 'the close' : 'now'}</option>
+              {ZONE_TIMES.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
         <label className="vp__field">
           <span>Up to</span>
           <input type="date" value={upto ?? today} max={today} onChange={(e) => set({ day: e.target.value && e.target.value < today ? e.target.value : null, pick: null })} />
@@ -200,7 +241,7 @@ export function VolumeProfilePage() {
 
       <div className="vp__main">
         <div className="vp__chart" tabIndex={0} onKeyDown={onKey} aria-label="Volume profile chart. Left and right arrows change the day; Escape clears the fixed range.">
-          <VolumeProfileChart sessions={sessions} profiles={profiles} mode={mode} di={di} tf={tf} row={row} showPrev={showPrev} levelsBy={levelsBy} sweepsBy={sweepsBy} fixed={fixed} onFixed={setFixed} />
+          <VolumeProfileChart sessions={sessions} profiles={profiles} mode={mode} di={di} tf={tf} row={row} showPrev={showPrev} levelsBy={levelsBy} sweepsBy={sweepsBy} zones={zonesShown} fixed={fixed} onFixed={setFixed} />
           {query.isPending && <div className="vp__empty">Loading…</div>}
           {data && sessions.length === 0 && <div className="vp__empty">No sessions found.</div>}
         </div>
@@ -216,6 +257,8 @@ export function VolumeProfilePage() {
           <HowTo asOf={sessions[sessions.length - 1]} />
         </aside>
       </div>
+
+      {zoneMode && zoneDay && <VolumeZonesSection data={zones.data} pending={zones.isPending} error={zones.isError ? ((zones.error as Error)?.message ?? 'error') : null} />}
     </div>
   )
 }

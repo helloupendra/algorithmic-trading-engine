@@ -6,6 +6,10 @@
  * fixed-range profile for those minutes; on a touch screen a tap only moves
  * the crosshair, so scrolling or tapping never starts one by accident.
  *
+ * The volume zones are bands behind the candles, named at their right end, from
+ * the moment they were read for when a candle after it is on the chart (what
+ * came after a zone was read is the only fair look at it).
+ *
  * Colours: candles --pos / --neg; the POC --warn; value-area rows and VAH/VAL
  * --acct-1; rows outside it and yesterday's levels --text-3; the fixed range
  * in neutral ink (--text) with a shaded box and a label, because the brand
@@ -36,6 +40,7 @@ import {
   type VpCandle,
   type VpSession,
 } from '../../../lib/volumeProfile'
+import { isResistance, istMinute, type VolumeZones } from '../../../lib/volumeZones'
 
 export type VpMode = 'day' | 'all'
 
@@ -94,7 +99,7 @@ interface Scale {
   hi: number
 }
 
-function scaleOf(L: Layout, V: View, near: number[]): Scale {
+function scaleOf(L: Layout, V: View, near: number[], zones: VolumeZones | null): Scale {
   let lo = Infinity
   let hi = -Infinity
   for (const s of V.slots)
@@ -112,6 +117,12 @@ function scaleOf(L: Layout, V: View, near: number[]): Scale {
     if (p > lo - range && p < hi + range) {
       lo = Math.min(lo, p)
       hi = Math.max(hi, p)
+    }
+  // A zone joins only when it is close: ten of them must not flatten the candles.
+  for (const z of zones?.zones ?? [])
+    if (z.high > lo - range * 0.3 && z.low < hi + range * 0.3) {
+      lo = Math.min(lo, z.low)
+      hi = Math.max(hi, z.high)
     }
   const pad = (hi - lo) * 0.06 || 10
   lo -= pad
@@ -172,6 +183,7 @@ interface Picture {
   prev: Profile | null
   /** Day mode with sweeps on: the previous day's high, low, VAH and VAL, drawn as lines. */
   levels: PrevLevels | null
+  zones: VolumeZones | null
   sweepsBy: (Sweep[] | null)[]
   range: FixedRange | null
   rangeProfile: Profile | null
@@ -231,6 +243,45 @@ function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colo
     ctx.strokeStyle = C.line
     for (const s of V.slots.slice(1)) line(Math.round(s.x0) + 0.5, 0, Math.round(s.x0) + 0.5, L.bodyH)
     ctx.setLineDash([])
+  }
+
+  // The volume zones, behind everything that traded.
+  const bands = pic.zones && pic.zones.asOfUtc ? pic.zones : null
+  const xAt = (utc: string): number | null => {
+    const { day, minute } = istMinute(utc)
+    const s = V.slots.find((q) => pic.sessions[q.i].date === day)
+    return s ? Math.min(s.x0 + s.w, Math.max(s.x0, s.x0 + (minute / tf) * V.slotW)) : null
+  }
+  const newestSlot = V.slots[V.slots.length - 1]
+  const newestCandle = newestSlot?.cs[newestSlot.cs.length - 1]
+  let bandFrom = 0
+  if (bands && newestSlot && newestCandle) {
+    const read = istMinute(bands.asOfUtc!)
+    const newestDay = pic.sessions[newestSlot.i].date
+    // Read before the newest candle began: only what came after is behind the band.
+    if (read.day < newestDay || (read.day === newestDay && read.minute < newestCandle.m0)) bandFrom = xAt(bands.asOfUtc!) ?? 0
+    else if (mode === 'all') bandFrom = (bands.fromUtc && xAt(bands.fromUtc)) || 0
+  }
+  const bandTo = mode === 'day' ? L.plotW * 0.74 : L.plotW
+  if (bands) {
+    for (const z of bands.zones) {
+      const y1 = Math.max(0, Y.of(z.high))
+      const y2 = Math.min(L.mainH, Y.of(z.low))
+      if (y2 <= y1) continue
+      ctx.fillStyle = ctx.strokeStyle = isResistance(z) ? C.down : C.up
+      ctx.globalAlpha = 0.1 + 0.12 * (z.strength / 100)
+      ctx.fillRect(bandFrom, y1, bandTo - bandFrom, Math.max(2, y2 - y1))
+      ctx.globalAlpha = 0.55
+      line(bandFrom, Math.round(y1) + 0.5, bandTo, Math.round(y1) + 0.5)
+      line(bandFrom, Math.round(y2) + 0.5, bandTo, Math.round(y2) + 0.5)
+      ctx.globalAlpha = 1
+    }
+    if (bandFrom > 0 && mode === 'day') {
+      ctx.strokeStyle = C.axis
+      ctx.setLineDash([2, 4])
+      line(Math.round(bandFrom) + 0.5, 0, Math.round(bandFrom) + 0.5, L.mainH)
+      ctx.setLineDash([])
+    }
   }
 
   // Each session's profile, with its POC and value-area lines.
@@ -356,6 +407,43 @@ function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colo
       ctx.font = `11px ${font}`
     }
 
+  // Thin areas: a hatched strip at the bands' right end. They never share a row with a zone.
+  if (bands)
+    for (const g of bands.gaps) {
+      const y1 = Math.max(0, Y.of(g.high))
+      const y2 = Math.min(L.mainH, Y.of(g.low))
+      if (y2 - y1 < 3) continue
+      ctx.save()
+      ctx.beginPath()
+      ctx.rect(bandTo - 8, y1, 8, y2 - y1)
+      ctx.clip()
+      ctx.strokeStyle = C.axis
+      ctx.globalAlpha = 0.7
+      for (let y = y1 - 8; y < y2 + 8; y += 5) line(bandTo - 8, y + 8, bandTo, y)
+      ctx.restore()
+      if (y2 - y1 < 14) continue
+      ctx.fillStyle = C.axis
+      ctx.textAlign = 'right'
+      ctx.fillText('thin', bandTo - 12, (y1 + y2) / 2)
+      ctx.textAlign = 'left'
+    }
+
+  // The zones' names, over the candles, at the bands' right end.
+  if (bands)
+    for (const z of bands.zones) {
+      const y = (Math.max(0, Y.of(z.high)) + Math.min(L.mainH, Y.of(z.low))) / 2
+      if (Y.of(z.low) < 0 || Y.of(z.high) > L.mainH) continue
+      const text = `${z.label}  ${z.strength}%`
+      ctx.font = `600 11px ${font}`
+      const tw = ctx.measureText(text).width + 12
+      ctx.fillStyle = isResistance(z) ? C.down : C.up
+      ctx.fillRect(bandTo - tw - 2, y - TAG_H / 2, tw, TAG_H)
+      ctx.fillStyle = C.ink
+      ctx.textAlign = 'left'
+      ctx.fillText(text, bandTo - tw + 4, y)
+      ctx.font = `11px ${font}`
+    }
+
   // Pane edges, the volume scale, the time axis.
   ctx.strokeStyle = C.line
   line(0, L.volTop - 0.5, L.w, L.volTop - 0.5)
@@ -436,6 +524,7 @@ export function VolumeProfileChart({
   showPrev,
   levelsBy,
   sweepsBy,
+  zones,
   fixed,
   onFixed,
 }: {
@@ -451,6 +540,8 @@ export function VolumeProfileChart({
   /** With sweeps on: each session's previous-day levels and its sweeps, parallel to sessions (null when off or unknown). */
   levelsBy: (PrevLevels | null)[]
   sweepsBy: (Sweep[] | null)[]
+  /** The volume zones to draw as bands; null for none. */
+  zones: VolumeZones | null
   fixed: FixedRange | null
   onFixed: (range: FixedRange) => void
 }) {
@@ -482,8 +573,8 @@ export function VolumeProfileChart({
     const near: number[] = []
     if (prev) near.push(prev.pocPrice, prev.vah, prev.val)
     if (levels) near.push(levels.high, levels.low, levels.vah, levels.val)
-    return scaleOf(L, V, near)
-  }, [L, V, prev, levels])
+    return scaleOf(L, V, near, zones)
+  }, [L, V, prev, levels, zones])
   const range = mode === 'day' ? (drag ?? fixed) : null
   const rangeProfile = useMemo(() => {
     const s = sessions[di]
@@ -514,8 +605,8 @@ export function VolumeProfileChart({
       tag: cssVar('--surface3'),
       ink: cssVar('--bg0'),
     }
-    paint(ctx, dpr, { L, V, Y, sessions, profiles, mode, tf, prev, levels, sweepsBy, range, rangeProfile, hover }, C, getComputedStyle(cv).fontFamily || 'sans-serif')
-  }, [L, V, Y, sessions, profiles, mode, tf, prev, levels, sweepsBy, range, rangeProfile, hover, theme])
+    paint(ctx, dpr, { L, V, Y, sessions, profiles, mode, tf, prev, levels, zones, sweepsBy, range, rangeProfile, hover }, C, getComputedStyle(cv).fontFamily || 'sans-serif')
+  }, [L, V, Y, sessions, profiles, mode, tf, prev, levels, zones, sweepsBy, range, rangeProfile, hover, theme])
 
   const point = (e: PointerEvent<HTMLCanvasElement>) => {
     const r = e.currentTarget.getBoundingClientRect()

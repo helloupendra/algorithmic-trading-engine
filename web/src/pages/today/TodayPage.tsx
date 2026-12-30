@@ -81,6 +81,7 @@ import { Badge, EmptyState, InlineError, Loading, Panel } from '../../components
 import { PaperMark } from '../../components/PaperMark'
 import { useAuth } from '../../lib/auth'
 import { BeforeLive } from './BeforeLive'
+import { NearestZones } from './NearestZones'
 import { IconAlert, IconCandles, IconChip, IconInfo, IconLayers, IconPen, IconServer, IconSwitch, IconWarning } from '../../components/icons'
 import { StatusPill } from '../ai/parts'
 import { AiTraderVerdict } from '../ai/AiTraderParts'
@@ -1352,6 +1353,7 @@ export function TodayPage() {
                   <Trading t={d.trading} day={d.date || istDay(now)} now={now} brief go={go} />
                   <Attention items={d.attention} now={now} />
                 </div>
+                {isAdmin && <NearestZones />}
                 <div className="tdy-grid tdy-grid--three">
                   <Markets now={now} />
                   <AgentsBrief agents={d.agents} now={now} go={go} />

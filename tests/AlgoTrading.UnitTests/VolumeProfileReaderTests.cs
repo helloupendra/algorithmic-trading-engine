@@ -97,4 +97,26 @@ public class VolumeProfileReaderTests
         var early = await Reader(db, At(Wed, 200)).GetAsync("NIFTY", new DateOnly(2026, 11, 2), null);
         Assert.Contains("NIFTY26DECFUT", early.Reason);
     }
+
+    [Fact]
+    public async Task Zones_are_read_for_a_moment_from_the_contract_asked_and_nothing_after_it()
+    {
+        using var db = Desk();
+        VolumeProfileReader.ZonesQuery Ask(DateOnly? day = null, string? symbol = null, TimeOnly? at = null, string mode = VolumeZones.Fixed) =>
+            new("nifty", day, symbol, at, mode, 5, 360);
+
+        var now = await Reader(db, At(Wed, 200)).GetZonesAsync(Ask());
+        Assert.Equal((Jan, 25688m, 4), (now.FutureSymbol, now.Price, now.Candles));
+        Assert.Equal(At(Wed, 1), now.AsOfUtc);
+
+        // Tuesday at 09:16 knows Monday and Tuesday's first minute, in the contract the page shows.
+        var then = await Reader(db, At(Wed, 200)).GetZonesAsync(Ask(Tue, Jan, new TimeOnly(9, 16)));
+        Assert.Equal((Jan, 25590m, 2, 25590m), (then.FutureSymbol, then.Price, then.Candles, then.High));
+        Assert.Equal(Dec, (await Reader(db, At(Wed, 200)).GetZonesAsync(Ask(Tue))).FutureSymbol);
+
+        var session = await Reader(db, At(Wed, 200)).GetZonesAsync(Ask(Wed, mode: VolumeZones.Session, at: new TimeOnly(9, 15)));
+        Assert.Empty(session.Zones);
+        Assert.Contains("Nothing of 30 Dec had traded", session.Reason);
+        Assert.Contains("is not a future of NIFTY", (await Reader(db, At(Wed, 200)).GetZonesAsync(Ask(symbol: "NSE:RELIANCE26DECFUT"))).Reason);
+    }
 }

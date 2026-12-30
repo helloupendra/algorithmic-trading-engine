@@ -15,6 +15,7 @@
 import { keepPreviousData, replaceEqualDeep, useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { FlowSession, FlowTimeframe } from './optionFlow'
 import type { VpResponse } from './volumeProfile'
+import type { VolumeZones, ZoneMode } from './volumeZones'
 import type { LiveOverview, LiveSummary } from './liveTrading'
 import { atmContracts, contractCheck } from './liveReady'
 import type { ContractCheck, ContractWanted, UpstoxContract } from './liveReady'
@@ -2530,6 +2531,22 @@ export function useVolumeProfile(underlying: string, day: string | null, session
     enabled: Boolean(underlying),
     refetchInterval: (query: { state: { data?: VpResponse } }) => (query.state.data?.live ? 15_000 : false),
     placeholderData: keepPreviousData,
+  })
+}
+
+/** The volume zones of one future on a day, at a moment (`at`, IST "11:00") or at the latest; polled while the day is on. */
+export function useVolumeZones(q: { underlying: string; day: string | null; symbol: string | null; at: string | null; mode: ZoneMode; timeframe: number }, options: { enabled: boolean; live: boolean }) {
+  return useQuery({
+    queryKey: ['volumeZones', q.underlying, q.day, q.symbol, q.at, q.mode, q.timeframe] as const,
+    queryFn: () => {
+      const params = new URLSearchParams({ underlying: q.underlying, mode: q.mode, timeframe: String(q.timeframe) })
+      if (q.day) params.set('day', q.day)
+      if (q.symbol) params.set('symbol', q.symbol)
+      if (q.at) params.set('at', q.at)
+      return api.get<VolumeZones>(`/api/OptionChain/volume-zones?${params}`)
+    },
+    enabled: options.enabled,
+    refetchInterval: options.live ? 15_000 : false,
   })
 }
 
