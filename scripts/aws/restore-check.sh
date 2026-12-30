@@ -71,7 +71,7 @@ sql "CREATE EXTENSION IF NOT EXISTS timescaledb" 2>/dev/null
 schema() { live pg_dump -U postgres -d "$DB" --schema-only --schema=public --no-owner --no-privileges --section="$1" </dev/null | sed '/^CREATE SCHEMA public;$/d'; }
 schema pre-data | box psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -q >/dev/null
 while IFS='|' read -r table column every; do
-  sql "SELECT create_hypertable('public.\"$table\"', '$column', chunk_time_interval => interval '$every', create_default_indexes => false)" >/dev/null
+  sql "SET client_min_messages = error; SELECT create_hypertable('public.\"$table\"', '$column', chunk_time_interval => interval '$every', create_default_indexes => false)" >/dev/null
 done < <(live_sql "select hypertable_name, column_name, time_interval from timescaledb_information.dimensions where hypertable_schema = 'public'")
 
 say "loading the dump ..."
@@ -84,7 +84,12 @@ for file in "$work"/open/hypertables/*.copy.gz; do
   say "  $table: $want rows, as many as the dump holds"
 done
 say "building every key and index on the loaded rows ..."
-schema post-data | box psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -q >/dev/null || die "a key or an index could not be built (above)"
+# pg_dump writes every key as ALTER TABLE ONLY, which TimescaleDB refuses on a hypertable; no table here has children of its own.
+schema post-data | sed 's/^ALTER TABLE ONLY /ALTER TABLE /' | box psql -U postgres -d "$DB" -v ON_ERROR_STOP=1 -q >/dev/null || die "a key or an index could not be built (above)"
+layout="select (select count(*) from pg_constraint c join pg_class r on r.oid = c.conrelid where r.relnamespace = 'public'::regnamespace and c.contype in ('p', 'u', 'f')) || ' keys and ' || (select count(*) from pg_indexes where schemaname = 'public') || ' indexes'"
+built="$(sql "$layout")" has="$(live_sql "$layout")"
+[ "$built" = "$has" ] || die "built $built; the live database has $has"
+say "  $built, as many as the live database has"
 
 say "counting every table beside the live one ..."
 tables=0 rows=0 short=""
