@@ -1,4 +1,4 @@
-/* Markets → Footprint (FootprintPage.tsx): a slim toolbar, the day in
+/* Markets → Footprint (FootprintPage.tsx): a slim toolbar, the signal,
    numbers, the chart, then the legend and the note on what is inferred.
    The chart is one scroll box: the price axis sticks to its left and the
    delta, volume and time rows to its bottom, so a ladder taller or wider than

@@ -67,7 +67,7 @@ export function SignalBoard({
         <Dial score={r.score} />
         <div aria-live={live && newest ? 'polite' : undefined}>
           <p className="fpsig__when">
-            {newest ? (live ? 'Signal now' : 'Last signal of the day') : 'Signal at'} · {clock(r.minute)}
+            {newest ? (live ? 'Signal now' : 'Last signal of the day') : 'Signal'} · {clock(r.minute)}
             {!newest && (
               <button type="button" className="fpsig__latest" onClick={() => onPick(null)}>
                 Go to latest
@@ -80,7 +80,7 @@ export function SignalBoard({
               ? `${trade === 'CE' ? 'Buyers' : 'Sellers'} are strong: ${mine} of ${known} checks agree, since ${clock(since)}.`
               : lean
                 ? `Leaning to ${lean}, but only ${mine} of ${known} checks agree. Three are needed.`
-                : 'Buyers and sellers are balanced. No side to trade.'}
+                : 'The checks do not agree on a side, so there is none to trade.'}
           </p>
         </div>
       </div>

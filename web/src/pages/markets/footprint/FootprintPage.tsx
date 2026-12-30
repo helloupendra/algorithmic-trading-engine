@@ -229,8 +229,6 @@ export function FootprintPage() {
           </div>
         ))}
 
-      {data && bars.length > 0 && <Stats data={data} />}
-
       {fp.isError && data && <InlineError error={fp.error} />}
       {data?.truncated && (
         <div className="alert alert--warn" role="status">
@@ -252,7 +250,7 @@ export function FootprintPage() {
             data={data}
             viewKey={`${data.session}|${data.securityId}|${data.barMinutes}|${data.step}`}
             readings={readings}
-            picked={newest ? null : (readings[index]?.minute ?? null)}
+            picked={atMinute}
             focus={focus}
             onPick={(end) => {
               const x = readingAt(readings, end)
@@ -262,6 +260,7 @@ export function FootprintPage() {
         ) : null}
       </div>
 
+      {data && bars.length > 0 && <Stats data={data} />}
       {data && bars.length > 0 && <Legend />}
       {data && bars.length > 0 && <Note data={data} />}
     </div>
@@ -270,7 +269,7 @@ export function FootprintPage() {
 
 const NO_READINGS: SideReading[] = []
 
-/** The day in numbers, over the bars. */
+/** The day in numbers, under the bars. */
 function Stats({ data }: { data: Footprint }) {
   const t = data.totals
   const bars = data.bars
@@ -363,7 +362,7 @@ function Ladder({
   data: Footprint
   viewKey: string
   readings: readonly SideReading[]
-  /** The minute of the reading picked, when it is not the latest. */
+  /** The minute of the reading picked; null for the latest. */
   picked: number | null
   /** Brings that minute's bar into view: a pick on the strip, not one on the ladder itself. */
   focus: { minute: number } | null
@@ -407,15 +406,17 @@ function Ladder({
   })
   const pickedCol = picked == null ? -1 : colOf(picked)
 
-  const focusCol = focus ? colOf(focus.minute) : -1
-  useEffect(() => {
+  const bringIn = (col: number) => {
     const el = scroller.current
-    if (!el || focusCol < 0) return
-    const y = ((range.topPaise - toPaise(bars[focusCol].close)) / stepPaise) * ROW_H
-    el.scrollTo({ left: (focusCol + 0.5) * COL_W + AXIS_W - (el.clientWidth + AXIS_W) / 2, top: Math.max(0, y - (el.clientHeight - FOOT_H) / 2) })
-    // Only a new pick moves the view: not a poll, and not another bar size, which opens its own view.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [focus])
+    if (!el || col < 0) return
+    const y = ((range.topPaise - toPaise(bars[col].close)) / stepPaise) * ROW_H
+    el.scrollTo({ left: (col + 0.5) * COL_W + AXIS_W - (el.clientWidth + AXIS_W) / 2, top: Math.max(0, y - (el.clientHeight - FOOT_H) / 2) })
+  }
+  // A pick on the strip moves the view to its bar, and a new view (a link, another bar size) opens on the picked one. A poll moves nothing.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => bringIn(focus ? colOf(focus.minute) : -1), [focus])
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => bringIn(pickedCol), [viewKey])
 
   const onScroll = () => {
     const el = scroller.current
