@@ -1692,6 +1692,8 @@ export interface AiDocsIndex {
   passages: number
   indexedUtc: string | null
   model: string
+  /** Passages with no vector yet: only a search by words finds them. */
+  waiting: number
 }
 
 export interface AiDocsHit {
@@ -1706,15 +1708,47 @@ export interface AiDocsSearch {
   index: AiDocsIndex
   query: string | null
   hits: AiDocsHit[]
+  /** No embedding model answered, so the passages were found by the words they share with the query. */
+  byWords: boolean
 }
 
 export function readDocsSearch(raw: unknown): AiDocsSearch {
   const o = need<AiDocsSearch>(raw, ['index'], 'docs search')
+  const index = need<AiDocsIndex>(o.index, ['files', 'passages'], 'docs index')
   return {
-    index: need<AiDocsIndex>(o.index, ['files', 'passages'], 'docs index'),
+    index: { ...index, waiting: num(index.waiting) ?? 0 },
     query: o.query ?? null,
+    byWords: o.byWords === true,
     hits: list<AiDocsHit>(o.hits).map((h) => ({ file: h.file ?? '', section: h.section ?? '', score: num(h.score), text: h.text ?? '' })),
   }
+}
+
+// ---------- embeddings ------------------------------------------------------------
+
+/** Whether search and memory go by meaning now, and since when they do not. */
+export interface AiEmbeddingState {
+  model: string
+  working: boolean
+  lastWorkedUtc: string | null
+  /** What the model said when it did not answer. */
+  error: string | null
+}
+
+export function readEmbeddingState(raw: unknown): AiEmbeddingState | null {
+  const o = need<{ active: string; state?: Partial<AiEmbeddingState> }>(raw, ['active'], 'embeddings')
+  // An older API says nothing about it: not known is not "working".
+  if (typeof o.state?.working !== 'boolean') return null
+  return { model: o.active, working: o.state.working, lastWorkedUtc: o.state.lastWorkedUtc ?? null, error: o.state.error ?? null }
+}
+
+/** GET /api/Ai/embeddings: read once a minute, so the notice goes by itself when the model is back. */
+export function useEmbeddingState() {
+  return useQuery({
+    queryKey: ['ai', 'embeddings'],
+    queryFn: async () => readEmbeddingState(await api.get<unknown>('/api/Ai/embeddings')),
+    refetchInterval: 60_000,
+    retry: 1,
+  })
 }
 
 /**

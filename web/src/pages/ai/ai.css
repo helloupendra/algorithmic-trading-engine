@@ -980,7 +980,18 @@ a.ai-call-link:hover { text-decoration: underline; }
 /* --- calls ---------------------------------------------------------------------------- */
 /* Words a stacked row needs that a column header says on a desk screen. */
 .ai-only-s { display: none; }
-.table.ai-costs tbody th { text-align: left; font-weight: 500; white-space: normal; }
+/* A row's agent reads as text, not as a column header. */
+.table.ai-costs tbody th {
+  position: static;
+  text-align: left;
+  text-transform: none;
+  letter-spacing: 0;
+  font-size: inherit;
+  font-weight: 500;
+  color: var(--text);
+  background: none;
+  white-space: normal;
+}
 .table.ai-costs .ai-costs__total th,
 .table.ai-costs .ai-costs__total td { font-weight: 700; background: var(--brand-soft); }
 .table.ai-costs .cell-sub { font-weight: 400; }

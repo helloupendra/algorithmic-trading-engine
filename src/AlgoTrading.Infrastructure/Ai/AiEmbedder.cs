@@ -4,6 +4,9 @@ using Microsoft.Extensions.Options;
 
 namespace AlgoTrading.Infrastructure.Ai;
 
+/// <summary>Whether the embedding model answered when it was last asked, and what it said when it did not.</summary>
+public sealed record AiEmbeddingAnswer(bool Ok, string Error, DateTime Utc);
+
 /// <summary>
 /// The desk's embeddings, for the docs search and the agents' memory: which model makes the vectors now, and the
 /// call to it, whichever provider serves it.
@@ -20,9 +23,27 @@ namespace AlgoTrading.Infrastructure.Ai;
 /// A vector whose model is not the active one is made again when it is next needed: the doc indexer re-embeds such
 /// passages on its next run, and a memory is re-embedded when it is next ranked.
 /// </para>
+/// <para>
+/// While the active model does not answer, search and memory go by words (<see cref="AiWordSearch"/>). They ask the
+/// model again only <see cref="RetryAfter"/> after a failure (<see cref="Resting"/>), so a question never waits on a
+/// model that has just failed; the first answer brings the search by meaning back.
+/// </para>
 /// </remarks>
-public sealed class AiEmbedder(NvidiaChatClient nvidia, IOptionsMonitor<AiSettings> settings, BedrockEmbeddingClient? bedrock = null)
+public sealed class AiEmbedder(
+    NvidiaChatClient nvidia, IOptionsMonitor<AiSettings> settings, BedrockEmbeddingClient? bedrock = null, TimeProvider? time = null)
 {
+    /// <summary>How long after a failure a search asks the model again.</summary>
+    public static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(10);
+
+    private readonly TimeProvider _time = time ?? TimeProvider.System;
+    private volatile AiEmbeddingAnswer? _last;
+
+    /// <summary>What the model answered last in this process; null until it is first asked.</summary>
+    public AiEmbeddingAnswer? Last => _last;
+
+    /// <summary>Whether the model failed a moment ago: a search goes by words without asking it.</summary>
+    public bool Resting => _last is { Ok: false } last && _time.GetUtcNow().UtcDateTime - last.Utc < RetryAfter;
+
     /// <summary>The <c>system_settings</c> row naming the active embedding model, written by the re-embedding alone.</summary>
     public const string ActiveModelKey = "ai.embedding.model";
 
@@ -52,7 +73,24 @@ public sealed class AiEmbedder(NvidiaChatClient nvidia, IOptionsMonitor<AiSettin
     /// Vectors for <paramref name="inputs"/>, in order. <paramref name="inputType"/> (<c>passage</c> or <c>query</c>)
     /// matters to Nemotron Embed; Titan embeds both alike. Throws <see cref="AiAttemptFailedException"/> on any failure.
     /// </summary>
-    public Task<(IReadOnlyList<float[]> Vectors, int? Tokens)> EmbedAsync(
+    public async Task<(IReadOnlyList<float[]> Vectors, int? Tokens)> EmbedAsync(
+        string model, IReadOnlyList<string> inputs, string inputType, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var answer = await AskAsync(model, inputs, inputType, cancellationToken);
+            _last = new AiEmbeddingAnswer(true, string.Empty, _time.GetUtcNow().UtcDateTime);
+            return answer;
+        }
+        catch (AiAttemptFailedException ex) when (ex.HttpStatus != RefusedStatus)
+        {
+            // A refused text says nothing about the model: it answered.
+            _last = new AiEmbeddingAnswer(false, ex.Outcome, _time.GetUtcNow().UtcDateTime);
+            throw;
+        }
+    }
+
+    private Task<(IReadOnlyList<float[]> Vectors, int? Tokens)> AskAsync(
         string model, IReadOnlyList<string> inputs, string inputType, CancellationToken cancellationToken)
     {
         if (!AiCatalog.IsBedrock(model)) return nvidia.EmbedAsync(model, inputs, inputType, cancellationToken);

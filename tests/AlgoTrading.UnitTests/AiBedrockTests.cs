@@ -713,7 +713,8 @@ public class AiBedrockTests
         Assert.Empty(ai.Provider.Requests);
 
         // Search: Titan's passages, the query embedded by Titan.
-        var hits = await index.SearchAsync("option chain walls", 2, CancellationToken.None);
+        var (hits, byWords) = await index.SearchAsync("option chain walls", 2, CancellationToken.None);
+        Assert.False(byWords);
         Assert.Equal("modules/option_chain.md", hits[0].Path);
         Assert.Equal(titan, (await index.StatusAsync(CancellationToken.None)).Model);
 

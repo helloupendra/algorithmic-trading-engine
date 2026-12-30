@@ -9,6 +9,10 @@ public sealed class SearchDocsTool(AiDocIndex index) : IAiTool
 {
     private const int MaxText = 900;
 
+    private const string ByWordsNote =
+        "Found by matching words, not meaning: the embedding model is not answering. If these do not fit, search again " +
+        "with the words the docs would use.";
+
     public string Name => AiToolNames.SearchDocs;
 
     public string Description =>
@@ -33,19 +37,11 @@ public sealed class SearchDocsTool(AiDocIndex index) : IAiTool
                 null, 0, "docs not indexed yet");
         }
 
-        IReadOnlyList<AiDocHit> hits;
-        try
-        {
-            hits = await index.SearchAsync(query, limit, cancellationToken);
-        }
-        catch (AiAttemptFailedException ex)
-        {
-            throw new AiToolArgumentException($"The search could not embed the query ({ex.Outcome}); try again.");
-        }
-
+        var (hits, byWords) = await index.SearchAsync(query, limit, cancellationToken);
         var data = new
         {
             query,
+            note = byWords ? ByWordsNote : null,
             passages = hits.Select(h => new
             {
                 file = $"docs/{h.Path}",
@@ -56,6 +52,6 @@ public sealed class SearchDocsTool(AiDocIndex index) : IAiTool
         };
 
         return new AiToolOutput(data, status.IndexedUtc, hits.Count,
-            $"{hits.Count} passages for \"{(query.Length <= 40 ? query : query[..40] + "…")}\" in {clock.Elapsed.TotalSeconds:0.0} s");
+            $"{hits.Count} passages {(byWords ? "by words " : string.Empty)}for \"{(query.Length <= 40 ? query : query[..40] + "…")}\" in {clock.Elapsed.TotalSeconds:0.0} s");
     }
 }

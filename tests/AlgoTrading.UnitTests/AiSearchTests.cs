@@ -1,9 +1,11 @@
 using System.Text.Json.Nodes;
+using AlgoTrading.Api.Controllers;
 using AlgoTrading.Api.Services.AiSearch;
 using AlgoTrading.Api.Services.AiTools;
 using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Ai;
 using AlgoTrading.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -148,7 +150,7 @@ public sealed class AiSearchTests : IDisposable
         var first = await indexer.IndexAsync(_root, CancellationToken.None);
         int sent = ai.Provider.Requests.Count;
         var again = await indexer.IndexAsync(_root, CancellationToken.None);
-        var hits = await index.SearchAsync("walls spot", 5, CancellationToken.None);
+        var (hits, _) = await index.SearchAsync("walls spot", 5, CancellationToken.None);
 
         Assert.Equal((2, 0), first);
         Assert.Equal((0, 0), again);
@@ -185,12 +187,116 @@ public sealed class AiSearchTests : IDisposable
         var indexer = Indexer(ai, out var index);
         await indexer.IndexAsync(_root, CancellationToken.None);
 
-        var hits = await index.SearchAsync("how is the overall stop loss measured", 2, CancellationToken.None);
+        var (hits, byWords) = await index.SearchAsync("how is the overall stop loss measured", 2, CancellationToken.None);
 
+        Assert.False(byWords);
         Assert.Equal("modules/risk.md", hits[0].Path);
         Assert.Equal("Risk › Overall stop", hits[0].Heading);
         Assert.True(hits[0].Score > hits[1].Score);
         Assert.Equal("query", JsonNode.Parse(ai.Provider.Requests[^1].Body)!["input_type"]!.GetValue<string>());
+    }
+
+    [Fact]
+    public async Task While_the_model_fails_the_docs_as_they_are_now_are_found_by_their_words()
+    {
+        var ai = Kit();
+        Write("modules/risk.md", "# Risk\n## Overall stop\nThe overall stop loss is measured per day, net of charges.");
+        Write("modules/chain.md", "# Chain\n## Walls\nThe put wall and the call wall come from open interest.");
+        ai.Provider.EmbeddingsFail = true;
+        var indexer = Indexer(ai, out var index);
+        await indexer.IndexAsync(_root, CancellationToken.None);
+
+        var (hits, byWords) = await index.SearchAsync("how are stops measured?", 5, CancellationToken.None);
+        var status = await index.StatusAsync(CancellationToken.None);
+        var tool = await new SearchDocsTool(index).RunAsync(AiToolArgs.Parse("""{"query":"how are stops measured?"}"""), CancellationToken.None);
+
+        Assert.True(byWords);
+        Assert.Equal("modules/risk.md", Assert.Single(hits).Path);
+        Assert.InRange(hits[0].Score, 0.01, 1.0);
+        Assert.Equal((2, 2), (status.Passages, status.Waiting));
+        Assert.Contains("not meaning", System.Text.Json.JsonSerializer.Serialize(tool.Data));
+        Assert.Contains("wait for the model", (await ai.Db.AiCalls.SingleAsync()).Summary);
+    }
+
+    [Fact]
+    public async Task A_model_that_stops_answering_is_not_asked_by_every_search_and_meaning_comes_back_when_it_answers()
+    {
+        var ai = Kit();
+        Write("modules/risk.md", "# Risk\nThe overall stop loss is measured per day.");
+        var indexer = Indexer(ai, out var index);
+        await indexer.IndexAsync(_root, CancellationToken.None);
+        ai.Provider.EmbeddingsFail = true;
+
+        bool first = (await index.SearchAsync("overall stop", 5, CancellationToken.None)).ByWords;
+        int asked = ai.Provider.Requests.Count;
+        var second = await index.SearchAsync("overall stop", 5, CancellationToken.None);
+        int askedAgain = ai.Provider.Requests.Count;
+
+        // The indexer always asks: its next passage finds the model well again.
+        ai.Provider.EmbeddingsFail = false;
+        Write("modules/chain.md", "# Chain\nWalls sit on their own side of spot.");
+        await indexer.IndexAsync(_root, CancellationToken.None);
+        var back = await index.SearchAsync("overall stop", 5, CancellationToken.None);
+
+        Assert.True(first);
+        Assert.True(second.ByWords);
+        Assert.Equal("modules/risk.md", Assert.Single(second.Hits).Path);
+        Assert.Equal(asked, askedAgain);
+        Assert.False(back.ByWords);
+        Assert.Equal(0, (await index.StatusAsync(CancellationToken.None)).Waiting);
+    }
+
+    [Fact]
+    public async Task The_page_says_whether_the_model_answers_and_when_it_last_did()
+    {
+        var ai = Kit();
+        async Task<AiEmbeddingStateDto> State(AiEmbedder embedder) => Assert.IsType<AiEmbeddingsDto>(Assert.IsType<OkObjectResult>(
+            await ai.Controller().Embeddings(embedder, CancellationToken.None)).Value).State;
+        AiCall Row(DateTime at, string outcome, string error) => new()
+        {
+            AgentKey = AiCatalog.DocIndex, Tier = "embed", Model = outcome == AiCallOutcome.Ok ? AiCatalog.EmbeddingModel : "", Outcome = outcome,
+            Error = error, CreatedUtc = at, CompletedUtc = at,
+        };
+        var worked = new DateTime(2026, 12, 12, 4, 0, 0, DateTimeKind.Utc);
+
+        var neverAsked = await State(ai.Embedder);
+        ai.Db.AiCalls.Add(Row(worked, AiCallOutcome.Ok, ""));
+        await ai.Db.SaveChangesAsync();
+        ai.Db.AiCalls.Add(Row(worked.AddDays(1), AiCallOutcome.Failed, "http 400: DEGRADED"));
+        await ai.Db.SaveChangesAsync();
+        var down = await State(ai.Embedder);
+        await ai.Embedder.EmbedAsync(AiCatalog.EmbeddingModel, ["hello"], "query", CancellationToken.None);
+        var back = await State(ai.Embedder);
+
+        Assert.True(neverAsked.Working);
+        Assert.Equal((false, worked, "http 400: DEGRADED"), (down.Working, down.LastWorkedUtc, down.Error));
+        Assert.True(back.Working);
+        Assert.True(back.LastWorkedUtc > worked);
+    }
+
+    // ---------- searching by words ----------
+
+    [Fact]
+    public void Words_are_matched_without_their_endings_and_a_name_by_its_parts()
+    {
+        Assert.Equal(new[] { "stop", "stop", "stop" }, AiWordSearch.Words("stops stopped stopping"));
+        Assert.Equal(AiWordSearch.Words("charges"), AiWordSearch.Words("charged"));
+        Assert.Equal(new[] { "trendrider", "trend", "rider" }, AiWordSearch.Words("What is TrendRider?"));
+        Assert.Empty(AiWordSearch.Words("how is it, and why?"));
+    }
+
+    [Fact]
+    public void A_rare_word_outranks_a_common_one_and_a_text_sharing_no_word_is_left_out()
+    {
+        var search = new AiWordSearch(["The desk stops at the close.", "The desk trades options.", "The Muhurat session on the desk.", "Weekly expiry."]);
+
+        var found = search.Search("Muhurat desk");
+
+        Assert.Equal(2, found[0].Index);
+        Assert.Equal(new[] { 0, 1, 2 }, found.Select(f => f.Index).Order());
+        Assert.All(found, f => Assert.InRange(f.Score, 0.0, 1.0));
+        Assert.Empty(search.Search("the"));
+        Assert.Empty(new AiWordSearch([]).Search("desk"));
     }
 
     [Fact]

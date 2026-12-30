@@ -47,6 +47,7 @@ import {
 import type { AiMemory, MemoryProgressDay } from '../../lib/ai'
 import { formatDateTime } from '../../lib/format'
 import { Badge, EmptyState, InlineError, Loading, Panel, StatTile } from '../../components/ui'
+import { EmbeddingNotice } from './EmbeddingNotice'
 import { CallLink, KindChip } from './parts'
 import { errorText, useNow } from './common'
 import '../system/health/health.css'
@@ -488,6 +489,7 @@ export function AiMemoryPage() {
         </span>
       </header>
 
+      <EmbeddingNotice />
       {data && !data.enabled && (
         <div className="alert alert--warn" role="status">
           Memory is switched off on the server, so no agent reads any of this until it is switched on.

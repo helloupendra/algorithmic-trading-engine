@@ -525,7 +525,7 @@ All under `api/Ai`, admin only.
 | `PUT tiers/{tier}` | `{ chain, reason }`: an empty chain goes back to the default |
 | `GET models?refresh=` | NVIDIA's catalog (cached 10 min) and the Claude models on Bedrock, in-use models first; each one's provider, whether it can be asked now, its list price (Bedrock), last test and today's attempts; local models (FinBERT) |
 | `POST models/test` | `{ model }`: one tiny question to one model, logged as agent `model-test` |
-| `GET embeddings` | The embedding model in use, the re-embedding's target, and the vectors each model holds |
+| `GET embeddings` | The embedding model in use, whether it answers and when it last did, the re-embedding's target, and the vectors each model holds |
 | `POST embeddings/reembed` | Embeds every memory and doc passage with Titan, then switches to it; 202, Bedrock on only ([Embeddings](#embeddings-titan)) |
 | `GET calls?agent=&outcome=&model=&take=&beforeId=` | The log, newest first, paged by id |
 | `GET calls/{id}` | One call in full: system prompt, messages, attempts, reasoning, answer, usage, the request's parameters |
@@ -1018,12 +1018,29 @@ Reasons over backtest output, never a live change (`StrategyResearcherAgent`, `S
 - **What is embedded.** Only passages that are new or changed, with `nvidia/nemotron-3.5-embed-1b` as passages. (Until 23 Nov 2026, when NVIDIA retired it, the model was
   `nvidia/nemotron-3-embed-1b`; a passage or memory another model embedded is embedded again.) A
   deleted doc's passages are removed.
+- **Text first.** A new or changed passage is saved before it is embedded, so it can be found by its words while no
+  model answers. It waits with no model's name, and every run tries the waiting passages again.
 - **Audit.** A run that did something is one row on the Calls tab (agent `doc-index`, source `index`).
 - **Scale.** On 30 Sep: 1,297 passages from 56 docs, embedded in 45 s.
 
 `AiDocIndex` holds the vectors in memory (about 16 MB) and ranks every passage by cosine against the question, which
 is embedded as a query. `search_docs` gives the Assistant the closest passages; `GET search?q=` shows the same, with
 what the index holds.
+
+### When no embedding model answers
+
+Search and memory then go by words (`AiWordSearch`, BM25 in memory: no model, no network). It is weaker: a passage or a
+note is found only when it shares words with the question. It started on 31 Dec 2026, after NVIDIA's hosted embedding
+models had answered nothing since 12 Dec ("DEGRADED function cannot be invoked"; the older ones 404).
+
+- **When it steps in.** The model fails, it failed in the last ten minutes (`AiEmbedder.RetryAfter`), or no passage has
+  a vector. Search tries the model again after that; the indexer tries on every run. The first answer brings search by
+  meaning back, with nothing to switch.
+- **Memory.** Past the budget, memories are ranked by the words they share with the question; the newest fill what is
+  left.
+- **Where it shows.** A notice on AI → Overview and AI → Memory, with the date the model last worked and what it says
+  now (`state` in `GET embeddings`); a line over the docs search's results (`byWords` in `GET search`) with how many
+  passages wait; and a note inside `search_docs`, so the Assistant searches again with the docs' own words.
 
 ## The Assistant check
 
@@ -2003,7 +2020,8 @@ The check asks the Judge about at most `Ai:MaxLessonsPerCheck` (3) failed questi
 - Only `active` memories of the agent that asks. Corrections come first, then notes, then lessons.
 - While they fit `Ai:MemoryBudgetChars` (2,400) and `Ai:MemoryMaxItems` (12), all of them go.
 - Past that, the question is embedded and the memories closest to it go. Any below `Ai:MemoryMinScore` (0.3) stay
-  out, and if the embedding fails the newest go instead.
+  out. If no embedding model answers, they are ranked by words
+  ([When no embedding model answers](#when-no-embedding-model-answers)).
 - They are introduced as guidance, not data: numbers still come from the tools, and a note that disagrees with a
   tool is out of date.
 - A caller with its own system prompt, and a model's health test, get no memories.

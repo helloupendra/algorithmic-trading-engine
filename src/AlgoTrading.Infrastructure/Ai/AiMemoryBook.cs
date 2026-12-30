@@ -26,8 +26,9 @@ public sealed record AiRecalled(long Id, string Kind, string Text, string Contex
 /// <see cref="AiSettings.MemoryMaxItems"/>, every one is sent and nothing is
 /// embedded. Past that the question is embedded and the memories are ranked
 /// by cosine similarity, and those below <see cref="AiSettings.MemoryMinScore"/>
-/// stay out. When the embedding fails, the newest memories are sent instead:
-/// memory must never stop an answer.
+/// stay out. When no embedding model answers, they are ranked by the words
+/// they share with the question (<see cref="AiWordSearch"/>), and the newest
+/// fill what is left: memory must never stop an answer.
 /// </para>
 /// <para>
 /// The memories are told to the model as guidance, not data: a number still
@@ -194,7 +195,7 @@ public sealed class AiMemoryBook(
     {
         if (string.IsNullOrWhiteSpace(question)) return ordered.Select(m => (m, (double?)null)).ToList();
         string model = await _embedder.ActiveModelAsync(db, cancellationToken);
-        if (!_embedder.CanEmbed(model)) return ordered.Select(m => (m, (double?)null)).ToList();
+        if (!_embedder.CanEmbed(model) || _embedder.Resting) return ByWords(ordered, question);
 
         // Only the active model's vectors are compared: another model's is made again first. A memory with the active
         // model's name and no vector is one its screening refused: it is not sent again, and goes unranked.
@@ -233,10 +234,17 @@ public sealed class AiMemoryBook(
         }
         catch (AiAttemptFailedException ex)
         {
-            Audit(agentKey, model, $"Could not rank {ordered.Count} memories for a {agentKey} question; sent the newest.", ex.Outcome, null, clock);
-            _logger.LogInformation("Agent memory: ranking failed ({Error}); the newest memories are sent", ex.Outcome);
-            return ordered.Select(m => (m, (double?)null)).ToList();
+            Audit(agentKey, model, $"Could not rank {ordered.Count} memories for a {agentKey} question by meaning; ranked them by words.", ex.Outcome, null, clock);
+            _logger.LogInformation("Agent memory: ranking by meaning failed ({Error}); the memories are ranked by words", ex.Outcome);
+            return ByWords(ordered, question);
         }
+    }
+
+    /// <summary>The memories sharing words with the question, best first, then the others in their order. No score: it is not a similarity.</summary>
+    private static IReadOnlyList<(AiMemory Memory, double? Score)> ByWords(List<AiMemory> ordered, string question)
+    {
+        var found = new AiWordSearch(ordered.Select(EmbedText).ToList()).Search(question).Select(f => ordered[f.Index]).ToList();
+        return found.Concat(ordered.Except(found)).Select(m => (m, (double?)null)).ToList();
     }
 
     private void Audit(string agentKey, string model, string summary, string? error, int? tokens, Stopwatch clock)

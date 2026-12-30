@@ -471,23 +471,12 @@ public class AiController : ControllerBase
         CancellationToken cancellationToken = default)
     {
         var status = await docs.StatusAsync(cancellationToken);
-        var statusDto = new AiDocIndexStatusDto(status.Files, status.Passages, Utc(status.IndexedUtc), status.Model);
-        if (string.IsNullOrWhiteSpace(q)) return Ok(new AiSearchResult(statusDto, q, []));
+        var statusDto = new AiDocIndexStatusDto(status.Files, status.Passages, Utc(status.IndexedUtc), status.Model, status.Waiting);
+        if (string.IsNullOrWhiteSpace(q)) return Ok(new AiSearchResult(statusDto, q, [], false));
         if (q.Length > 300) return BadRequest(new { error = "The query is longer than 300 characters." });
-        if (!docs.Embedder.CanEmbed(status.Model))
-        {
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = $"{status.Model} cannot be asked now: no NVIDIA_API_KEY on the server, or Amazon Bedrock is off." });
-        }
 
-        try
-        {
-            var hits = await docs.SearchAsync(q.Trim(), Math.Clamp(limit, 1, 20), cancellationToken);
-            return Ok(new AiSearchResult(statusDto, q.Trim(), hits.Select(h => new AiSearchHit($"docs/{h.Path}", h.Heading, h.Score, h.Text)).ToList()));
-        }
-        catch (AiAttemptFailedException ex)
-        {
-            return StatusCode(StatusCodes.Status502BadGateway, new { error = $"The query could not be embedded: {ex.Outcome}" });
-        }
+        var (hits, byWords) = await docs.SearchAsync(q.Trim(), Math.Clamp(limit, 1, 20), cancellationToken);
+        return Ok(new AiSearchResult(statusDto, q.Trim(), hits.Select(h => new AiSearchHit($"docs/{h.Path}", h.Heading, h.Score, h.Text)).ToList(), byWords));
     }
 
     // ---------- embeddings --------------------------------------------------
@@ -514,7 +503,29 @@ public class AiController : ControllerBase
             AiReembedder.Running,
             switched is null ? null : new AiEmbeddingSwitchDto(switched.Value, Utc(switched.UpdatedUtc), switched.UpdatedBy, switched.Reason),
             memories.ToDictionary(m => m.Model.Length > 0 ? m.Model : "(none)", m => m.Count),
-            passages.ToDictionary(p => p.Key.Length > 0 ? p.Key : "(none)", p => p.Count)));
+            passages.ToDictionary(p => p.Key.Length > 0 ? p.Key : "(none)", p => p.Count),
+            await EmbeddingStateAsync(embedder, active, cancellationToken)));
+    }
+
+    /// <summary>
+    /// Whether the active embedding model answers: what it said last in this process, else its last recorded call. Not
+    /// working means search and memory go by words.
+    /// </summary>
+    private async Task<AiEmbeddingStateDto> EmbeddingStateAsync(AiEmbedder embedder, string active, CancellationToken cancellationToken)
+    {
+        var calls = _db.AiCalls.AsNoTracking().Where(c => c.Tier == "embed");
+        // A run that only removed passages is Ok with no model: it asked nothing.
+        var worked = await calls.Where(c => c.Outcome == AiCallOutcome.Ok && c.Model != "").OrderByDescending(c => c.Id)
+            .Select(c => (DateTime?)c.CreatedUtc).FirstOrDefaultAsync(cancellationToken);
+        var failed = await calls.Where(c => c.Outcome == AiCallOutcome.Failed).OrderByDescending(c => c.Id)
+            .Select(c => new { c.CreatedUtc, c.Error }).FirstOrDefaultAsync(cancellationToken);
+        if (embedder.Last is { Ok: true } answered && !(worked > answered.Utc)) worked = answered.Utc;
+
+        string? error = !embedder.CanEmbed(active) ? "its provider has no key on the server, or is switched off"
+            : embedder.Last is { } last ? (last.Ok ? null : last.Error)
+            : failed is not null && !(worked > failed.CreatedUtc) ? failed.Error
+            : null;
+        return new AiEmbeddingStateDto(error is null, Utc(worked), error);
     }
 
     /// <summary>
@@ -1786,7 +1797,10 @@ public sealed record AiBedrockOpenDto(bool Enabled, string Region, string Endpoi
 /// <summary>The embedding model in use, the re-embedding's target, and the vectors each model holds (memories, doc passages).</summary>
 public sealed record AiEmbeddingsDto(
     string Active, string Target, bool BedrockEnabled, bool Running, AiEmbeddingSwitchDto? Switched,
-    IReadOnlyDictionary<string, int> Memories, IReadOnlyDictionary<string, int> Passages);
+    IReadOnlyDictionary<string, int> Memories, IReadOnlyDictionary<string, int> Passages, AiEmbeddingStateDto State);
+
+/// <summary>Whether the active embedding model answers, when it last did, and what it said when it did not.</summary>
+public sealed record AiEmbeddingStateDto(bool Working, DateTime? LastWorkedUtc, string? Error);
 
 /// <summary>The last switch the re-embedding made: to which model, when, by whom, with what.</summary>
 public sealed record AiEmbeddingSwitchDto(string Model, DateTime? Utc, string? By, string? Reason);
@@ -1990,7 +2004,8 @@ public sealed record AiReportStats(string Since, int Days, IReadOnlyList<AiRepor
 
 public sealed record AiAgentRunRequest(string? SubjectId);
 
-public sealed record AiDocIndexStatusDto(int Files, int Passages, DateTime? IndexedUtc, string Model);
+/// <summary><c>Waiting</c>: the passages with no vector yet, which only a search by words finds.</summary>
+public sealed record AiDocIndexStatusDto(int Files, int Passages, DateTime? IndexedUtc, string Model, int Waiting);
 
 public sealed record AiTelegramOwnerDto(string TelegramUserId, string TelegramName, string ConsoleUser, DateTime LinkedUtc);
 
@@ -2001,7 +2016,8 @@ public sealed record AiTelegramPairCode(string Code, DateTime ExpiresUtc, string
 
 public sealed record AiSearchHit(string File, string Section, double Score, string Text);
 
-public sealed record AiSearchResult(AiDocIndexStatusDto Index, string? Query, IReadOnlyList<AiSearchHit> Hits);
+/// <summary><c>ByWords</c>: no embedding model answered, so the passages were found by their words.</summary>
+public sealed record AiSearchResult(AiDocIndexStatusDto Index, string? Query, IReadOnlyList<AiSearchHit> Hits, bool ByWords);
 
 public sealed record AiAskMessage(string? Role, string? Content);
 

@@ -96,19 +96,19 @@ public sealed class AiMemoryTests
     }
 
     [Fact]
-    public async Task When_the_ranking_fails_the_newest_memories_are_read_and_the_question_is_still_answered()
+    public async Task When_the_model_fails_the_memories_are_ranked_by_their_words_and_the_question_is_still_answered()
     {
         var ai = Build(Settings(s => s.MemoryBudgetChars = 120));
-        Seed(ai.Db, "The overall stop loss is measured per day, net of charges.");
+        var risk = Seed(ai.Db, "The overall stop loss is measured per day, net of charges.");
         Seed(ai.Db, "Option chain walls: the put wall and the call wall come from open interest.");
-        var newest = Seed(ai.Db, "Weekly options expire on Tuesday.");
+        Seed(ai.Db, "Weekly options expire on Tuesday.");
         ai.Provider.EmbeddingsFail = true;
         ai.Provider.On(Judge1, Answer("Per day."));
 
         var result = await ai.Gateway.AskAsync(Question("How is the overall stop loss measured?"), new RecordingSink(), CancellationToken.None);
 
         Assert.Equal(AiCallOutcome.Ok, result.Outcome);
-        Assert.Equal(new[] { newest.Id }, result.MemoryIds);
+        Assert.Equal(new[] { risk.Id }, result.MemoryIds);
         Assert.Contains(await ai.Db.AiCalls.ToListAsync(), c => c.AgentKey == AiCatalog.Memory && c.Outcome == AiCallOutcome.Failed);
     }
 

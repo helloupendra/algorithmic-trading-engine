@@ -20,6 +20,7 @@ import { formatAge, formatDateTime, formatTime } from '../../lib/format'
 import { Advanced, Badge, EmptyState, InlineError, Loading, Panel, StatTile } from '../../components/ui'
 import { IconChip, IconClock, IconLayers, IconPulse, IconUsers } from '../../components/icons'
 import { AiCostPanel } from './AiCostPanel'
+import { EmbeddingNotice } from './EmbeddingNotice'
 import { BedrockLines, CallLink, ChainChips, HealthLine, KeyBadge, ModelLabel, StatusPill, nvidiaRole } from './parts'
 import { errorText, useNow } from './common'
 import '../system/health/health.css'
@@ -363,6 +364,7 @@ export function AiOverviewPage() {
         </span>
       </header>
 
+      <EmbeddingNotice />
       {overview.isPending ? (
         <Loading label="Reading the AI overview…" />
       ) : !o ? (

@@ -4,29 +4,44 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace AlgoTrading.Infrastructure.Ai;
 
-/// <summary>A passage the search found, with its cosine similarity to the query.</summary>
+/// <summary>A passage the search found. The score is its cosine similarity to the query, or its share of a perfect match by words.</summary>
 public sealed record AiDocHit(string Path, string Heading, string Text, double Score);
 
-/// <summary>What the search index holds.</summary>
-public sealed record AiDocIndexStatus(int Files, int Passages, DateTime? IndexedUtc, string Model);
+/// <summary>What a search found, best first, and whether it went by words because no embedding model answered.</summary>
+public sealed record AiDocFound(IReadOnlyList<AiDocHit> Hits, bool ByWords);
+
+/// <summary>What the search index holds. <c>Waiting</c>: the passages with no vector of the active model yet, found by words only.</summary>
+public sealed record AiDocIndexStatus(int Files, int Passages, DateTime? IndexedUtc, string Model, int Waiting);
 
 /// <summary>
 /// The docs' passages and their vectors, in memory, and the search over them:
-/// the query is embedded as a query and compared with every passage.
+/// the query is embedded as a query and compared with every passage. While no
+/// embedding model answers, the search goes by words instead.
 /// </summary>
 /// <remarks>
+/// <para>
 /// The corpus is the repo's <c>docs/</c> (about 2,000 passages of 2,048
 /// floats, some 16 MB), so a plain cosine over all of it is milliseconds and
 /// needs no vector index. Loaded from <c>ai_doc_chunks</c> on first use and
 /// again after the indexer changes it. Only the active embedding model's
-/// passages are loaded, and the query is embedded by that model
+/// vectors are compared, and the query is embedded by that model
 /// (<see cref="AiEmbedder"/>).
+/// </para>
+/// <para>
+/// Every passage's text is here whether it has a vector or not, so the search
+/// by words (<see cref="AiWordSearch"/>) covers all of the docs as they are now.
+/// It answers when the model fails, when it failed a moment ago, and when no
+/// passage has a vector. An answer from the model brings the search by meaning
+/// back; nothing has to be switched.
+/// </para>
 /// </remarks>
 public sealed class AiDocIndex(IServiceScopeFactory scopes, NvidiaChatClient client, AiEmbedder? embedder = null)
 {
-    private sealed record Entry(string Path, string Heading, string Text, float[] Unit);
+    /// <param name="Unit">The active model's vector; null when the passage has none.</param>
+    /// <param name="Waiting">No vector yet, and one is still to be made (not one the provider's screening refused).</param>
+    private sealed record Entry(string Path, string Heading, string Text, float[]? Unit, bool Waiting);
 
-    private sealed record Loaded(IReadOnlyList<Entry> Entries, DateTime? IndexedUtc, string Model);
+    private sealed record Loaded(IReadOnlyList<Entry> Entries, AiWordSearch Words, DateTime? IndexedUtc, string Model);
 
     private readonly SemaphoreSlim _load = new(1, 1);
     private volatile Loaded? _loaded;
@@ -41,26 +56,41 @@ public sealed class AiDocIndex(IServiceScopeFactory scopes, NvidiaChatClient cli
     {
         var loaded = await LoadAsync(cancellationToken);
         return new AiDocIndexStatus(loaded.Entries.Select(e => e.Path).Distinct().Count(), loaded.Entries.Count, loaded.IndexedUtc,
-            loaded.Model);
+            loaded.Model, loaded.Entries.Count(e => e.Waiting));
     }
 
     /// <summary>The <paramref name="limit"/> passages closest to <paramref name="query"/>, best first; none when the index is empty.</summary>
-    public async Task<IReadOnlyList<AiDocHit>> SearchAsync(string query, int limit, CancellationToken cancellationToken)
+    public async Task<AiDocFound> SearchAsync(string query, int limit, CancellationToken cancellationToken)
     {
         var loaded = await LoadAsync(cancellationToken);
-        if (loaded.Entries.Count == 0) return [];
+        if (loaded.Entries.Count == 0) return new AiDocFound([], false);
 
-        var (vectors, _) = await Embedder.EmbedAsync(loaded.Model, [query], "query", cancellationToken);
-        var q = Unit(vectors[0]);
-        return loaded.Entries
-            .Select(e => (e, score: Dot(q, e.Unit)))
-            .OrderByDescending(x => x.score)
-            .Take(limit)
-            .Select(x => new AiDocHit(x.e.Path, x.e.Heading, x.e.Text, Math.Round(x.score, 4)))
-            .ToList();
+        if (loaded.Entries.Any(e => e.Unit is not null) && Embedder.CanEmbed(loaded.Model) && !Embedder.Resting)
+        {
+            try
+            {
+                var (vectors, _) = await Embedder.EmbedAsync(loaded.Model, [query], "query", cancellationToken);
+                var q = Unit(vectors[0]);
+                return new AiDocFound(loaded.Entries
+                    .Where(e => e.Unit is not null)
+                    .Select(e => (e, score: Dot(q, e.Unit!)))
+                    .OrderByDescending(x => x.score)
+                    .Take(limit)
+                    .Select(x => Hit(x.e, x.score))
+                    .ToList(), false);
+            }
+            catch (AiAttemptFailedException)
+            {
+                // The embedder keeps what it said, for the pages; the words answer below.
+            }
+        }
+
+        return new AiDocFound(loaded.Words.Search(query).Take(limit).Select(x => Hit(loaded.Entries[x.Index], x.Score)).ToList(), true);
     }
 
-    /// <summary>The active model's passages: read again after the indexer or the re-embedding changed them, or when the active model changed.</summary>
+    private static AiDocHit Hit(Entry e, double score) => new(e.Path, e.Heading, e.Text, Math.Round(score, 4));
+
+    /// <summary>Every passage, with the active model's vector where it has one: read again after the indexer or the re-embedding changed them, or when the active model changed.</summary>
     private async Task<Loaded> LoadAsync(CancellationToken cancellationToken)
     {
         await using var scope = scopes.CreateAsyncScope();
@@ -72,12 +102,16 @@ public sealed class AiDocIndex(IServiceScopeFactory scopes, NvidiaChatClient cli
         {
             if (_loaded is { } again && again.Model == model) return again;
             var rows = await db.AiDocChunks.AsNoTracking()
-                .Where(c => c.Model == model)
                 .OrderBy(c => c.Path).ThenBy(c => c.Ordinal)
-                .Select(c => new { c.Path, c.Heading, c.Text, c.Embedding, c.IndexedUtc })
+                .Select(c => new { c.Path, c.Heading, c.Text, c.Embedding, c.Model, c.IndexedUtc })
                 .ToListAsync(cancellationToken);
+            var entries = rows
+                .Select(r => new Entry(r.Path, r.Heading, r.Text, r.Model == model && r.Embedding.Length > 0 ? Unit(r.Embedding) : null, r.Model != model))
+                .ToList();
             var loaded = new Loaded(
-                rows.Where(r => r.Embedding.Length > 0).Select(r => new Entry(r.Path, r.Heading, r.Text, Unit(r.Embedding))).ToList(),
+                entries,
+                // The heading twice: a passage under "Kill switch" is about it even when its text never says so.
+                new AiWordSearch(entries.Select(e => $"{e.Heading}\n{e.Heading}\n{e.Text}").ToList()),
                 rows.Count == 0 ? null : DateTime.SpecifyKind(rows.Max(r => r.IndexedUtc), DateTimeKind.Utc),
                 model);
             _loaded = loaded;

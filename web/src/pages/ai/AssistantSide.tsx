@@ -210,15 +210,7 @@ export function DocsSearchCard() {
     e.preventDefault()
     setQuery(draft.trim())
   }
-  const failed = search.isError
-    ? search.error instanceof ApiError && search.error.status === 503
-      ? 'No NVIDIA key on the server, so nothing can be searched.'
-      : search.error instanceof ApiError && search.error.status === 502
-        ? `The query could not be turned into a vector: ${errorText(search.error)}`
-        : search.error instanceof ApiError && search.error.status === 404
-          ? 'This API build has no docs search yet.'
-          : `The search failed: ${errorText(search.error)}`
-    : null
+  const failed = search.isError ? `The search failed: ${errorText(search.error)}` : null
 
   return (
     <Panel title={<>Docs search</>} className="ai-side">
@@ -227,6 +219,7 @@ export function DocsSearchCard() {
           {d.index.files} docs · {d.index.passages.toLocaleString('en-IN')} passages ·{' '}
           {d.index.indexedUtc ? `indexed ${clockTime(d.index.indexedUtc, now)} IST` : 'not indexed yet'} ·{' '}
           <span title={d.index.model}>{modelName(d.index.model)}</span>
+          {d.index.waiting > 0 && ` · ${d.index.waiting.toLocaleString('en-IN')} found by words only`}
         </p>
       ) : search.isPending ? (
         <p className="faint ai-flush" role="status"><WaitText label="Asking the API about the index…" /></p>
@@ -249,6 +242,11 @@ export function DocsSearchCard() {
       {failed && <p className="small-note warn ai-flush">{failed}</p>}
       {d && d.query && (
         <>
+          {d.byWords && (
+            <p className="small-note warn ai-flush" role="status">
+              Found by matching words, not meaning: the model that reads meaning is not answering now. Search with the words the docs would use.
+            </p>
+          )}
           {d.hits.length === 0 ? (
             <p className="faint ai-flush">Nothing in the docs matches “{d.query}”.</p>
           ) : (

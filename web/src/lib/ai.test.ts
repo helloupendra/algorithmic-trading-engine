@@ -61,6 +61,7 @@ import {
   readAssistantCheck,
   readAssistantExam,
   readDocsSearch,
+  readEmbeddingState,
   readTelegram,
   shortDate,
   sourceLabel,
@@ -1150,6 +1151,20 @@ describe('docs search', () => {
     expect(r.query).toBeNull()
     expect(r.hits).toEqual([{ file: 'docs/x.md', section: '', score: null, text: 'a' }])
     expect(() => readDocsSearch({ hits: [] })).toThrow(/cannot read/)
+    expect([r.byWords, r.index.waiting]).toEqual([false, 0])
+    const words = readDocsSearch({ index: { files: 56, passages: 1297, model: 'm', waiting: 335 }, query: 'stop', hits: [], byWords: true })
+    expect([words.byWords, words.index.waiting]).toEqual([true, 335])
+  })
+
+  it('reads whether search goes by meaning, and an API that does not say is not known, never working', () => {
+    expect(readEmbeddingState({ active: 'nvidia/x', state: { working: false, lastWorkedUtc: '2026-12-12T04:00:00Z', error: 'http 400: DEGRADED' } })).toEqual({
+      model: 'nvidia/x',
+      working: false,
+      lastWorkedUtc: '2026-12-12T04:00:00Z',
+      error: 'http 400: DEGRADED',
+    })
+    expect(readEmbeddingState({ active: 'nvidia/x', state: { working: true } })?.working).toBe(true)
+    expect(readEmbeddingState({ active: 'nvidia/x' })).toBeNull()
   })
 
   it('labels a strategy history read with what it names and its period', () => {

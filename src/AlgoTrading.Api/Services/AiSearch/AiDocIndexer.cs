@@ -14,11 +14,19 @@ namespace AlgoTrading.Api.Services.AiSearch;
 /// embeds only the passages that are new or changed.
 /// </summary>
 /// <remarks>
+/// <para>
+/// The text comes first: a new or changed passage is saved before it is
+/// embedded, so the search by words finds it even while no embedding model
+/// answers (<see cref="AiDocIndex"/>). It waits without a model's name, and
+/// every run tries the waiting ones again.
+/// </para>
+/// <para>
 /// The docs are the public ones (openfno.com/docs), so sending them to the
 /// provider shares nothing private. Each run that embedded or removed
 /// anything leaves one row on the Calls tab (agent <c>doc-index</c>) with what
 /// it did, the tokens and the time. A failure keeps what was embedded so far;
 /// the rest is tried at the next run.
+/// </para>
 /// </remarks>
 public sealed class AiDocIndexer(
     IServiceScopeFactory scopes,
@@ -73,7 +81,6 @@ public sealed class AiDocIndexer(
         // The active embedding model: NVIDIA's until the re-embedding switched to Bedrock's (AiEmbedder). A passage
         // another model embedded is embedded again.
         string model = await embedder.ActiveModelAsync(db, cancellationToken);
-        if (!embedder.CanEmbed(model)) return (0, 0);
 
         var passages = Directory.EnumerateFiles(root, "*.md", SearchOption.AllDirectories)
             .OrderBy(f => f, StringComparer.Ordinal)
@@ -82,18 +89,37 @@ public sealed class AiDocIndexer(
 
         var existing = await db.AiDocChunks.Select(c => new { c.Id, c.Path, c.Ordinal, c.Hash, c.Model }).ToListAsync(cancellationToken);
         string Key(string path, int ordinal, string hash) => $"{path}\n{ordinal}\n{hash}";
-        var wanted = passages.ToDictionary(p => Key(p.Path, p.Ordinal, p.Hash));
-        var kept = existing.Where(e => e.Model == model && wanted.ContainsKey(Key(e.Path, e.Ordinal, e.Hash)))
-            .Select(e => Key(e.Path, e.Ordinal, e.Hash)).ToHashSet();
-        var removedIds = existing.Where(e => !kept.Contains(Key(e.Path, e.Ordinal, e.Hash))).Select(e => e.Id).ToList();
-        var toEmbed = passages.Where(p => !kept.Contains(Key(p.Path, p.Ordinal, p.Hash))).ToList();
-        if (toEmbed.Count == 0 && removedIds.Count == 0) return (0, 0);
+        var wanted = passages.Select(p => Key(p.Path, p.Ordinal, p.Hash)).ToHashSet();
+        // The row kept for each passage as it is now, the active model's when there is one; every other row is of a
+        // passage that changed or went.
+        var kept = existing.Where(e => wanted.Contains(Key(e.Path, e.Ordinal, e.Hash)))
+            .GroupBy(e => Key(e.Path, e.Ordinal, e.Hash))
+            .ToDictionary(g => g.Key, g => g.OrderByDescending(e => e.Model == model).First().Id);
+        var keptIds = kept.Values.ToHashSet();
+        var removedIds = existing.Where(e => !keptIds.Contains(e.Id)).Select(e => e.Id).ToList();
+        var added = passages.Where(p => !kept.ContainsKey(Key(p.Path, p.Ordinal, p.Hash))).ToList();
 
         if (removedIds.Count > 0)
         {
             db.AiDocChunks.RemoveRange(await db.AiDocChunks.Where(c => removedIds.Contains(c.Id)).ToListAsync(cancellationToken));
             await db.SaveChangesAsync(cancellationToken);
         }
+
+        if (added.Count > 0)
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            db.AiDocChunks.AddRange(added.Select(p => new AiDocChunk
+            {
+                Path = p.Path, Heading = Cut(p.Heading, 400), Ordinal = p.Ordinal, Text = p.Text, Hash = p.Hash, IndexedUtc = now,
+            }));
+            await db.SaveChangesAsync(cancellationToken);
+        }
+
+        if (removedIds.Count > 0 || added.Count > 0) index.Invalidate();
+        if (!embedder.CanEmbed(model)) return (0, removedIds.Count);
+
+        var toEmbed = await db.AiDocChunks.Where(c => c.Model != model).OrderBy(c => c.Path).ThenBy(c => c.Ordinal).ToListAsync(cancellationToken);
+        if (toEmbed.Count == 0 && removedIds.Count == 0) return (0, 0);
 
         var clock = Stopwatch.StartNew();
         int embedded = 0, refused = 0, tokens = 0;
@@ -107,11 +133,13 @@ public sealed class AiDocIndexer(
                 var (vectors, used, refusedHere) = await embedder.EmbedSkippingRefusedAsync(model,
                     batch.Select(p => $"{p.Heading}\n\n{p.Text}").ToList(), "passage", cancellationToken);
                 var now = _time.GetUtcNow().UtcDateTime;
-                db.AiDocChunks.AddRange(batch.Select((p, i) => new AiDocChunk
+                for (int i = 0; i < batch.Length; i++)
                 {
-                    Path = p.Path, Heading = Cut(p.Heading, 400), Ordinal = p.Ordinal, Text = p.Text, Hash = p.Hash,
-                    Embedding = vectors[i], Model = model, IndexedUtc = now,
-                }));
+                    batch[i].Embedding = vectors[i];
+                    batch[i].Model = model;
+                    batch[i].IndexedUtc = now;
+                }
+
                 await db.SaveChangesAsync(cancellationToken);
                 embedded += batch.Length - refusedHere;
                 refused += refusedHere;
@@ -127,7 +155,8 @@ public sealed class AiDocIndexer(
         index.Invalidate();
         int files = passages.Select(p => p.Path).Distinct().Count();
         string summary = $"Embedded {embedded} passages of {files} docs; removed {removedIds.Count}." +
-            (refused > 0 ? $" {refused} the provider's content screening refused are kept without a vector." : string.Empty);
+            (refused > 0 ? $" {refused} the provider's content screening refused are kept without a vector." : string.Empty) +
+            (error is null ? string.Empty : $" {toEmbed.Count - embedded - refused} wait for the model and are found by words until then.");
         db.AiCalls.Add(new AiCall
         {
             CreatedUtc = _time.GetUtcNow().UtcDateTime - clock.Elapsed,
