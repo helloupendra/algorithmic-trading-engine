@@ -486,12 +486,12 @@ function AiTraderPanel({ now, wanted }: { now: number; wanted: boolean }) {
                   <b className={netTone(s.shadow.net)}>{formatInrSigned(s.shadow.net)}</b>
                 </>
               )}
-              {' · scoreboard, lessons, shadow book, decisions'}
+              {' · decisions, shadow book, scoreboard, lessons'}
             </>
           ) : status.isPending ? (
             'reading…'
           ) : (
-            'its record: scoreboard, lessons, shadow book, decisions'
+            'its record: decisions, shadow book, scoreboard, lessons'
           )
         }
         actions={
@@ -559,10 +559,6 @@ function AiTraderPanel({ now, wanted }: { now: number; wanted: boolean }) {
         )}
         {status.isError && s && <p className="small-note warn ai-flush">The last read failed: showing what was read before.</p>}
 
-        <AiTraderScoreboard />
-
-        <AiTraderLessons runNow={<RunNow agentKey={AI_TRADER_REFLECT_KEY} />} />
-
         <div className="atr-tools">
           <h3 className="atr-tools__h">Day</h3>
           <DateField
@@ -582,14 +578,8 @@ function AiTraderPanel({ now, wanted }: { now: number; wanted: boolean }) {
               Today
             </button>
           )}
-          <span className="faint atr-tools__note">its shadow book and every look it took that day</span>
+          <span className="faint atr-tools__note">every look it took that day, and its shadow book</span>
         </div>
-        <AiTraderShadowBook
-          key={`book-${day}`}
-          filter={{ day }}
-          pollMs={isToday ? AI_TRADER_POLL_MS : false}
-          empty={isToday ? 'No shadow position yet today.' : `No shadow position on ${shortDay(day)}.`}
-        />
         <h4 className="atr-dec-h">
           Decisions <span className="faint">newest first · open one for the brief it read</span>
         </h4>
@@ -606,6 +596,17 @@ function AiTraderPanel({ now, wanted }: { now: number; wanted: boolean }) {
                 : 'No look today. It is switched off: switch it on on its card, or press Run now for one look.'
           }
         />
+
+        <AiTraderShadowBook
+          key={`book-${day}`}
+          filter={{ day }}
+          pollMs={isToday ? AI_TRADER_POLL_MS : false}
+          empty={isToday ? 'No shadow position yet today.' : `No shadow position on ${shortDay(day)}.`}
+        />
+
+        <AiTraderScoreboard />
+
+        <AiTraderLessons runNow={<RunNow agentKey={AI_TRADER_REFLECT_KEY} />} />
       </Fold>
     </div>
   )
@@ -854,7 +855,8 @@ export function AiAgentsPage() {
   // A link names an agent (#agent-key from the Overview, ?agent=key from Today): bring it into view once
   // the list is in. The AI Trader's link means its record, the panel under the cards.
   // A scoreboard row (#atr-score-…, from Data → Replay's queue) or the scoreboard itself is read after the
-  // list, so the scroll waits for it, a few seconds at most.
+  // list, so the scroll waits for it, a few seconds at most; the day's decisions fill in above it, so it
+  // goes there once more when they have had time to.
   const agentParam = params.get('agent')
   const toScore = hash === '#ai-trader-scoreboard' || hash.startsWith('#atr-score-')
   const toTrader = hash === '#ai-trader' || agentParam === AI_TRADER_KEY
@@ -864,14 +866,18 @@ export function AiAgentsPage() {
     if (!scrollTo || !data) return
     let tries = 0
     let timer = 0
+    let again = toScore
     const go = () => {
       const el = shownAnchor(scrollTo)
-      if (el) el.scrollIntoView({ block: 'start' })
-      else if (tries++ < 30) timer = window.setTimeout(go, 150)
+      if (el) {
+        el.scrollIntoView({ block: 'start' })
+        if (again) timer = window.setTimeout(go, 1000)
+        again = false
+      } else if (tries++ < 30) timer = window.setTimeout(go, 150)
     }
     go()
     return () => window.clearTimeout(timer)
-  }, [scrollTo, data])
+  }, [scrollTo, toScore, data])
 
   // Which rows are open. A link to an agent opens its row, so what it points at is in view.
   const [openKeys, setOpenKeys] = useState<ReadonlySet<string>>(() => new Set())
