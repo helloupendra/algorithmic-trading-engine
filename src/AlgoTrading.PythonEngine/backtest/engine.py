@@ -983,7 +983,13 @@ class BacktestSession:
             if needed > max(0.0, free):
                 self.capital_refusals += 1
                 symbols = ", ".join(str(leg["symbol"]) for leg in legs) or group_id
-                self._skip(t_iso, symbols, f"not enough capital: ₹{needed:,.0f} needed, ₹{max(0.0, free):,.0f} free")
+                # "for ...:" lets the run page put these on one line: it cuts a reason there (ReasonFamily in
+                # BacktestRunViewBuilder.cs), and the rupees differ on every entry.
+                count = int(legs[0]["quantity"])
+                unit = "share" if self.run.is_equity else "lot"
+                size = f"{len(legs)} legs" if len(legs) > 1 else f"{count} {unit}{'' if count == 1 else 's'}"
+                self._skip(t_iso, symbols, f"not enough capital for {size}: ₹{needed:,.0f} needed, "
+                                           f"₹{max(0.0, free):,.0f} free")
                 return
 
         result = self.ledger.apply(sig.signal_type, group_id, legs, t_iso, sig.reason)

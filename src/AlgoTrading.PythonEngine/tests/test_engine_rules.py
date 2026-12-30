@@ -150,7 +150,8 @@ class CapitalTests(EngineRunner, unittest.TestCase):
         api, summary = self.run_with(15_000, {2: open_ce(5)})
         self.assertEqual([], api.signals)
         self.assertEqual(1, summary["capitalRefusals"])
-        self.assertEqual("not enough capital: ₹15,300 needed, ₹15,000 free", summary["skippedEntries"][0]["reason"])
+        self.assertEqual("not enough capital for 5 lots: ₹15,300 needed, ₹15,000 free",
+                         summary["skippedEntries"][0]["reason"])
         self.assertIn("Not enough capital: 1 entry(ies)", " ".join(summary["dataNotes"]))
 
     def test_an_entry_that_costs_exactly_the_capital_is_taken(self):
@@ -192,7 +193,10 @@ class CapitalTests(EngineRunner, unittest.TestCase):
 
     def test_a_pair_is_taken_whole_or_not_at_all(self):
         straddle = {2: open_legs([("atm_ce", "SELL", 1), ("atm_pe", "SELL", 1)])}
-        self.assertEqual([], self.run_with(299_999, straddle)[0].signals)
+        api, summary = self.run_with(299_999, straddle)
+        self.assertEqual([], api.signals)
+        self.assertEqual("not enough capital for 2 legs: ₹300,000 needed, ₹299,999 free",
+                         summary["skippedEntries"][0]["reason"])
         self.assertEqual(2, len(opened_symbols(self.run_with(300_000, straddle)[0])))
 
 

@@ -70,7 +70,7 @@ its legs or none (`backtest/engine.py`, `backtest/ledger.py`). Free money is the
 closed trades, less charges and what the open positions tie up, as the portfolio's available capital is counted. A
 bought option ties up its premium; a sold one the platform's flat margin per lot (NIFTY ₹1,20,000, BANKNIFTY
 ₹1,50,000), a round figure with no relief for a hedge; a share its full price. A refused entry is a skipped entry
-("not enough capital: ₹39,098 needed, ₹30,000 free"), counted as `capitalRefusals`. The lots are never reduced to
+("not enough capital for 5 lots: ₹39,098 needed, ₹30,000 free"), counted as `capitalRefusals`. The lots are never reduced to
 fit. Runs before 30 Dec 2026 did not check this: run 1294 bought 5 lots for ₹39,098 on ₹30,000.
 
 Every blocked entry and every rule-driven exit is counted in the run summary (`limitBlocks`,
