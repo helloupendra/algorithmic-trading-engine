@@ -1,12 +1,14 @@
+using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Contracts.OptionChain;
 using AlgoTrading.Infrastructure.Persistence;
+using AlgoTrading.Infrastructure.Providers.Dhan;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 
 namespace AlgoTrading.Infrastructure.Services.ChainMetrics;
 
 /// <summary>
-/// Reads the volume profile page's sessions: the near futures' one-minute bars
+/// Reads the volume profile page's sessions: the near future's one-minute bars
 /// and the index's closes over the last few sessions, handed to
 /// <see cref="VolumeProfileMath.Sessions"/>.
 /// </summary>
@@ -17,12 +19,16 @@ public sealed class VolumeProfileReader
     private static readonly TimeSpan PastFor = TimeSpan.FromHours(2);
 
     private readonly TradingDbContext _db;
+    private readonly IMarketSessionService _sessions;
+    private readonly DhanTradesStore _trades;
     private readonly IMemoryCache? _cache;
     private readonly TimeProvider _time;
 
-    public VolumeProfileReader(TradingDbContext db, IMemoryCache? cache = null, TimeProvider? time = null)
+    public VolumeProfileReader(TradingDbContext db, IMarketSessionService sessions, DhanTradesStore trades, IMemoryCache? cache = null, TimeProvider? time = null)
     {
         _db = db;
+        _sessions = sessions;
+        _trades = trades;
         _cache = cache;
         _time = time ?? TimeProvider.System;
     }
@@ -48,28 +54,32 @@ public sealed class VolumeProfileReader
     {
         // Enough calendar days for the sessions asked, past weekends and holidays.
         var from = through.AddDays(-(count * 2 + 6));
-        var start = IstTime.FromIst(from.ToDateTime(new TimeOnly(9, 15)));
-        var end = IstTime.FromIst(through.ToDateTime(new TimeOnly(9, 15))).AddMinutes(VolumeProfileMath.SessionMinutes);
-
         var response = new VolumeProfileResponse { Underlying = key, ThroughDate = through, ServerUtc = now };
-        var todayStart = IstTime.FromIst(today.ToDateTime(new TimeOnly(9, 15)));
-        response.Live = through == today && now >= todayStart && now < todayStart.AddMinutes(VolumeProfileMath.SessionMinutes);
 
-        // The near contracts over the window (a month's roll falls inside it now and then).
-        var contracts = await _db.Instruments.AsNoTracking()
+        var listed = await _db.Instruments.AsNoTracking()
             .Where(i => i.Exchange == "NSE" && i.InstrumentType == "FUT" && i.Underlying == key && i.ExpiryDate != null && i.ExpiryDate >= from)
-            .OrderBy(i => i.ExpiryDate)
-            .Select(i => i.Symbol)
-            .Take(3)
+            .Select(i => new VolumeProfileMath.Contract(i.Symbol, i.ExpiryDate!.Value))
             .ToListAsync(cancellationToken);
-        if (contracts.Count == 0)
+        if (VolumeProfileMath.ContractOn(listed, key, through) is not { } contract)
         {
-            response.Reason = $"No NSE futures of {key} are listed, so there is no volume to profile.";
+            response.Reason = $"No NSE future of {key} is listed for {through:dd MMM yyyy}, so there is no volume to profile.";
             return response;
         }
 
+        // An index future trades to the derivatives' close, and on its expiry day only to the cash close.
+        int MinutesOn(DateOnly d)
+        {
+            var info = _sessions.GetSessionInfo(IstTime.MiddayUtc(d), "NSE", d == contract.Expiry ? "CM" : "FO");
+            int minutes = (int)(info.SessionCloseUtc - info.SessionOpenUtc).TotalMinutes;
+            return info.IsTradingDay && minutes > 0 ? minutes : VolumeProfileMath.CashMinutes;
+        }
+
+        var start = IstTime.FromIst(from.ToDateTime(new TimeOnly(9, 15)));
+        var end = IstTime.FromIst(through.ToDateTime(new TimeOnly(9, 15))).AddMinutes(MinutesOn(through));
+        response.Live = through == today && now >= IstTime.FromIst(today.ToDateTime(new TimeOnly(9, 15))) && now < end;
+
         var futures = await _db.LiveBars.AsNoTracking()
-            .Where(b => contracts.Contains(b.Symbol) && b.Resolution == "1m" && b.BarStartUtc >= start && b.BarStartUtc < end)
+            .Where(b => b.Symbol == contract.Symbol && b.Resolution == "1m" && b.BarStartUtc >= start && b.BarStartUtc < end)
             .Select(b => new VolumeProfileMath.FutureRow(b.Symbol, b.BarStartUtc, b.Open, b.High, b.Low, b.Close, b.VolumeDelta))
             .ToListAsync(cancellationToken);
 
@@ -81,9 +91,21 @@ public sealed class VolumeProfileReader
                 .Select(b => new VolumeProfileMath.IndexRow(b.BarStartUtc, b.Close))
                 .ToListAsync(cancellationToken);
 
-        response.Sessions = VolumeProfileMath.Sessions(futures, index, through, count, today, now);
-        if (response.Sessions.Count == 0)
-            response.Reason = $"No one-minute bars of the {key} future were recorded in the sessions up to {through:dd MMM yyyy}.";
+        response.Sessions = VolumeProfileMath.Sessions(futures, index, through, count, MinutesOn, today, now);
+        if (response.Sessions.Count > 0)
+        {
+            // One day high on this page and on the footprint's: the bars', and the recorded trades'.
+            var traded = await _trades.RangesAsync(contract.Symbol, response.Sessions[0].Date, response.Sessions[^1].Date, cancellationToken);
+            foreach (var session in response.Sessions)
+            {
+                session.NearestSymbol = VolumeProfileMath.ContractOn(listed, key, session.Date)?.Symbol;
+                if (!traded.TryGetValue(session.Date, out var range)) continue;
+                session.DayHigh = Math.Max(session.DayHigh, range.HighPaise / 100m);
+                session.DayLow = Math.Min(session.DayLow, range.LowPaise / 100m);
+            }
+        }
+        else
+            response.Reason = $"No one-minute bars of {contract.Symbol.Replace("NSE:", string.Empty)} were recorded in the sessions up to {through:dd MMM yyyy}.";
         return response;
     }
 }

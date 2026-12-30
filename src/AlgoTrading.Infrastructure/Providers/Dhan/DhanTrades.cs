@@ -451,6 +451,26 @@ public sealed class DhanTradesStore
     }
 
     /// <summary>
+    /// The lowest and highest price, in paise, one instrument traded at on each
+    /// recorded session: the same rows a footprint takes its high and low from. A
+    /// row with no trade time is the pre-open's count of what would match, at the
+    /// day before's price (<see cref="DhanFootprint.Indicative"/>), and is no trade.
+    /// </summary>
+    public async Task<IReadOnlyDictionary<DateOnly, (int LowPaise, int HighPaise)>> RangesAsync(
+        string symbol, DateOnly first, DateOnly last, CancellationToken cancellationToken = default)
+    {
+        var from = IstTime.StartOfDayUtc(first);
+        var to = IstTime.StartOfDayUtc(last.AddDays(1));
+        var days = await _db.DhanTradePackets.AsNoTracking()
+            .Where(p => p.Symbol == symbol && p.ReceivedUtc >= from && p.ReceivedUtc < to
+                        && p.Kind == DhanTradePacketKinds.Trade && p.VolumeDelta != null && p.TradeTimeUtc != null && p.LastPricePaise != null)
+            .GroupBy(p => p.SessionDate)
+            .Select(g => new { Day = g.Key, Low = g.Min(p => p.LastPricePaise!.Value), High = g.Max(p => p.LastPricePaise!.Value) })
+            .ToListAsync(cancellationToken);
+        return days.ToDictionary(d => d.Day, d => (d.Low, d.High));
+    }
+
+    /// <summary>
     /// The IST sessions with rows, newest first, at most <paramref name="max"/>.
     /// On TimescaleDB from the hypertable's chunks (one a UTC day, and a session's
     /// 09:00–15:47 IST lies inside the UTC day of the same date), so listing them

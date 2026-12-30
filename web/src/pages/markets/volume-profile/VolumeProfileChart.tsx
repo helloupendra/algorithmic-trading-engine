@@ -16,12 +16,14 @@ import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react'
 import { cssVar } from '../../../lib/chartTheme'
 import { useTheme } from '../../../lib/theme'
 import {
-  SESSION_MINUTES,
   SWEEP_SHORT,
   candles,
   clock,
   dayLabel,
   fixedMinutes,
+  highOf,
+  lowOf,
+  minutesOf,
   price0,
   price2,
   profile,
@@ -75,7 +77,7 @@ interface View {
 }
 
 function viewOf(L: Layout, sessions: VpSession[], mode: VpMode, di: number, tf: number): View {
-  const per = Math.ceil(SESSION_MINUTES / tf)
+  const per = Math.ceil(Math.max(...(mode === 'day' ? [sessions[di]] : sessions).map(minutesOf), 1) / tf)
   if (mode === 'day') {
     const s = sessions[di]
     const w = L.plotW * 0.74
@@ -267,10 +269,21 @@ function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colo
     }
   }
 
+  // The day's own high and low, so no level needs guessing against them.
+  const shownDay = mode === 'day' && V.slots[0] ? pic.sessions[V.slots[0].i] : null
+  if (shownDay && shownDay.minutes.length)
+    for (const [p, text] of [
+      [highOf(shownDay), 'Day high'],
+      [lowOf(shownDay), 'Day low'],
+    ] as const) {
+      hline(p, 0, L.plotW, C.text, [1, 5], 1)
+      tags.push({ p, text, bg: C.tag, fg: C.text })
+    }
+
   // The fixed range: a shaded box, its own profile from the left edge, and its levels.
   const slot0 = V.slots[0]
   if (mode === 'day' && pic.range && slot0) {
-    const { a, b, m0, m1 } = fixedMinutes(pic.range, tf)
+    const { a, b, m0, m1 } = fixedMinutes(pic.range, tf, minutesOf(pic.sessions[slot0.i]))
     const x1 = xOf(V, slot0, a) - V.slotW / 2
     const x2 = xOf(V, slot0, b) + V.slotW / 2
     ctx.globalAlpha = 0.06
@@ -475,7 +488,7 @@ export function VolumeProfileChart({
   const rangeProfile = useMemo(() => {
     const s = sessions[di]
     if (!range || !s) return null
-    const { m0, m1 } = fixedMinutes(range, tf)
+    const { m0, m1 } = fixedMinutes(range, tf, minutesOf(s))
     return profile(s, row, m0, m1)
   }, [range, sessions, di, tf, row])
 

@@ -41,7 +41,18 @@ describe('profile', () => {
   it('grows the value area by the fuller pair of rows, upward on a tie, to 70%', () => {
     // From 400: above 50+50 = 100, below 100 — a tie goes up; 500 of 600 is past 70%.
     const p = profile(day, 10)!
-    expect([p.val, p.vah]).toEqual([110, 140])
+    // The top row is 130–140, but nothing traded past 139: the VAH stops at the high.
+    expect([p.val, p.vah]).toEqual([110, 139])
+  })
+
+  it('never puts a level past the high or low that traded', () => {
+    // 28 Dec 2026: the January future's high was 25,542 and the row above it ran to 25,550.
+    const s = session([
+      [0, 25541, 25542, 25541, 25541.5, 900],
+      [1, 25533, 25533.5, 25533, 25533, 100],
+    ])
+    const p = profile(s, 10)!
+    expect([p.val, p.pocPrice, p.vah]).toEqual([25540, 25542, 25542])
   })
 
   it('goes down when the rows below hold more', () => {
@@ -58,7 +69,7 @@ describe('profile', () => {
   it('reads only the minutes of a fixed range, and nothing at all is no profile', () => {
     const p = profile(day, 10, 1, 2)!
     expect(p.total).toBe(300)
-    expect([p.val, p.vah, p.pocPrice]).toEqual([110, 120, 115])
+    expect([p.val, p.vah, p.pocPrice]).toEqual([110, 115, 115]) // that minute's high was 115
     expect(profile(day, 10, 5, 9)).toBeNull()
   })
 })
@@ -81,14 +92,14 @@ describe('candles', () => {
 
 describe('readDay', () => {
   it('says where the day opened against yesterday, when it came back, and whether it reached the far edge', () => {
-    const prev = profile(day, 10)! // value area 110–140, POC 115
+    const prev = profile(day, 10)! // value area 110–139, POC 115
     const today = session([
       [0, 150, 152, 145, 146, 100],
       [1, 146, 147, 138, 140, 100],
       [2, 140, 141, 105, 130, 100],
     ])
     const lines = readDay(today, profile(today, 10)!, prev)
-    expect(lines[0]).toBe("Opened at 150.00, above the previous day's value area (110–140).")
+    expect(lines[0]).toBe("Opened at 150.00, above the previous day's value area (110–139).")
     expect(lines[1]).toBe("Came back into the previous day's value area at 09:16.")
     expect(lines[2]).toBe('Then reached the far edge (previous VAL 110) at 09:17.')
     expect(lines[lines.length - 1]).toMatch(/^Closed at 130\.00, (inside|above|below) the day's value area\.$/)
@@ -112,6 +123,7 @@ describe('words', () => {
     expect(shortDay('2026-12-14')).toBe('14 Dec')
     expect(fixedMinutes({ a: 7, b: 3 }, 5)).toEqual({ a: 3, b: 7, m0: 15, m1: 40 })
     expect(fixedMinutes({ a: 20, b: 24 }, 15).m1).toBe(375)
+    expect(fixedMinutes({ a: 70, b: 77 }, 5, 390).m1).toBe(390) // a day that ran to 15:45
   })
 })
 
@@ -180,7 +192,9 @@ describe('sweeps', () => {
     expect(w).toMatchObject({ level: 'VAL', back: null, further: null, partial: true })
   })
 
-  it("takes the previous day's high and low from its bars", () => {
-    expect(prevLevels(day, profile(day, 10)!)).toEqual({ high: 139, low: 100, vah: 140, val: 110 })
+  it("takes the previous day's high and low from its bars, or from the desk when it says", () => {
+    expect(prevLevels(day, profile(day, 10)!)).toEqual({ high: 139, low: 100, vah: 139, val: 110 })
+    const told = { ...day, dayHigh: 141.5, dayLow: 99 }
+    expect(prevLevels(told, profile(told, 10)!)).toMatchObject({ high: 141.5, low: 99 })
   })
 })

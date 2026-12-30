@@ -163,6 +163,29 @@ public class DhanFootprintTests
         Assert.Equal((1_500L, 0L), (noOpen.Totals.Buy, noOpen.Totals.Auction));
     }
 
+    /// <summary>28 Dec 2026 as recorded: the count goes up and down at the day before's 25,277 until the auction trades at 25,355.</summary>
+    [Fact]
+    public void Before_the_auction_matches_the_feed_repeats_yesterdays_price_and_that_is_no_trade()
+    {
+        DhanFootprintRow Row(DateTime at, long seq, int price, long volume, long? delta, DateTime? tradeUtc, string kind = DhanTradePacketKinds.Trade) =>
+            new(at, seq, kind, price, 65, tradeUtc, volume, delta, null, null);
+        DhanFootprintRow[] rows =
+        [
+            Row(Ist(9, 0, 1), 1, 2527700, 130, null, null, DhanTradePacketKinds.Snapshot),
+            Row(Ist(9, 8, 14), 2, 2527700, 4_355, 4_225, null),
+            Row(Ist(9, 8, 18), 3, 2527700, 4_290, null, null),
+            Row(Ist(9, 9, 29), 4, 2527700, 5_525, 1_235, null),
+            Row(Ist(9, 9, 32), 5, 2535500, 5_525, 0, Ist(9, 9, 32)),
+            Row(Ist(9, 15, 0, 500), 6, 2535500, 9_620, 4_095, Ist(9, 15)),
+        ];
+        var footprint = DhanFootprint.Build(rows, Day());
+
+        Assert.Equal((2535500, 2535500), (footprint.Bars.Min(b => b.LowPaise), footprint.Bars.Max(b => b.HighPaise)));
+        var t = footprint.Totals;
+        Assert.Equal((5_525L, 9_620L, 0L, 9_620L), (t.Auction, t.Placed, t.Unplaced, t.DayVolume));
+        Assert.Equal(Ist(9, 9, 32), t.FirstUtc);
+    }
+
     // ---------- several trades in one packet ----------
 
     [Fact]
@@ -276,10 +299,13 @@ public class DhanFootprintTests
         Assert.Null(footprint.Totals.TickPaise);
 
         // A day of snapshots only (connected, nothing traded since) still says what it saw.
-        var quiet = new Tape().Snapshot(Ist(9, 0), 2601200, 0).Snapshot(Ist(9, 10), 2601200, 0).Build();
+        var quiet = new Tape().Snapshot(Ist(9, 15), 2601200, 0).Snapshot(Ist(9, 25), 2601200, 0).Build();
         Assert.Empty(quiet.Bars);
         Assert.Equal((0L, 0L, 0L), (quiet.Totals.Placed, quiet.Totals.Unplaced, quiet.Totals.DayVolume!.Value));
-        Assert.Equal(Ist(9, 0), quiet.Totals.FirstUtc);
+        Assert.Equal(Ist(9, 15), quiet.Totals.FirstUtc);
+
+        // Before the open, with nothing matched yet, there is nothing to say.
+        Assert.Equal(DhanFootprintTotals.Empty, new Tape().Snapshot(Ist(9, 0), 2601200, 0).Snapshot(Ist(9, 7), 2601200, 1_300).Build().Totals);
     }
 
     [Fact]

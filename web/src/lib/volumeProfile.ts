@@ -4,10 +4,17 @@
  * the plain facts of a day against the one before. Pure, so it is tested.
  */
 
-/** One session of the near-month future (GET /api/OptionChain/volume-profile). */
+/** One session of the future read (GET /api/OptionChain/volume-profile); every session of a response is of the same contract. */
 export interface VpSession {
   date: string
   futureSymbol: string
+  /** The future nearest its expiry that day, the one the footprint page followed; around an expiry not the one read here. */
+  nearestSymbol?: string | null
+  /** Minutes the contract traded that day: 375, or 390 to 15:45. */
+  sessionMinutes?: number
+  /** The day's highest and lowest trade; the bars' own when the API does not say. */
+  dayHigh?: number
+  dayLow?: number
   complete: boolean
   basis: number | null
   lastBarUtc: string | null
@@ -34,6 +41,9 @@ export const VP_TIMEFRAMES: VpTimeframe[] = [1, 5, 15]
 export type VpRow = 5 | 10 | 20
 export const VP_ROWS: VpRow[] = [5, 10, 20]
 export const SESSION_MINUTES = 375
+export const minutesOf = (s: VpSession | undefined) => s?.sessionMinutes || SESSION_MINUTES
+export const highOf = (s: VpSession) => s.dayHigh ?? Math.max(...s.high)
+export const lowOf = (s: VpSession) => s.dayLow ?? Math.min(...s.low)
 /** The share of the day's volume the value area holds. */
 export const VALUE_AREA = 0.7
 
@@ -88,12 +98,16 @@ export interface Profile {
  * fullest row (on a tie, the one nearer the middle of the range). The value
  * area grows from the POC, each step taking the next two rows above or the
  * next two below, whichever pair holds more, until it holds 70% of the volume.
+ * A row can reach past the last price that traded in it, so the three levels
+ * are held inside the high and low of the minutes read.
  */
 export function profile(s: VpSession, row: number, m0 = 0, m1 = Infinity): Profile | null {
   const rows = new Map<number, number>()
   let total = 0
   let kmin = Infinity
   let kmax = -Infinity
+  let low = Infinity
+  let high = -Infinity
   for (let i = 0; i < s.minutes.length; i++) {
     if (s.minutes[i] < m0 || s.minutes[i] >= m1 || s.volume[i] <= 0) continue
     const a = Math.floor(s.low[i] / row)
@@ -103,6 +117,8 @@ export function profile(s: VpSession, row: number, m0 = 0, m1 = Infinity): Profi
     total += s.volume[i]
     kmin = Math.min(kmin, a)
     kmax = Math.max(kmax, b)
+    low = Math.min(low, s.low[i])
+    high = Math.max(high, s.high[i])
   }
   if (!total) return null
   const v = (k: number) => rows.get(k) ?? 0
@@ -120,7 +136,7 @@ export function profile(s: VpSession, row: number, m0 = 0, m1 = Infinity): Profi
   }
   let max = 0
   for (const x of rows.values()) max = Math.max(max, x)
-  return { row, rows, total, kmin, kmax, poc, lo, hi, max, pocPrice: (poc + 0.5) * row, vah: (hi + 1) * row, val: lo * row }
+  return { row, rows, total, kmin, kmax, poc, lo, hi, max, pocPrice: Math.min(high, Math.max(low, (poc + 0.5) * row)), vah: Math.min(high, (hi + 1) * row), val: Math.max(low, lo * row) }
 }
 
 // ---- words and numbers ----
@@ -154,10 +170,10 @@ export interface FixedRange {
   a: number
   b: number
 }
-export function fixedMinutes(r: FixedRange, tf: number): { a: number; b: number; m0: number; m1: number } {
+export function fixedMinutes(r: FixedRange, tf: number, minutes = SESSION_MINUTES): { a: number; b: number; m0: number; m1: number } {
   const a = Math.min(r.a, r.b)
   const b = Math.max(r.a, r.b)
-  return { a, b, m0: a * tf, m1: Math.min((b + 1) * tf, SESSION_MINUTES) }
+  return { a, b, m0: a * tf, m1: Math.min((b + 1) * tf, minutes) }
 }
 
 // ---- sweeps of the previous day's levels ----
@@ -182,7 +198,7 @@ export const SWEEP_SHORT: Record<SweepLevel, string> = { PDH: 'PDH', VAH: 'pVAH'
 export const SWEEP_AFTER = 30
 
 export function prevLevels(prev: VpSession, p: Profile): PrevLevels {
-  return { high: Math.max(...prev.high), low: Math.min(...prev.low), vah: p.vah, val: p.val }
+  return { high: highOf(prev), low: lowOf(prev), vah: p.vah, val: p.val }
 }
 
 export interface Sweep {
@@ -271,7 +287,7 @@ export function sweeps(s: VpSession, cs: VpCandle[], lv: PrevLevels, tf: number)
       w.back = Math.max(0, w.dir === 'up' ? w.price - lo : hi - w.price)
       w.further = Math.max(0, w.dir === 'up' ? hi - w.extreme : w.extreme - lo)
     }
-    w.partial = !s.complete && lastMinute + 1 < Math.min(w.end + SWEEP_AFTER, SESSION_MINUTES)
+    w.partial = !s.complete && lastMinute + 1 < Math.min(w.end + SWEEP_AFTER, minutesOf(s))
   }
   return out
 }

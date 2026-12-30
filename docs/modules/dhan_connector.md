@@ -1628,7 +1628,10 @@ For a bar of one instrument, read its rows in `ReceivedUtc`, `Seq` order
 
 1. **Volume and price.** Place `VolumeDelta` at `LastPricePaise`. Rows with an empty
    `VolumeDelta` (snapshots, restarts) place nothing: their volume is the day's total
-   at that moment, not this bar's.
+   at that moment, not this bar's. A row from before 09:15 with no `TradeTimeUtc` is
+   not a trade: until the auction matches (about 09:09) Dhan repeats the day before's
+   last price with a count that goes up and down as orders come and go. The auction's
+   own row, the first with a trade time, places the whole `Volume`.
 2. **The quote rule**: compare the price with the quote the trades met,
    `PriorBidPaise` and `PriorAskPaise`.
    - At or above the prior ask: **buyer-initiated** (a buy order took the offer).

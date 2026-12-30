@@ -219,6 +219,16 @@ public static class DhanFootprint
     public static readonly TimeSpan PreOpen = TimeSpan.FromMinutes(15);
 
     /// <summary>
+    /// A packet from before the auction has matched: the feed repeats the day
+    /// before's last price, with a count that goes up and down as orders come and
+    /// go. That is what would match, not what traded, and it carries no trade time
+    /// of the day. Read as trades (until 30 Dec 2026) these set false day highs and
+    /// lows at the previous close: 26,016.20 on 16 Dec, 25,802 on 21 Dec.
+    /// </summary>
+    public static bool Indicative(in DhanFootprintRow row, DateTime? openUtc) =>
+        openUtc is { } open && row.ReceivedUtc < open && row.TradeTimeUtc is null;
+
+    /// <summary>
     /// The side of one trade and the rule that gave it. A trade is the pre-open
     /// auction's when its packet came before the open, or its trade time falls in
     /// the pre-open though the packet came after (a trade time hours away is a
@@ -257,8 +267,17 @@ public static class DhanFootprint
             bool trade = row.Kind == DhanTradePacketKinds.Trade;
             if (!trade && row.Kind != DhanTradePacketKinds.Snapshot) continue;
 
+            if (Indicative(row, options.OpenUtc))
+            {
+                if (row.PricePaise is { } previousClose) tick.See(previousClose);
+                continue;
+            }
+
             bool inside = row.ReceivedUtc >= options.FromUtc;
             long? delta = trade ? row.VolumeDelta : null;
+            // The auction's own trade: its delta was taken from the count of what
+            // would match (often zero), and the day's counter is all of it.
+            if (trade && counter is null && row.ReceivedUtc < options.OpenUtc) delta = row.Volume;
 
             if (inside)
             {

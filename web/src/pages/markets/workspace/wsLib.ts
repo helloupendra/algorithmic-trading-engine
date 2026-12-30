@@ -290,12 +290,12 @@ function zscore(a, n) {
 /** One-minute volume spread evenly over the rows a bar's high-low touches; value area 70%, grown two rows at a time from the POC. */
 function profile(s, i0, i1, row) {
   const rows = new Map();
-  let total = 0, kmin = Infinity, kmax = -Infinity;
+  let total = 0, kmin = Infinity, kmax = -Infinity, low = Infinity, high = -Infinity;
   for (let i = i0; i <= i1; i++) {
     if (s.v[i] <= 0) continue;
     const a = Math.floor(s.l[i] / row), b = Math.floor(s.h[i] / row), n = b - a + 1;
     for (let k = a; k <= b; k++) rows.set(k, (rows.get(k) || 0) + s.v[i] / n);
-    total += s.v[i]; kmin = Math.min(kmin, a); kmax = Math.max(kmax, b);
+    total += s.v[i]; kmin = Math.min(kmin, a); kmax = Math.max(kmax, b); low = Math.min(low, s.l[i]); high = Math.max(high, s.h[i]);
   }
   if (!total) return null;
   const v = (k) => rows.get(k) || 0;
@@ -311,7 +311,7 @@ function profile(s, i0, i1, row) {
   }
   let max = 0;
   for (const x of rows.values()) max = Math.max(max, x);
-  return { row, rows, total, kmin, kmax, poc, lo, hi, max, pocPrice: (poc + 0.5) * row, vah: (hi + 1) * row, val: lo * row };
+  return { row, rows, total, kmin, kmax, poc, lo, hi, max, pocPrice: Math.min(high, Math.max(low, (poc + 0.5) * row)), vah: Math.min(high, (hi + 1) * row), val: Math.max(low, lo * row) };
 }
 const sideOf = (p, pr) => (p > pr.vah ? 'above' : p < pr.val ? 'below' : 'inside');
 

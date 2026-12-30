@@ -1,6 +1,6 @@
 /**
- * /markets/volume-profile (admin): the near-month NIFTY future's volume
- * profile, built from its one-minute bars: where in price the day's volume
+ * /markets/volume-profile (admin): the NIFTY future's volume profile (one
+ * contract for every day shown, the nearest to expire on the last of them), built from its one-minute bars: where in price the day's volume
  * traded, the POC and the 70% value area, against yesterday's. One day with
  * its profile, or the last six side by side; drag across a day for the
  * profile of just those minutes. Live while the market is open (polled every
@@ -20,6 +20,9 @@ import {
   clock,
   dayLabel,
   fixedMinutes,
+  highOf,
+  lowOf,
+  minutesOf,
   price0,
   prevLevels,
   price2,
@@ -41,6 +44,9 @@ import './volumeProfile.css'
 
 const UNDERLYING = 'NIFTY'
 const SESSIONS = 6
+
+/** "NIFTY27JANFUT" from "NSE:NIFTY27JANFUT". */
+const contractName = (symbol: string) => symbol.replace(/^[A-Z]+:/, '')
 
 function istToday(): string {
   return new Date(Date.now() + 19_800_000).toISOString().slice(0, 10)
@@ -101,7 +107,7 @@ export function VolumeProfilePage() {
   const newest = sessions[sessions.length - 1]
   const fixedProfile = useMemo(() => {
     if (!fixed || !session || mode !== 'day') return null
-    const { m0, m1 } = fixedMinutes(fixed, tf)
+    const { m0, m1 } = fixedMinutes(fixed, tf, minutesOf(session))
     return profile(session, row, m0, m1)
   }, [fixed, session, mode, tf, row])
 
@@ -110,7 +116,7 @@ export function VolumeProfilePage() {
       <div className="vp__bar">
         <div className="vp__sym">
           <b>NIFTY FUT</b>
-          <span>{session ? session.futureSymbol.replace('NSE:', '') : 'near month'} · NSE</span>
+          <span>{session ? contractName(session.futureSymbol) : 'near month'} · NSE</span>
         </div>
         <div className="seg" role="group" aria-label="View">
           {(
@@ -163,12 +169,9 @@ export function VolumeProfilePage() {
         </label>
         {fixed && (
           <button type="button" className="vp__fixed-chip" title="Esc clears it too" onClick={() => setFixed(null)}>
-            Fixed range: {clock(fixedMinutes(fixed, tf).m0)}–{clock(fixedMinutes(fixed, tf).m1)} ✕
+            Fixed range: {clock(fixedMinutes(fixed, tf, minutesOf(session)).m0)}–{clock(fixedMinutes(fixed, tf, minutesOf(session)).m1)} ✕
           </button>
         )}
-        <span className="vp__chip" title="The profile is estimated from 1-minute bars; no rule on it has been tested">
-          <b>Estimate</b> · not tested
-        </span>
         <span className="vp__status">
           {data?.live ? <span className="vp__live">● Live</span> : null}
           {newest?.lastBarUtc && (
@@ -178,6 +181,19 @@ export function VolumeProfilePage() {
           )}
         </span>
       </div>
+
+      {session && (
+        <p className="vp__estimate" role="note">
+          <b>Estimated.</b> POC, VAH and VAL are worked out from one-minute bars, not from every trade. Checked against every trade on 16 days (8–30 Dec 2026): POC was
+          within 10 points, VAH and VAL within 40. The day&apos;s high and low are real trades. No trading rule on these levels has been tested.
+        </p>
+      )}
+      {mode === 'day' && session?.nearestSymbol && session.nearestSymbol !== session.futureSymbol && (
+        <p className="vp__note">
+          All days here are read from {contractName(session.futureSymbol)}, so that they compare. Footprint followed {contractName(session.nearestSymbol)} on{' '}
+          {shortDay(session.date)}, which trades at other prices; set &quot;Up to&quot; to that day to see it here.
+        </p>
+      )}
 
       {query.isError && <p className="vp__note">Could not load the data: {(query.error as Error)?.message ?? 'error'}</p>}
       {data?.reason && <p className="vp__note">{data.reason}</p>}
@@ -193,7 +209,7 @@ export function VolumeProfilePage() {
             <AllDays sessions={sessions} profiles={profiles} row={row} onPick={(i) => set({ view: null, pick: i === sessions.length - 1 ? null : sessions[i].date })} />
           ) : session && profiles[di] ? (
             <>
-              <OneDay session={session} p={profiles[di]!} prevSession={sessions[di - 1]} prev={di > 0 ? profiles[di - 1] : null} fixed={fixed && fixedProfile ? { ...fixedMinutes(fixed, tf), p: fixedProfile } : null} />
+              <OneDay session={session} p={profiles[di]!} prevSession={sessions[di - 1]} prev={di > 0 ? profiles[di - 1] : null} fixed={fixed && fixedProfile ? { ...fixedMinutes(fixed, tf, minutesOf(session)), p: fixedProfile } : null} />
               {showSweeps && levelsBy[di] && <Sweeps list={sweepsBy[di] ?? []} levels={levelsBy[di]!} tf={tf} />}
             </>
           ) : null}
@@ -234,6 +250,20 @@ function OneDay({
           {price2(change)} from the open
         </small>
       </div>
+      <dl className="vp__ohl">
+        <div>
+          <dt>Open</dt>
+          <dd>{price2(session.open[0])}</dd>
+        </div>
+        <div>
+          <dt>{session.complete ? 'High' : 'High so far'}</dt>
+          <dd>{price2(highOf(session))}</dd>
+        </div>
+        <div>
+          <dt>{session.complete ? 'Low' : 'Low so far'}</dt>
+          <dd>{price2(lowOf(session))}</dd>
+        </div>
+      </dl>
       <div className="vp__card">
         <table className="vp__levels">
           <thead>
@@ -285,9 +315,11 @@ function OneDay({
               <tbody>
                 {(
                   [
-                    ['POC', prev.pocPrice],
-                    ['VAH', prev.vah],
-                    ['VAL', prev.val],
+                    ['Prev high', highOf(prevSession)],
+                    ['Prev VAH', prev.vah],
+                    ['Prev POC', prev.pocPrice],
+                    ['Prev VAL', prev.val],
+                    ['Prev low', lowOf(prevSession)],
                   ] as const
                 ).map(([name, v]) => (
                   <tr key={name}>
@@ -478,8 +510,11 @@ function HowTo({ asOf }: { asOf: VpSession | undefined }) {
         </dl>
       </div>
       <p className="vp__small">
-        Data: the desk&apos;s one-minute bars of the NIFTY near-month future, 09:15–15:29. Each minute&apos;s volume is spread evenly over the rows its high–low
-        touches; a true profile is built from every tick, so this is an estimate. The NIFTY index has no volume of its own, hence the future.
+        Data: the desk&apos;s one-minute bars of one NIFTY future for every day shown, the nearest to expire on the last of them, from 09:15 to its close (15:45;
+        15:30 on its expiry day). The high and low also count every trade Footprint recorded, so the two pages agree. Each
+        minute&apos;s volume is spread evenly over the rows its high–low touches; a true profile is built from every trade. On the 16 days compared, in rows of 10, POC
+        was exact on 13 and one row off on 3; VAH and VAL were both exact on 7 and up to four rows off on the rest. The NIFTY index has no volume of its own, hence
+        the future.
         {asOf && ` Data up to ${dayLabel(asOf.date)}${asOf.complete ? '' : `, ${clock(asOf.minutes[asOf.minutes.length - 1] ?? 0)}`}.`}
       </p>
     </>

@@ -697,7 +697,7 @@ public class AiAgentsTests
         new MarketSessionService(new WeekendsOnly()), ai.Options, NullLogger<TradeReviewerAgent>.Instance);
 
     /// <summary>An exchange calendar with weekends closed and no holidays.</summary>
-    private sealed class WeekendsOnly : IMarketCalendar
+    internal sealed class WeekendsOnly : IMarketCalendar
     {
         public bool IsLoaded => true;
 

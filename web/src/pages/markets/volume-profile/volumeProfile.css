@@ -18,10 +18,13 @@
 .vp__field { display: flex; align-items: center; gap: 6px; font-size: var(--fs-s); color: var(--text-2); }
 .vp__field input { font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 4px 8px; }
 .vp__fixed-chip { font: inherit; font-size: var(--fs-xs); color: var(--text); background: var(--surface2); border: 1px dashed var(--text-2); border-radius: 999px; padding: 3px 10px; cursor: pointer; }
-.vp__chip { border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px; font-size: var(--fs-xs); color: var(--text-2); }
-.vp__chip b { color: var(--text); }
 .vp__status { display: flex; gap: 6px; align-items: center; font-size: var(--fs-xs); margin-left: auto; }
 .vp__live { color: var(--live, var(--pos)); font-weight: 600; }
+.vp__estimate { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: var(--radius-sm); background: var(--surface2); color: var(--text-2); font-size: var(--fs-s); }
+.vp__estimate b { color: var(--text); }
+.vp__ohl { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 8px 0 0; font-variant-numeric: tabular-nums; }
+.vp__ohl dt { font-size: 11px; color: var(--text-3); }
+.vp__ohl dd { margin: 0; font-weight: 600; }
 .vp__note { margin: 0; color: var(--text-2); font-size: var(--fs-s); }
 
 .vp__main { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 12px; align-items: start; }
