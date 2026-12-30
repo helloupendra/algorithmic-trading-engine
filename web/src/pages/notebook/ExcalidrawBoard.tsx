@@ -4,7 +4,8 @@
  * of JavaScript that no other screen of the console needs.
  *
  * Two things cross the boundary. Upwards, a BoardHandle — how the page
- * inserts a card and how it serialises the scene when it is time to save.
+ * inserts a card or a block of code, how it serialises the scene when it is
+ * time to save, and whether the scene says anything new.
  * Downwards, the scene the board was opened with. The page owns saving
  * (debounce, versions, conflicts); this file owns what "the scene" means and
  * when it counts as changed.
@@ -21,6 +22,7 @@ import {
   MainMenu,
   newElementWith,
   ROUNDNESS,
+  viewportCoordsToSceneCoords,
 } from '@excalidraw/excalidraw'
 import '@excalidraw/excalidraw/index.css'
 import type {
@@ -31,6 +33,10 @@ import type {
   UIOptions,
 } from '@excalidraw/excalidraw/types'
 import type { ExcalidrawElement } from '@excalidraw/excalidraw/element/types'
+import { contentKey, sceneProblem } from '../../lib/boardScene'
+import { CODE_LINK, codeBlockSize, codeOf, guessLanguage, looksLikeCode, tidyCode } from '../../lib/codeBlocks'
+import type { Code, CodeData } from '../../lib/codeBlocks'
+import { CodeBlock } from './CodeBlock'
 
 /** A card the toolbar drops on the canvas: two lines of text on a coloured tile that links back into the console. */
 export interface CardSpec {
@@ -44,8 +50,24 @@ export interface CardSpec {
   fill: string
 }
 
+/** What a code dialog is about: a block or a text box already on the board. */
+export interface CodeTarget {
+  elementId: string
+  /** 'text' when a plain text box is being turned into a block. */
+  from: 'code' | 'text'
+  code: Code
+}
+
 export interface BoardHandle {
   insertCard(card: CardSpec): Promise<void>
+  /** A new block, or the target rewritten in place. */
+  saveCode(code: Code, target: CodeTarget | null): void
+  /** The one text box or code block that is selected, if it is exactly one. */
+  selectedCode(): CodeTarget | null
+  /** What the scene says now; null until the canvas has loaded. See contentKey. */
+  content(): string | null
+  /** What it said when the board had loaded and nobody had touched it yet. */
+  openedContent(): string | null
   /** The scene as the API stores it — elements, the whitelisted app state, the files still in use. */
   serializeScene(): string
   /** Replace what is on the canvas with a scene serialised earlier (a recovered draft). Counts as the user's change. */
@@ -90,10 +112,10 @@ type PersistedAppState = Pick<AppState, PersistedKey>
  * edit: a second tab that only pans and zooms around a board must not keep
  * saving — every one of those saves is a 409 waiting for the tab that is
  * actually drawing. So the viewport rides along with the next real change
- * and never triggers one.
+ * and never triggers one. The same goes for the tool defaults, such as the
+ * colour the next stroke will have.
  */
-const VIEWPORT_STATE: ReadonlySet<PersistedKey> = new Set<PersistedKey>(['zoom', 'scrollX', 'scrollY'])
-const EDITED_APP_STATE = PERSISTED_APP_STATE.filter((k) => !VIEWPORT_STATE.has(k))
+const EDITED_APP_STATE = PERSISTED_APP_STATE.filter((k) => !['zoom', 'scrollX', 'scrollY'].includes(k) && !k.startsWith('currentItem'))
 
 function pickAppState(appState: AppState, keys: readonly PersistedKey[]): Partial<PersistedAppState> {
   return Object.fromEntries(keys.map((k) => [k, appState[k]])) as Partial<PersistedAppState>
@@ -157,21 +179,28 @@ function readableDefaults<T extends Partial<PersistedAppState>>(appState: T): T 
   }
 }
 
-/** What the board was saved with, or an empty scene for "{}" and anything unreadable. */
+/**
+ * A code block whose link was edited away is no longer drawn by the canvas,
+ * though the code is still in it. Opening the board gives it its link back.
+ */
+function relinked(elements: readonly ExcalidrawElement[]): ExcalidrawElement[] {
+  return elements.map((el) => (codeOf(el) && el.link !== CODE_LINK ? { ...el, link: CODE_LINK } : el))
+}
+
+/** What the board was saved with. The page does not open a scene it cannot read (sceneProblem), so empty here is a new board. */
 function parseScene(sceneJson: string): ExcalidrawInitialDataState {
   try {
     const raw: unknown = JSON.parse(sceneJson)
     if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
       const scene = raw as ExcalidrawInitialDataState
       return {
-        elements: scene.elements ?? [],
+        elements: relinked((scene.elements ?? []) as readonly ExcalidrawElement[]),
         appState: readableDefaults((scene.appState ?? {}) as Partial<PersistedAppState>),
         files: scene.files ?? {},
       }
     }
   } catch {
-    // A scene the current editor cannot read is treated as blank rather than
-    // blocking the board; the next save replaces it.
+    // Checked before the canvas is mounted; see above.
   }
   return { elements: [], appState: readableDefaults({}), files: {} }
 }
@@ -231,6 +260,21 @@ function buildCard(card: CardSpec, x: number, y: number): ExcalidrawElement[] {
   return [needed > tile.width ? newElementWith(tile, { width: needed }) : tile, ...lines]
 }
 
+/* --- code blocks -------------------------------------------------------------- */
+
+const codeData = (code: Code): CodeData => ({ kind: 'code', language: code.language, code: code.code })
+
+/** A block is a rectangle by every measure but its type, which makes the canvas ask us to draw what is in it. */
+function buildCodeBlock(code: Code, x: number, y: number): ExcalidrawElement {
+  const [tile] = convertToExcalidrawElements([
+    { type: 'rectangle', x, y, ...codeBlockSize(code.code), strokeColor: '#868e96', strokeWidth: 1, roughness: 0, link: CODE_LINK, customData: codeData(code) },
+  ])
+  return { ...tile, type: 'embeddable' } as ExcalidrawElement
+}
+
+/** Only our own mark is an embed of ours; every other link keeps Excalidraw's own rules. */
+const validateEmbeddable = (link: string): boolean | undefined => (link === CODE_LINK ? true : undefined)
+
 /** Scene coordinates of the middle of what is on screen — the inverse of Excalidraw's viewport→scene mapping. */
 function viewportCentre(appState: AppState): { x: number; y: number } {
   return {
@@ -253,6 +297,7 @@ export default function ExcalidrawBoard({
   sceneJson,
   onReady,
   onChange,
+  onEditCode,
   onOpenLink,
 }: {
   /** Board name — Excalidraw uses it to name an exported image. */
@@ -261,6 +306,8 @@ export default function ExcalidrawBoard({
   onReady: (handle: BoardHandle) => void
   /** The persisted subset changed because of something the user did. */
   onChange: () => void
+  /** Edit was pressed on a block of code. */
+  onEditCode: (target: CodeTarget) => void
   /** A card's console link was clicked without a modifier. */
   onOpenLink: (path: string) => void
 }) {
@@ -280,23 +327,11 @@ export default function ExcalidrawBoard({
   // onChange simply moves the baseline.
   const armed = useRef(false)
   const wrapRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const el = wrapRef.current
-    if (!el) return
-    const arm = () => {
-      armed.current = true
-    }
-    // A file dragged in from the desktop never produces a pointerdown, and a
-    // paste needs no click first, so both arm on their own. Excalidraw takes
-    // drop and paste on its own container — inside this wrapper — so a capture
-    // listener here sees every one it will act on.
-    const events = ['pointerdown', 'keydown', 'wheel', 'drop', 'paste'] as const
-    for (const ev of events) el.addEventListener(ev, arm, { capture: true, passive: true })
-    return () => {
-      for (const ev of events) el.removeEventListener(ev, arm, { capture: true })
-    }
-  }, [])
+  const opened = useRef<string | null>(null)
+  /** Where the pointer last was, in the window; a paste lands there. */
+  const pointer = useRef<{ clientX: number; clientY: number } | null>(null)
+  /** The clipboard's text untrimmed: Excalidraw's copy loses the first line's indentation. */
+  const pasted = useRef<string | null>(null)
 
   // One handle for the page's lifetime; it reads the API through a ref, so it
   // is valid the moment Excalidraw reports in and never goes stale.
@@ -339,13 +374,62 @@ export default function ExcalidrawBoard({
         captureUpdate: CaptureUpdateAction.IMMEDIATELY,
       })
     },
+    saveCode(code, target) {
+      const api = apiRef.current
+      if (!api) return
+      armed.current = true
+      const all = api.getSceneElementsIncludingDeleted()
+      const old = target ? all.find((el) => el.id === target.elementId && !el.isDeleted) : undefined
+      let block: ExcalidrawElement
+      let elements: readonly ExcalidrawElement[]
+      if (old && target?.from === 'code') {
+        // A block someone resized keeps its size; one still at the size of its old code follows the new.
+        const was = codeBlockSize(target.code.code)
+        const untouched = Math.abs(old.width - was.width) < 1 && Math.abs(old.height - was.height) < 1
+        block = newElementWith(old, { customData: codeData(code), ...(untouched ? codeBlockSize(code.code) : {}) })
+        elements = all.map((el) => (el === old ? block : el))
+      } else {
+        const state = api.getAppState()
+        const size = codeBlockSize(code.code)
+        const at = pointer.current ? viewportCoordsToSceneCoords(pointer.current, state) : null
+        const centre = viewportCentre(state)
+        const inView = at && Math.abs(at.x - centre.x) < state.width / 2 / state.zoom.value && Math.abs(at.y - centre.y) < state.height / 2 / state.zoom.value
+        const middle = inView ? at : centre
+        block = old ? buildCodeBlock(code, old.x, old.y) : buildCodeBlock(code, middle.x - size.width / 2, middle.y - Math.min(size.height / 2, 120))
+        elements = [...all.map((el) => (el === old ? newElementWith(el, { isDeleted: true }) : el)), block]
+      }
+      api.updateScene({
+        elements,
+        appState: { selectedElementIds: { [block.id]: true }, selectedGroupIds: {} },
+        captureUpdate: CaptureUpdateAction.IMMEDIATELY,
+      })
+    },
+    selectedCode() {
+      const api = apiRef.current
+      if (!api) return null
+      const { selectedElementIds } = api.getAppState()
+      const chosen = api.getSceneElements().filter((el) => selectedElementIds[el.id])
+      if (chosen.length !== 1) return null
+      const [el] = chosen
+      const code = codeOf(el)
+      if (code) return { elementId: el.id, from: 'code', code }
+      if (el.type !== 'text' || el.containerId) return null
+      const text = tidyCode(el.originalText)
+      return { elementId: el.id, from: 'text', code: { code: text, language: guessLanguage(text) } }
+    },
+    content() {
+      return latest.current ? contentKey(latest.current) : null
+    },
+    openedContent() {
+      return opened.current
+    },
     serializeScene() {
       if (!latest.current) throw new Error('The canvas has not finished loading.')
       return serializeScene(latest.current)
     },
     loadScene(sceneJson) {
       const api = apiRef.current
-      if (!api) return
+      if (!api || sceneProblem(sceneJson)) return
       armed.current = true
       const scene = parseScene(sceneJson)
       // Files first, or the image elements render as broken until they arrive.
@@ -364,6 +448,48 @@ export default function ExcalidrawBoard({
     },
   }))
 
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const track = (e: PointerEvent) => {
+      pointer.current = { clientX: e.clientX, clientY: e.clientY }
+    }
+    el.addEventListener('pointermove', track, { capture: true, passive: true })
+    return () => el.removeEventListener('pointermove', track, { capture: true })
+  }, [])
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const arm = () => {
+      armed.current = true
+    }
+    // Code pasted into a text box that was only just opened becomes a block
+    // too: that is how a script ended up as one huge text box.
+    const onPaste = (e: ClipboardEvent) => {
+      const text = e.clipboardData?.getData('text/plain') ?? ''
+      pasted.current = text
+      const box = e.target
+      if (!(box instanceof HTMLTextAreaElement) || !box.classList.contains('excalidraw-wysiwyg')) return
+      if (box.value.trim() !== '' || !looksLikeCode(text)) return
+      e.preventDefault()
+      e.stopPropagation()
+      box.blur() // an empty text box is dropped when it closes
+      handle.saveCode({ code: tidyCode(text), language: guessLanguage(text) }, null)
+    }
+    el.addEventListener('paste', onPaste, { capture: true })
+    // A file dragged in from the desktop never produces a pointerdown, and a
+    // paste needs no click first, so both arm on their own. Excalidraw takes
+    // drop and paste on its own container — inside this wrapper — so a capture
+    // listener here sees every one it will act on.
+    const events = ['pointerdown', 'keydown', 'wheel', 'drop', 'paste'] as const
+    for (const ev of events) el.addEventListener(ev, arm, { capture: true, passive: true })
+    return () => {
+      for (const ev of events) el.removeEventListener(ev, arm, { capture: true })
+      el.removeEventListener('paste', onPaste, { capture: true })
+    }
+  }, [handle])
+
   return (
     <div className="wb-canvas" ref={wrapRef}>
       <Excalidraw
@@ -372,6 +498,19 @@ export default function ExcalidrawBoard({
         initialData={initialData}
         UIOptions={UI_OPTIONS}
         aiEnabled={false}
+        validateEmbeddable={validateEmbeddable}
+        renderEmbeddable={(element) => {
+          const code = codeOf(element)
+          if (!code) return null
+          return <CodeBlock code={code.code} language={code.language} onEdit={() => onEditCode({ elementId: element.id, from: 'code', code })} />
+        }}
+        onPaste={(data) => {
+          if (!data.text || data.elements || data.spreadsheet) return true
+          const text = pasted.current?.trim() ? pasted.current : data.text
+          if (!looksLikeCode(text)) return true
+          handle.saveCode({ code: tidyCode(text), language: guessLanguage(text) }, null)
+          return false
+        }}
         excalidrawAPI={(api) => {
           apiRef.current = api
           // Excalidraw calls this from inside its own render, and a setState in
@@ -386,10 +525,17 @@ export default function ExcalidrawBoard({
           if (fp === lastSeen.current) return
           lastSeen.current = fp
           if (armed.current) onChange()
+          else opened.current = contentKey(latest.current)
         }}
         onLinkOpen={(element, event) => {
           const link = element.link
           if (!link) return
+          const code = codeOf(element)
+          if (code) {
+            event.preventDefault()
+            onEditCode({ elementId: element.id, from: 'code', code })
+            return
+          }
           // Left to itself, Excalidraw opens any link that starts with '/' or
           // contains this origin in the SAME tab — and '//evil.com/login' and
           // '/\evil.com' both start with '/'. So the decision is made on the

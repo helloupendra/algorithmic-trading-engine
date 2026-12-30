@@ -64,10 +64,12 @@ export interface SaveSceneInput {
   keepalive?: boolean
 }
 
-export function useWhiteboards() {
+/** `watch`: read again every minute, for an open board to notice that it was saved somewhere else. */
+export function useWhiteboards({ watch = false }: { watch?: boolean } = {}) {
   return useQuery({
     queryKey: ['whiteboards'],
     queryFn: () => api.get<WhiteboardSummary[]>('/api/Whiteboards'),
+    refetchInterval: watch ? 60_000 : false,
   })
 }
 

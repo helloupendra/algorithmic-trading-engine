@@ -219,7 +219,95 @@
   --color-primary-light: #e3eafc;
 }
 
+/* --- header menus --------------------------------------------------------- */
+
+.wb-menu { display: flex; flex-direction: column; gap: 6px; }
+.wb-menu .btn { justify-content: flex-start; }
+.wb__version { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.wb__version-line { margin: 0; font-size: 13px; }
+
+/* --- code blocks ---------------------------------------------------------- */
+
+/* Drawn over the canvas at the element's own size. The canvas keeps the
+   pointer, so a block drags like any shape; only the buttons take it. */
+.cb {
+  --cb-key: #c4b5fd;
+  --cb-str: #8fd6a8;
+  --cb-num: #f0b072;
+  --cb-fn: #86bdf5;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  text-align: left;
+}
+:root[data-theme='light'] .cb {
+  --cb-key: #6a3fc0;
+  --cb-str: #1a6b3c;
+  --cb-num: #9a4a00;
+  --cb-fn: #1f5fae;
+}
+.cb__head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 33px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface2);
+  font-size: 12px;
+}
+.cb__lang { font-weight: 600; }
+.cb__count { color: var(--text-3); margin-right: auto; }
+.cb__btn {
+  pointer-events: auto;
+  min-height: 24px;
+  padding: 2px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.cb__btn:hover { border-color: var(--line-hover); background: var(--surface3); }
+.cb__btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+.cb__body { flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; align-items: flex-start; }
+.cb pre { margin: 0; padding: 10px 12px; font: 13px/20px var(--mono); white-space: pre; tab-size: 4; }
+.cb__nums {
+  position: sticky;
+  left: 0;
+  flex: none;
+  min-height: 100%;
+  box-sizing: border-box;
+  text-align: right;
+  color: var(--text-3);
+  background: var(--surface2);
+  border-right: 1px solid var(--line);
+  user-select: none;
+}
+.cb__code { flex: 1 0 auto; user-select: text; }
+.cb__code code { font: inherit; background: none; padding: 0; border: 0; color: inherit; }
+.cb .hljs-keyword, .cb .hljs-built_in, .cb .hljs-literal, .cb .hljs-type, .cb .hljs-meta { color: var(--cb-key); }
+.cb .hljs-string, .cb .hljs-regexp { color: var(--cb-str); }
+.cb .hljs-number, .cb .hljs-symbol { color: var(--cb-num); }
+.cb .hljs-title, .cb .hljs-attr, .cb .hljs-property { color: var(--cb-fn); }
+.cb .hljs-comment, .cb .hljs-quote { color: var(--text-3); font-style: italic; }
+
+/* Excalidraw's own trimmings for a web page inside a board: a "click to
+   interact" plate over the middle, and a bubble with the block's link. */
+.wb-canvas .excalidraw__embeddable-hint { display: none; }
+.wb-canvas .excalidraw-hyperlinkContainer:has(a[href='#code']) { display: none; }
+
+.cd-code { font-size: 13px; line-height: 20px; white-space: pre; resize: vertical; tab-size: 4; }
+
 @media (max-width: 760px) {
+  .cd-code { font-size: 16px; }
   .wb { height: calc(100dvh - var(--topbar-h) - 54px); }
   .wb--window { height: 100dvh; padding: 6px 6px 8px; }
   .wb__head { flex-wrap: wrap; }

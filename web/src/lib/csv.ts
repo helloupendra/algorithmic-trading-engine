@@ -83,7 +83,12 @@ export function csvFileName(...parts: ReadonlyArray<string | null | undefined>):
  * "−" into mojibake.
  */
 export function downloadCsv(fileName: string, csv: string): void {
-  const url = URL.createObjectURL(new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }))
+  downloadFile(fileName, new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8' }))
+}
+
+/** Hands the browser any file to save. */
+export function downloadFile(fileName: string, content: Blob): void {
+  const url = URL.createObjectURL(content)
   const link = document.createElement('a')
   link.href = url
   link.download = fileName

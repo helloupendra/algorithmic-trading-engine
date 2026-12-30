@@ -1,7 +1,8 @@
 /**
  * Notebook module — one whiteboard.
  *
- * Header (back, editable name, save status), the card toolbar, and the canvas
+ * Header (back, editable name, add card or code, export, version and when it
+ * was last edited, save status) and the canvas
  * filling the rest of the viewport. The canvas is Excalidraw, loaded lazily
  * from ExcalidrawBoard.tsx; this page never imports the package itself.
  *
@@ -9,6 +10,9 @@
  * scene goes up with the version it was loaded from, and a 409 means someone
  * saved this board in between. That stops autosave — the user's work stays on
  * the canvas — until they decide: reload theirs, or overwrite with mine.
+ * A save goes out only when the board says something new, so the version is a
+ * count of real edits, and a scene that cannot be read is never opened: it
+ * would show as an empty board, and be saved as one.
  *
  * A save that cannot land (conflict, API down) also writes the scene to
  * localStorage, and the next opening of the board offers it back. There is no
@@ -18,9 +22,13 @@
  */
 
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import type { FormEvent, RefObject } from 'react'
+import type { FormEvent, ReactNode, RefObject } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { useLiveRunHistory, useStrategies } from '../../lib/queries'
+import { useAuth } from '../../lib/auth'
+import { downloadFile } from '../../lib/csv'
+import { boardFileName, boardMarkdown, boardText, sceneProblem } from '../../lib/boardScene'
+import type { Code } from '../../lib/codeBlocks'
 import { formatDateTime, formatTime, shortSymbol } from '../../lib/format'
 import {
   SCENE_KEEPALIVE_MAX_BYTES,
@@ -31,15 +39,18 @@ import {
   useRenameWhiteboard,
   useSaveWhiteboardScene,
   useWhiteboard,
+  useWhiteboards,
   writeSceneDraft,
 } from '../../lib/whiteboard'
 import type { SceneConflict, SceneDraft, WhiteboardDetail } from '../../lib/whiteboard'
 import { strategyName } from '../../lib/strategyNames'
 import { SymbolCombobox } from '../../components/SymbolCombobox'
 import { ChunkErrorBoundary } from '../../components/ChunkErrorBoundary'
+import { CopyButton } from '../../components/CopyButton'
 import { Badge, InlineError, Loading } from '../../components/ui'
 import { IconArrowRight, IconPlus } from '../../components/icons'
-import type { BoardHandle, CardSpec } from './ExcalidrawBoard'
+import { CodeDialog } from './CodeDialog'
+import type { BoardHandle, CardSpec, CodeTarget } from './ExcalidrawBoard'
 import './notebook.css'
 
 declare global {
@@ -73,11 +84,18 @@ const AUTOSAVE_MAX_WAIT_MS = 10_000
 /* --- autosave ----------------------------------------------------------------- */
 
 type SaveState =
-  | { kind: 'saved'; at: string }
+  | { kind: 'saved' }
   | { kind: 'dirty' }
   | { kind: 'saving' }
   | { kind: 'conflict'; conflict: SceneConflict }
   | { kind: 'error'; message: string }
+
+/** What is on the server, as far as this tab knows: the version its next save will build on. */
+interface OnServer {
+  version: number
+  at: string
+  by: string | null
+}
 
 /**
  * Debounced save of the scene the handle serialises, against the version the
@@ -90,7 +108,12 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
   const mutateRef = useRef(save.mutateAsync)
   mutateRef.current = save.mutateAsync
 
-  const [state, setState] = useState<SaveState>({ kind: 'saved', at: board.updatedUtc })
+  const { user } = useAuth()
+  const userName = user?.userName ?? null
+  const [state, setState] = useState<SaveState>({ kind: 'saved' })
+  const [onServer, setOnServer] = useState<OnServer>({ version: board.version, at: board.updatedUtc, by: board.updatedBy })
+  /** What the scene on the server says (contentKey); null when only a save can settle it. */
+  const savedContent = useRef<string | null | undefined>(undefined)
   const versionRef = useRef(board.version)
   /** Something changed since the last serialisation. */
   const dirtyRef = useRef(false)
@@ -123,6 +146,12 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
     [board.id],
   )
 
+  /** The canvas says what the server already has: the editor settled, or an edit was undone. */
+  const nothingNew = useCallback((handle: BoardHandle) => {
+    const saved = savedContent.current === undefined ? handle.openedContent() : savedContent.current
+    return saved !== null && saved === handle.content()
+  }, [])
+
   // The timer calls whatever flush is current, through a ref, so scheduling
   // needs no dependency on it and flush can in turn reschedule itself.
   const flushRef = useRef<(opts?: { keepalive?: boolean }) => Promise<void>>(async () => {})
@@ -140,8 +169,17 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
       if (!dirtyRef.current || inFlight.current || haltedRef.current) return
       const handle = handleRef.current
       if (!handle) return
+      if (nothingNew(handle)) {
+        dirtyRef.current = false
+        firstDirtyAt.current = null
+        lastSaveFailed.current = false
+        if (!draftPending.current) clearSceneDraft(board.id)
+        setState({ kind: 'saved' })
+        return
+      }
 
       let sceneJson: string
+      const content = handle.content()
       try {
         sceneJson = handle.serializeScene()
       } catch (err) {
@@ -172,12 +210,14 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
           keepalive: (opts?.keepalive ?? false) && bytes <= SCENE_KEEPALIVE_MAX_BYTES,
         })
         versionRef.current = result.version
+        savedContent.current = content
+        setOnServer({ version: result.version, at: result.updatedUtc, by: userName })
         lastSaveFailed.current = false
         // The draft is done with once nothing is left unsaved — unless it is
         // one from an earlier visit still waiting for Restore or Discard,
         // which this save has no say over.
         if (!dirtyRef.current && !draftPending.current) clearSceneDraft(board.id)
-        setState({ kind: 'saved', at: result.updatedUtc })
+        setState({ kind: 'saved' })
         saved = true
       } catch (err) {
         // The work is still unsaved either way, so it is kept locally too. A
@@ -199,7 +239,7 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
       // Strokes drawn while the request was out are a new change.
       if (saved && dirtyRef.current) schedule()
     },
-    [board.id, handleRef, keepDraft, schedule],
+    [board.id, handleRef, keepDraft, nothingNew, schedule, userName],
   )
   flushRef.current = flush
 
@@ -217,6 +257,7 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
   const keepMine = useCallback(
     (conflict: SceneConflict) => {
       versionRef.current = conflict.version
+      savedContent.current = null // theirs, which this tab has not seen
       haltedRef.current = false
       dirtyRef.current = true
       void flush()
@@ -269,7 +310,7 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
       // reported, not a DOM node that might have been swapped.
       // eslint-disable-next-line react-hooks/exhaustive-deps
       const handle = handleRef.current
-      if (!dirtyRef.current || !handle) return
+      if (!dirtyRef.current || !handle || nothingNew(handle)) return
       let sceneJson: string
       try {
         sceneJson = handle.serializeScene()
@@ -288,7 +329,7 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
         () => keepDraft(sceneJson),
       )
     }
-  }, [board.id, handleRef, keepDraft])
+  }, [board.id, handleRef, keepDraft, nothingNew])
 
   // A tab close or reload cannot wait for a request; the browser's own prompt
   // is the one chance to say there is unsaved work.
@@ -314,7 +355,7 @@ function useSceneAutosave(board: WhiteboardDetail, handleRef: RefObject<BoardHan
     return () => document.removeEventListener('visibilitychange', onVisibility)
   }, [])
 
-  return { state, markDirty, keepMine, retry, draft, restoreDraft, discardDraft, confirmLeave }
+  return { state, onServer, markDirty, keepMine, retry, draft, restoreDraft, discardDraft, confirmLeave }
 }
 
 function SaveStatus({ state, onRetry }: { state: SaveState; onRetry: () => void }) {
@@ -322,7 +363,7 @@ function SaveStatus({ state, onRetry }: { state: SaveState; onRetry: () => void 
     case 'saved':
       return (
         <span className="wb__status">
-          <Badge tone="neutral">Saved</Badge> {formatTime(state.at)}
+          <Badge tone="neutral">Saved</Badge>
         </span>
       )
     case 'saving':
@@ -492,21 +533,20 @@ function InsertToolbar({ onInsert, disabled }: { onInsert: (card: CardSpec) => v
   )
 }
 
-/* --- the board ------------------------------------------------------------------- */
+/* --- header menus ---------------------------------------------------------------- */
 
-function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: () => Promise<void> }) {
-  const navigate = useNavigate()
-  const [insertOpen, setInsertOpen] = useState(false)
-  const insertRef = useRef<HTMLDivElement>(null)
+/** A header button with a panel under it. Closes like a menu: Escape, or a click anywhere else. */
+function HeadMenu({ label, title, children }: { label: ReactNode; title: string; children: (close: () => void) => ReactNode }) {
+  const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLDivElement>(null)
 
-  // The insert panel closes like a menu: Escape, or a click anywhere else.
   useEffect(() => {
-    if (!insertOpen) return
+    if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setInsertOpen(false)
+      if (e.key === 'Escape') setOpen(false)
     }
     const onDown = (e: MouseEvent) => {
-      if (insertRef.current && !insertRef.current.contains(e.target as Node)) setInsertOpen(false)
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
     }
     document.addEventListener('keydown', onKey)
     document.addEventListener('mousedown', onDown)
@@ -514,7 +554,57 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
       document.removeEventListener('keydown', onKey)
       document.removeEventListener('mousedown', onDown)
     }
-  }, [insertOpen])
+  }, [open])
+
+  return (
+    <div className="wb__insert" ref={ref}>
+      <button type="button" className="btn btn--sm" aria-expanded={open} aria-haspopup="dialog" onClick={() => setOpen((v) => !v)}>
+        {label}
+      </button>
+      {open && (
+        <div className="wb__insert-panel" role="dialog" aria-label={title}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The board as text: read off the canvas when the menu opens, so it has what is not saved yet too. */
+function ExportPanel({ handle, name, onServer, unsaved }: { handle: BoardHandle; name: string; onServer: OnServer; unsaved: boolean }) {
+  const [files] = useState(() => {
+    const sceneJson = handle.serializeScene()
+    const edited = `${formatDateTime(onServer.at)} IST${onServer.by ? ` by ${onServer.by}` : ''}${unsaved ? ', with changes not saved yet' : ''}`
+    const meta = { name, version: onServer.version, edited, origin: window.location.origin }
+    return { md: boardMarkdown(sceneJson, meta), txt: boardText(sceneJson, meta) }
+  })
+  const save = (extension: 'md' | 'txt') =>
+    downloadFile(boardFileName(name, onServer.version, extension), new Blob([files[extension]], { type: `text/${extension === 'md' ? 'markdown' : 'plain'};charset=utf-8` }))
+
+  return (
+    <div className="wb-tools">
+      <div className="wb-menu">
+        <CopyButton text={files.md} label="Copy all as Markdown" className="btn btn--sm" />
+        <button type="button" className="btn btn--sm" onClick={() => save('md')}>
+          Download Markdown (.md)
+        </button>
+        <button type="button" className="btn btn--sm" onClick={() => save('txt')}>
+          Download text (.txt)
+        </button>
+      </div>
+      <p className="small-note muted">Notes, code and cards, top to bottom. Drawings and images stay on the board; a picture of it is in the canvas menu.</p>
+    </div>
+  )
+}
+
+/* --- the board ------------------------------------------------------------------- */
+
+function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: () => Promise<void> }) {
+  const navigate = useNavigate()
+  /** The board as it was when this tab opened it; `board` follows every save. */
+  const [opened] = useState(board)
+  /** The code dialog: closed, a new block, or one already on the board. */
+  const [editing, setEditing] = useState<{ target: CodeTarget | null } | null>(null)
   const rename = useRenameWhiteboard()
   const handleRef = useRef<BoardHandle | null>(null)
   const [ready, setReady] = useState(false)
@@ -522,6 +612,10 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
   const [reloading, setReloading] = useState(false)
   const [reloadError, setReloadError] = useState<unknown>(null)
   const autosave = useSceneAutosave(board, handleRef)
+  const { onServer } = autosave
+  // A save made elsewhere, while nothing here is waiting to be saved.
+  const listed = useWhiteboards({ watch: true }).data?.find((b) => b.id === board.id)
+  const newer = listed && autosave.state.kind === 'saved' && listed.version > onServer.version ? listed : null
 
   function commitName(e: FormEvent) {
     e.preventDefault()
@@ -538,8 +632,21 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
     rename.mutate({ id: board.id, name }, { onSuccess: () => setNameDraft(null) })
   }
 
+  function saveCode(code: Code) {
+    handleRef.current?.saveCode(code, editing?.target ?? null)
+    setEditing(null)
+  }
+
+  function putBackOpened(close: () => void) {
+    if (!window.confirm(`Put the board back to version ${opened.version}, as you opened it? It is saved as a new version, and what was added or removed since goes. Ctrl+Z on the board undoes it.`)) return
+    handleRef.current?.loadScene(opened.sceneJson)
+    autosave.markDirty()
+    close()
+  }
+
   async function reload() {
     if (
+      !newer &&
       !window.confirm(
         'Reload the board as it is on the server? Your changes since the conflict leave the canvas; a copy stays in this browser and is offered back once the board has reloaded.',
       )
@@ -586,28 +693,64 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
         </form>
         {/* The three insert forms live behind one button. Laid out open they
             took a third of the screen; a board is for looking at the board. */}
-        <div className="wb__insert" ref={insertRef}>
-          <button
-            type="button"
-            className="btn btn--sm"
-            aria-expanded={insertOpen}
-            aria-haspopup="dialog"
-            onClick={() => setInsertOpen((v) => !v)}
-          >
-            <IconPlus /> Add card
-          </button>
-          {insertOpen && (
-            <div className="wb__insert-panel" role="dialog" aria-label="Insert a card">
-              <InsertToolbar
-                disabled={!ready}
-                onInsert={(card) => {
-                  handleRef.current?.insertCard(card)
-                  setInsertOpen(false)
-                }}
-              />
+        <HeadMenu
+          title="Insert a card"
+          label={
+            <>
+              <IconPlus /> Add card
+            </>
+          }
+        >
+          {(close) => (
+            <InsertToolbar
+              disabled={!ready}
+              onInsert={(card) => {
+                handleRef.current?.insertCard(card)
+                close()
+              }}
+            />
+          )}
+        </HeadMenu>
+        <button
+          type="button"
+          className="btn btn--sm"
+          disabled={!ready}
+          title="A new block of code. With a text box selected, turns that text into one."
+          onClick={() => setEditing({ target: handleRef.current?.selectedCode() ?? null })}
+        >
+          <IconPlus /> Add code
+        </button>
+        <HeadMenu title="Export the board" label="Export">
+          {() =>
+            handleRef.current ? (
+              <ExportPanel handle={handleRef.current} name={board.name} onServer={onServer} unsaved={autosave.state.kind !== 'saved'} />
+            ) : (
+              <p className="wb-tools muted">The canvas is still loading.</p>
+            )
+          }
+        </HeadMenu>
+        <HeadMenu
+          title="Version"
+          label={
+            <span className="wb__version">
+              <b>v{onServer.version}</b> · edited {formatDateTime(onServer.at).slice(0, -3)}
+            </span>
+          }
+        >
+          {(close) => (
+            <div className="wb-tools">
+              <p className="wb__version-line">
+                <b>Version {onServer.version}</b>, last edited {formatDateTime(onServer.at)} IST{onServer.by ? ` by ${onServer.by}` : ''}.
+              </p>
+              <p className="small-note muted">The version goes up only when something on the board changes. Moving around it or picking a colour saves nothing.</p>
+              {onServer.version > opened.version && (
+                <button type="button" className="btn btn--sm" disabled={!ready || autosave.state.kind === 'conflict'} onClick={() => putBackOpened(close)}>
+                  Put back version {opened.version}, as I opened it
+                </button>
+              )}
             </div>
           )}
-        </div>
+        </HeadMenu>
         <SaveStatus state={autosave.state} onRetry={autosave.retry} />
       </header>
 
@@ -629,6 +772,18 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
               Restore
             </button>
           </span>
+        </div>
+      )}
+
+      {newer && (
+        <div className="alert alert--warn wb__conflict" role="alert">
+          <span>
+            Saved elsewhere as version {newer.version}, {formatDateTime(newer.updatedUtc)} by {newer.updatedBy ?? 'someone else'}. This tab still shows version{' '}
+            {onServer.version}.
+          </span>
+          <button type="button" className="btn btn--sm" onClick={reload} disabled={reloading}>
+            {reloading ? 'Loading…' : `Show version ${newer.version}`}
+          </button>
         </div>
       )}
 
@@ -665,6 +820,7 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
               setReady(true)
             }}
             onChange={autosave.markDirty}
+            onEditCode={(target) => setEditing({ target })}
             // The board lives in its own tab now; a card's console page opens
             // in a separate tab so the drawing is never navigated away from
             // — and a sketch in progress is never put behind a leave prompt.
@@ -675,6 +831,15 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
           />
         </Suspense>
       </ChunkErrorBoundary>
+
+      {editing && (
+        <CodeDialog
+          title={!editing.target ? 'Add code' : editing.target.from === 'text' ? 'Turn this text into code' : 'Edit code'}
+          initial={editing.target?.code ?? null}
+          onSave={saveCode}
+          onClose={() => setEditing(null)}
+        />
+      )}
     </div>
   )
 }
@@ -722,6 +887,20 @@ export function WhiteboardPage() {
   // ten minutes ago would only end in a conflict on the first stroke.
   if (!board.isFetchedAfterMount) {
     return <div className="wb-window"><Loading label="Opening board…" /></div>
+  }
+
+  const problem = sceneProblem(board.data.sceneJson)
+  if (problem) {
+    const { name, version, sceneJson } = board.data
+    return (
+      <div className="page wb-window">
+        {backLink}
+        <InlineError error={new Error(`${problem} It is not opened, so nothing is saved over it.`)} />
+        <button type="button" className="btn" onClick={() => downloadFile(`${boardFileName(name, version, 'txt')}`, new Blob([sceneJson], { type: 'text/plain;charset=utf-8' }))}>
+          Download what is saved
+        </button>
+      </div>
+    )
   }
 
   return (

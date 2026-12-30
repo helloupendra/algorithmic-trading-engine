@@ -96,9 +96,13 @@ function BoardRow({
         {rename.isError && <InlineError error={rename.error} />}
         {remove.isError && <InlineError error={remove.error} />}
       </td>
-      <td title={formatDateTime(board.updatedUtc)}>
-        {formatAge(board.updatedUtc)}
-        {board.updatedBy && <span className="faint"> · {board.updatedBy}</span>}
+      <td>
+        {formatDateTime(board.updatedUtc)}
+        <span className="faint">
+          {' '}
+          · {formatAge(board.updatedUtc)}
+          {board.updatedBy && ` · ${board.updatedBy}`}
+        </span>
       </td>
       <td className="c">
         <Badge tone="neutral">v{board.version}</Badge>
@@ -166,8 +170,8 @@ export function NotebookPage() {
         <div>
           <h1 className="page__title">Whiteboards</h1>
           <p className="page__subtitle">
-            An infinite canvas for notes about scripts: sketch, annotate, and drop symbol, strategy and
-            run cards that link back into the console. Boards save themselves as you draw.
+            An infinite canvas for notes about scripts: sketch, paste code, and drop symbol, strategy and
+            run cards that link back into the console. Boards save themselves as you draw, and export as text.
           </p>
         </div>
         {newBoardButton}
@@ -206,7 +210,7 @@ export function NotebookPage() {
                   <thead>
                     <tr>
                       <th>Name</th>
-                      <th>Updated</th>
+                      <th>Last edited (IST)</th>
                       <th className="c">Version</th>
                       {showOwner && <th>Owner</th>}
                       <th aria-label="Actions" />
