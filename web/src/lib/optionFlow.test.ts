@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candleIndexAt, istClock, lakh, pickStrikes, rupees, shortVolume, sideOf, strongSide, tradesOf, type FlowCandle } from './optionFlow'
+import { candleIndexAt, istClock, lakh, nearDelta, pickStrikes, rupees, shortVolume, sideOf, strongSide, tradesOf, type FlowCandle } from './optionFlow'
 import type { LivePosition, OptionChain, OptionChainLeg } from './types'
 
 const candle = (over: Partial<FlowCandle> = {}): FlowCandle => ({
@@ -67,6 +67,7 @@ describe('numbers as the owner reads them', () => {
 describe('the strike', () => {
   it('is the one whose delta is nearest 0.6 on each side', () => {
     const chain = {
+      spotPrice: 25705,
       strikes: [
         { strikePrice: 25600, call: leg(0.66, 250), put: leg(-0.35, 92) },
         { strikePrice: 25650, call: leg(0.61, 218.6), put: leg(-0.4, 110) },
@@ -78,6 +79,37 @@ describe('the strike', () => {
     expect(call?.strike).toBe(25650)
     expect(call?.ltp).toBe(218.6)
     expect(put?.strike).toBe(25850)
+  })
+  it('never goes past the money for a strike whose price is hours old', () => {
+    // 8 Dec 2026, an expiry, at 14:20: the 27150 put had not traded for hours, and its delta was worked out from that price.
+    const chain = {
+      spotPrice: 25963,
+      strikes: [
+        { strikePrice: 24750, call: leg(0.61, 1201), put: leg(-0.01, 0.05) },
+        { strikePrice: 25900, call: leg(0.97, 66), put: leg(-0.05, 1.2) },
+        { strikePrice: 25950, call: leg(0.52, 24), put: leg(-0.44, 13) },
+        { strikePrice: 26000, call: leg(0.12, 4), put: leg(-0.96, 41) },
+        { strikePrice: 27150, call: leg(0.01, 0.05), put: leg(-0.79, 1391.8) },
+      ],
+    } as unknown as OptionChain
+    const { call, put } = pickStrikes(chain)
+    expect([call?.strike, put?.strike]).toEqual([25950, 25950])
+    expect(call && nearDelta(call)).toBe(true)
+    expect(put && nearDelta(put)).toBe(false)
+  })
+  it('starts from the strike the chain calls at the money, in any order, and passes over one without a delta', () => {
+    const chain = {
+      spotPrice: 25705,
+      strikes: [
+        { strikePrice: 25800, isAtTheMoney: false, call: leg(0.45, 140), put: leg(-0.58, 180) },
+        { strikePrice: 25700, isAtTheMoney: true, call: leg(0.53, 189), put: leg(-0.47, 129) },
+        { strikePrice: 25600, isAtTheMoney: false, call: leg(0.63, 250), put: null },
+        { strikePrice: 25650, isAtTheMoney: false, call: { ...leg(0, 0), delta: null }, put: null },
+        { strikePrice: 25750, isAtTheMoney: false, call: null, put: { ...leg(0, 0), delta: null } },
+      ],
+    } as unknown as OptionChain
+    const { call, put } = pickStrikes(chain)
+    expect([call?.strike, put?.strike]).toEqual([25600, 25800])
   })
   it('gives nothing without a chain', () => {
     expect(pickStrikes(null)).toEqual({ call: null, put: null })

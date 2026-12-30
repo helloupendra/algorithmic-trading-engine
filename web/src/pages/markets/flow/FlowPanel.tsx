@@ -10,6 +10,7 @@ import {
   POINT_TEXT,
   istClock,
   lakh,
+  nearDelta,
   pickStrikes,
   rupees,
   sideOf,
@@ -163,6 +164,9 @@ export function FlowPanel({
           </div>
         </div>
       </div>
+      {((pc && !nearDelta(pc)) || (pp && !nearDelta(pp))) && (
+        <p className="muted">No strike is near delta 0.6 on this candle, as on an expiry afternoon: this is the closest one at the money.</p>
+      )}
 
       <h3>
         Option chain {candle.chainAtUtc ? `· ${istClock(candle.chainAtUtc)}` : ''} · spot {spot.toFixed(2)}
