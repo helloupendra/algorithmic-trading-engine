@@ -7,7 +7,7 @@
  */
 
 import type { UTCTimestamp } from 'lightweight-charts'
-import type { LivePosition, OptionChain } from './types'
+import type { LivePosition, MarketSessionInfo, OptionChain } from './types'
 
 /** A UTC instant as the chart's time: shifted to IST so the axis reads Indian time, as the other charts do. */
 export const chartTime = (utc: string) => (Math.floor(new Date(utc).getTime() / 1000) + 19_800) as UTCTimestamp
@@ -121,6 +121,22 @@ export function rupees(v: number): string {
 export function istClock(utc: string): string {
   const d = new Date(new Date(utc).getTime() + 19_800_000)
   return `${String(d.getUTCHours()).padStart(2, '0')}:${String(d.getUTCMinutes()).padStart(2, '0')}`
+}
+
+/**
+ * What an empty chart says. `day` is the earlier day picked, null for today; `session` is the exchange's answer for
+ * today, undefined until it is here. `waiting` is true while today's candles can still come, when "none were recorded"
+ * would be false.
+ */
+export function flowEmpty(day: string | null, session: Pick<MarketSessionInfo, 'isTradingDay' | 'holidayName' | 'sessionOpenUtc' | 'sessionCloseUtc'> | undefined, nowMs: number): { text: string; waiting: boolean } {
+  if (day != null) return { text: 'No candles were recorded on this day.', waiting: false }
+  if (!session) return { text: 'No candles yet today.', waiting: true }
+  if (!session.isTradingDay)
+    return { text: `The market is closed today${session.holidayName ? ` (${session.holidayName})` : ''}. Pick an earlier day above.`, waiting: true }
+  if (nowMs < Date.parse(session.sessionOpenUtc))
+    return { text: `The market opens at ${istClock(session.sessionOpenUtc)}. The first candle appears here by itself; an earlier day can be picked above.`, waiting: true }
+  if (nowMs < Date.parse(session.sessionCloseUtc)) return { text: "Waiting for today's first candle. It appears here by itself.", waiting: true }
+  return { text: 'No candles were recorded today.', waiting: false }
 }
 
 export interface StrikePick {

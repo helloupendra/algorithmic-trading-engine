@@ -8,11 +8,12 @@
 
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { useLiveRunHistory, useOptionChainView, useOptionFlow, useStrategyLive } from '../../../lib/queries'
+import { useLiveRunHistory, useMarketSession, useOptionChainView, useOptionFlow, useStrategyLive } from '../../../lib/queries'
 import { strategyName } from '../../../lib/strategyNames'
 import {
   FLOW_PANES,
   FLOW_TIMEFRAMES,
+  flowEmpty,
   istClock,
   lakh,
   shortVolume,
@@ -59,6 +60,8 @@ export function FlowChartPage() {
   const flow = useOptionFlow(UNDERLYING, day, tf)
   const session = flow.data && flow.data.sessionDate === shownDay && flow.data.timeframe === tf ? flow.data : undefined
   const candles = useMemo(() => session?.candles ?? [], [session])
+  const market = useMarketSession()
+  const empty = session && candles.length === 0 ? flowEmpty(day, market.data, Date.now()) : null
 
   // The run whose legs are marked: the day's Opener by default.
   const runs = useLiveRunHistory({ fromDate: shownDay, toDate: shownDay, underlying: UNDERLYING, take: 50 })
@@ -206,7 +209,7 @@ export function FlowChartPage() {
       </div>
 
       {flow.isError && <p className="flow__note">Could not load the data: {(flow.error as Error)?.message ?? 'error'}</p>}
-      {session?.reason && <p className="flow__note">{session.reason}</p>}
+      {session?.reason && !empty?.waiting && <p className="flow__note">{session.reason}</p>}
 
       <div className="flow__main">
         <div className="flow__chart" tabIndex={0} onKeyDown={onKey} aria-label="NIFTY candle chart. Arrow keys move the pinned candle, Escape unpins.">
@@ -227,7 +230,7 @@ export function FlowChartPage() {
             ) : null,
           )}
           {flow.isPending && <div className="flow__empty">Loading…</div>}
-          {session && candles.length === 0 && <div className="flow__empty">No candles were recorded on this day.</div>}
+          {empty && <div className="flow__empty">{empty.text}</div>}
         </div>
         <FlowPanel
           candle={candle}

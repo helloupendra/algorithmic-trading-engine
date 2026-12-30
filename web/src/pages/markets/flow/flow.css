@@ -22,7 +22,7 @@
 .flow__chart { position: relative; height: min(80vh, 860px); min-height: 520px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; outline: none; }
 .flow__chart:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .flow__canvas { position: absolute; inset: 0; }
-.flow__empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); pointer-events: none; }
+.flow__empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 0 16px; text-align: center; color: var(--text-3); pointer-events: none; }
 
 .flow__legend { position: absolute; left: 10px; pointer-events: none; font-size: 12px; line-height: 18px; z-index: 2; max-width: calc(100% - 100px); }
 .flow__legend-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: fit-content; max-width: 100%; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--bg) 72%, transparent); }

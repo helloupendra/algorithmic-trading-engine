@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { candleIndexAt, istClock, lakh, nearDelta, pickStrikes, rupees, shortVolume, sideOf, strongSide, tradesOf, type FlowCandle } from './optionFlow'
+import { candleIndexAt, flowEmpty, istClock, lakh, nearDelta, pickStrikes, rupees, shortVolume, sideOf, strongSide, tradesOf, type FlowCandle } from './optionFlow'
 import type { LivePosition, OptionChain, OptionChainLeg } from './types'
 
 const candle = (over: Partial<FlowCandle> = {}): FlowCandle => ({
@@ -162,6 +162,30 @@ describe('the trades', () => {
     const out = tradesOf([position({ id: 2, openedUtc: '2026-12-11T06:00:00Z', exitPrice: null, closedUtc: null }), position({})])
     expect(out.map((t) => t.key)).toEqual(['1', '2'])
     expect(out[1].pnl).toBeNull()
+  })
+})
+
+describe('an empty chart', () => {
+  const session = { isTradingDay: true, holidayName: null, sessionOpenUtc: '2026-12-31T03:45:00Z', sessionCloseUtc: '2026-12-31T10:00:00Z' }
+  const at = (iso: string) => Date.parse(iso)
+  it('says when the market opens, not that nothing was recorded', () => {
+    expect(flowEmpty(null, session, at('2026-12-31T02:00:00Z'))).toEqual({
+      text: 'The market opens at 09:15. The first candle appears here by itself; an earlier day can be picked above.',
+      waiting: true,
+    })
+  })
+  it('waits for the first candle after the open, and stops waiting at the close', () => {
+    expect(flowEmpty(null, session, at('2026-12-31T03:45:30Z')).text).toBe("Waiting for today's first candle. It appears here by itself.")
+    expect(flowEmpty(null, session, at('2026-12-31T10:00:00Z'))).toEqual({ text: 'No candles were recorded today.', waiting: false })
+  })
+  it('names the holiday', () => {
+    expect(flowEmpty(null, { ...session, isTradingDay: false, holidayName: 'Republic Day' }, at('2026-12-31T05:00:00Z')).text).toBe(
+      'The market is closed today (Republic Day). Pick an earlier day above.',
+    )
+  })
+  it('keeps to the plain fact for an earlier day, and claims nothing while the session is unknown', () => {
+    expect(flowEmpty('2026-12-25', session, at('2026-12-31T02:00:00Z'))).toEqual({ text: 'No candles were recorded on this day.', waiting: false })
+    expect(flowEmpty(null, undefined, 0)).toEqual({ text: 'No candles yet today.', waiting: true })
   })
 })
 
