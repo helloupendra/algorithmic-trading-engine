@@ -407,7 +407,7 @@ class SparkStrategy(BaseStrategy):
             strategy_name=self.name,
             signal_type="OPEN_GROUP",
             timestamp_utc=inp.timestamp_utc,
-            reason=(f"Spark: {how} broke {'above' if buy else 'below'} {beyond}; "
+            reason=(f"{self.name}: {how} broke {'above' if buy else 'below'} {beyond}; "
                     f"buying the {'call' if buy else 'put'}, stop at {name} {_pts(stop)}"),
             legs=[{"symbol": contract.symbol, "side": "BUY", "quantity": self.lots}],
             metadata={"group_id": group_id, "direction": side, "spark": context},
@@ -420,7 +420,7 @@ class SparkStrategy(BaseStrategy):
         rng = state["range"]
         width = rng["width"] if rng else 0.0
         if hhmm >= self.square_off:
-            return self._close(state, inp, f"Spark: {self.square_off} square-off")
+            return self._close(state, inp, f"{self.name}: {self.square_off} square-off")
         held = position.setdefault("stop_at", {})
         forming = _candle_of(hhmm)
         if spot is not None and forming + "+" > position["seen"]:
@@ -441,7 +441,7 @@ class SparkStrategy(BaseStrategy):
             stop = position["stop"] if was is None else was
             if (buy and lo < stop) or (not buy and hi > stop):
                 kind = "trailing stop" if self.stop_kind == "trail" and stop != other_side else "range's other side"
-                return self._close(state, inp, f"Spark: {what} crossed the stop {_pts(stop)} (the {kind})")
+                return self._close(state, inp, f"{self.name}: {what} crossed the stop {_pts(stop)} (the {kind})")
             position["best"] = max(position["best"], hi) if buy else min(position["best"], lo)
             if self.stop_kind == "trail" and width > 0:
                 trail = position["best"] - width if buy else position["best"] + width

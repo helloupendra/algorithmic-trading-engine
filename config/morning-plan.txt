@@ -72,6 +72,17 @@
 # is unchanged. Its run reads ADR10 from the warm-up and writes the day's
 # decision in its log; without the history it does not trade that day. The
 # first version is max_prev_range=0 entry_offset_adr=0 stop=range.
+#
+# 2026-12-30, on the owner's word ("naye set ko paper trading par laga do"): from
+# 31 Dec SparkHold runs on NIFTY beside Spark, 1 lot, no leg target, on paper: 7
+# runs. It is Spark with four settings changed: it enters on the break itself (no
+# 0.15 x ADR10 beyond it), its stop stays at the range's other side, it buys one
+# strike in the money, and it takes no entry after 12:30. After charges, 1 lot, it
+# made +Rs 27,021 over Apr - Aug 2026 (the months it was chosen on), where Spark
+# lost Rs 6,363; but it lost more than Spark in June and August, and its deepest
+# fall since 2020 is Rs 35,502 against Rs 19,580. It is here to be compared with
+# Spark day by day, not as a proven edge. Spark's line is unchanged (2 lots:
+# halve its rupees to compare).
 
 accounts: admin
 
@@ -81,6 +92,7 @@ TrendRiderV2BE           NIFTY                   2  -   day_filters=off
 TrendRiderV2OB           NIFTY                   2  -   day_filters=off
 GhostTangentCrossingsV2  NIFTY                   2  50  timeframe=60m
 Spark                    NIFTY                   2  -
+SparkHold                NIFTY                   1  -
 
 #
 # 2026-11-25 evening, on the owner's word: from 26 Nov the four TrendRider runs
