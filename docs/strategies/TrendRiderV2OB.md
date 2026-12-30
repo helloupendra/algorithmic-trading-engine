@@ -61,6 +61,9 @@ The signal's `metadata.trend_rider` adds:
 Its `index_exits.stop_adr` is the order block's own distance × ADR, so the run page draws the stop where it is.
 The entry reason starts "Trend Rider V2 OB:".
 
+A run started after the break does not enter it: it logs the old signal, sends one alert and waits for a new
+break, as [TrendRider](TrendRider.md#entry) does.
+
 ## Position management
 
 As V2 BE: one group at a time, synced with the run's open groups. The position also remembers its order-block stop

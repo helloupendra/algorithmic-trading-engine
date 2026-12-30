@@ -859,6 +859,54 @@ public class StrategyController : ControllerBase
         return Ok(new { runId, acknowledged = true });
     }
 
+    /// <summary>
+    /// A run started late reports a signal that came before its start. It takes no
+    /// entry on it (the owner's rule, 31 Dec 2026): the run's log and an alert say so.
+    /// </summary>
+    /// <remarks>Only the runner reports this, as the Service account, once per signal.</remarks>
+    [Authorize(Roles = LiveDataController.Writers)]
+    [HttpPost("runs/{runId:long}/missed-entry")]
+    public async Task<IActionResult> ReportMissedEntry(
+        long runId,
+        [FromBody] RunnerMissedEntryRequest? request,
+        CancellationToken cancellationToken)
+    {
+        string words = (request?.Message ?? string.Empty).Trim();
+        if (words.Length == 0)
+            return BadRequest(new { message = "message is required." });
+        if (words.Length > MissedEntryMaxLength)
+            words = words[..MissedEntryMaxLength];
+
+        var run = await _dbContext.SimulationRuns.AsNoTracking()
+            .Where(x => x.Id == runId && x.Mode == LivePaperMode)
+            .Select(x => new { x.Status, x.StrategyName, x.Symbol, x.UserId, x.ParametersJson })
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (run is null)
+            return NotFound(new { message = $"Strategy run {runId} not found." });
+
+        if (!StrategyRunControl.IsOpenStatus(run.Status))
+            return NotFound(new { message = $"Strategy run {runId} is not running (status {run.Status})." });
+
+        string? owner = await _dbContext.AppUsers.AsNoTracking()
+            .Where(u => u.Id == run.UserId)
+            .Select(u => u.UserName)
+            .FirstOrDefaultAsync(cancellationToken);
+        string tag = string.IsNullOrWhiteSpace(owner) ? string.Empty : $"[{owner}] ";
+        string underlying = LiveRunHistoryBuilder.DeriveUnderlying(
+            _registry.Get(runId), exit: null, LiveRunParameters.Parse(run.ParametersJson), run.Symbol);
+
+        await _notifier.NotifyAsync(NotificationCategory.StrategyRun, NotificationSeverity.Warning,
+            $"{tag}Old signal, no entry — {run.StrategyName} on {underlying}", $"Run #{runId}: {words}",
+            underlying: underlying, symbol: run.Symbol, simulationRunId: runId, cancellationToken: cancellationToken);
+
+        HttpContext.Describe($"Reported an old signal it did not enter on run #{runId}.", "run", runId.ToString());
+        return Ok(new { runId, acknowledged = true });
+    }
+
+    /// <summary>The longest message a runner's old-signal report keeps.</summary>
+    private const int MissedEntryMaxLength = 500;
+
     // ------------------------------------------------------------------
     // Run history (per user)
     // ------------------------------------------------------------------

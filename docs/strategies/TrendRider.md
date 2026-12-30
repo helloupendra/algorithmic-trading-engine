@@ -105,6 +105,17 @@ is yesterday's range, $R_d$ today's range so far, and $C_y$ yesterday's close.
    $g = 100\,(O_d - C_y)/C_y$ for a call and its negative for a put
    (`gap_against`).
 
+**A late start (31 Dec 2026).** A run started after the open does not enter a
+break whose signal came before its start. The signal's time is the close of the
+first candle, in the unbroken run of closes beyond the level, that met every
+rule above. When that is at or before the start, nothing is bought: the run
+writes `OLD SIGNAL, NO ENTRY` in its log and sends one alert (`MISSED_ENTRY`,
+counted as `signal_before_start`). It enters on a new break only: a close back
+inside the level and out again, or the other side. A runner that comes back
+after a crash keeps its first start. Until 31 Dec such a run bought the first
+candle it read, however old the break was. A backtest has no late start, so its
+results are unchanged.
+
 **The contract.** The run's call (or put) `itm_steps` strikes in the money:
 with NIFTY at 22,790 and 50-point strikes, ATM is 22,800, so the call is
 22,750 and the put 22,850. It must exist, be of the right

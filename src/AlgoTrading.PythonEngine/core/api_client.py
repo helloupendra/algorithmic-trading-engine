@@ -570,6 +570,20 @@ class PlatformApiClient:
         resp.raise_for_status()
         return _json_or_none(resp)
 
+    def report_missed_entry(self, run_id: int, message: str) -> Any:
+        """
+        POST /api/Strategy/runs/{runId}/missed-entry {message}: a signal came before the run was started and is not
+        entered. The API puts it on the Alerts page and sends it to Telegram.
+        """
+        resp = self.http.post(
+            f"{self.base_url}/api/Strategy/runs/{run_id}/missed-entry",
+            json={"message": str(message)},
+            verify=self.verify_ssl,
+            timeout=15,
+        )
+        resp.raise_for_status()
+        return _json_or_none(resp)
+
     def post_option_chain_snapshots(self, rows: list[dict[str, Any]]) -> Any:
         """
         POST /api/OptionChain/snapshots: one row per strike, per poll.

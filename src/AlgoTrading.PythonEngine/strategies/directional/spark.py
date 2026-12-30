@@ -32,8 +32,8 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
-from strategies.base_strategy import (BarFrame, BaseStrategy, ContractRequirement, DataRequirement, StrategyInput,
-                                      StrategySignal)
+from strategies.base_strategy import (MISSED_ENTRY, BarFrame, BaseStrategy, ContractRequirement, DataRequirement,
+                                      StrategyInput, StrategySignal)
 
 IST = timezone(timedelta(hours=5, minutes=30))
 BAR_MINUTES = 5
@@ -383,7 +383,15 @@ class SparkStrategy(BaseStrategy):
             if gone:
                 state["traded"] = True
                 self._skip(state, "started_after_the_break")
-                return []
+                return [StrategySignal(
+                    strategy_name=self.name,
+                    signal_type=MISSED_ENTRY,
+                    timestamp_utc=inp.timestamp_utc,
+                    reason=(f"{inp.underlying or 'NIFTY'} crossed the range ({_pts(down)} to {_pts(up)}) in the {gone[0]} "
+                            f"candle, before this run was started. No trade is taken on an old break; the run waits for "
+                            f"the next trading day."),
+                    metadata={"signal_time": gone[0], "level_up": up, "level_down": down},
+                )]
         side, how, mark = None, None, _candle_of(hhmm) + "+"
         beyond = state.get("beyond")
         if spot is not None:

@@ -199,7 +199,9 @@ class SparkLiveTest(unittest.TestCase):
         state = s.initialize_state()
         bars = [frame(*row) for row in OPENING] + [frame("09:30", 20020, 20030, 20000, 20010),
                                                    frame("09:35", 20010, 20070, 20000, 20060)]
-        self.assertEqual(self.call(s, state, at("09:52"), 20100, bars), [])
+        old = self.call(s, state, at("09:52"), 20100, bars)
+        self.assertEqual([(x.signal_type, x.legs) for x in old], [("MISSED_ENTRY", [])])     # an alert, not an order
+        self.assertIn("in the 09:35 candle, before this run was started", old[0].reason)
         self.assertEqual(state["skipped"], {"started_after_the_break": 1})
         self.assertEqual(self.call(s, state, at("09:53"), 20120, bars), [])
 

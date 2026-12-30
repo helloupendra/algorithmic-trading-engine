@@ -51,6 +51,9 @@ fall, which was the rule chosen before the replay.
 With `levels: "opening_range"` the entry is TrendRider's own (a break of the first `or_minutes`), and
 V2 adds only the two exits.
 
+A run started after the break does not enter it: it logs the old signal, sends one alert and waits for a new
+break, as [TrendRider](TrendRider.md#entry) does.
+
 The signal's `metadata.trend_rider` carries the levels, the ADR, the entry spot and the exit settings,
 and its group id starts `TR2_`.
 

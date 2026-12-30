@@ -89,6 +89,9 @@ re-entry only on a new day extreme and `max_entries` apply as in V2.
   `equity_long_only`; the share is never sold short. An index or an MCX run has no share to buy, and
   `instrument_kind: equity` there is refused when the strategy is built, with that reason.
 
+A run started after the break does not enter it: it logs the old signal, sends one alert and waits for a new
+break, as [TrendRider](TrendRider.md#entry) does.
+
 The signal's `metadata.trend_rider` carries V2's levels, the ADR, the entry spot and the exit settings (with
 `breakeven_adr`), plus `market` and `instrument_kind`. Its reason starts "Trend Rider V2 BE:".
 

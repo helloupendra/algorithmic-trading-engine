@@ -62,6 +62,7 @@ from typing import Callable, List, Dict, Any, Optional, Tuple
 
 from messaging.redis_subscriber import build_subscriber_from_env
 from strategies.base_strategy import (
+    MISSED_ENTRY,
     StrategyInput,
     StrategySignal,
     ContractRequirement,
@@ -320,6 +321,27 @@ def print_signals(signals: List[StrategySignal]) -> None:
             "metadata": sig.metadata,
         }, indent=2, default=str))
     print("=========================================\n")
+
+
+def mark_live_since(state: Any, recap_run: bool) -> None:
+    """
+    When this run stopped reading history and went live, into its state (saved with it, so a runner that comes back
+    after a crash keeps the first start). A strategy enters no signal that came before it. A recap run's clock is the
+    replayed day's, so it gets none.
+    """
+    if isinstance(state, dict) and not recap_run:
+        state["live_since"] = datetime.now(timezone.utc).isoformat()
+
+
+def tell_missed_entry(api: PlatformApiClient, run_id: Optional[int], underlying: str, sig: StrategySignal) -> None:
+    """An old signal that is not entered: one line in the log, and the API's alert. Never fatal."""
+    print(f"[{underlying}] OLD SIGNAL, NO ENTRY: {sig.reason}", flush=True)
+    if run_id is None:
+        return
+    try:
+        api.report_missed_entry(run_id, sig.reason)
+    except Exception as ex:
+        print(f"[{underlying}] WARN: could not send the old-signal alert: {ex}", flush=True)
 
 
 def print_strategy_state(state: dict):
@@ -1044,11 +1066,14 @@ if __name__ == "__main__":
                         
         if not recovered_state:
             print(f"[{args.underlying}] Warmup complete. State initialized.")
+            mark_live_since(state, recap is not None)
             # Saved here, once, so a state recovered after a restart is always
             # one that had its warm-up.
             save_state()
     except Exception as ex:
         print(f"[{args.underlying}] WARN: Warmup failed: {ex}")
+        if not recovered_state:
+            mark_live_since(state, recap is not None)
 
     print(f"[{args.underlying}] Listening for live ticks on Redis Stream...")
     # Only the spot drives the loop, so only the spot is decoded: every other
@@ -1271,6 +1296,10 @@ if __name__ == "__main__":
                 print(f"ERROR during paper conversion: {ex}")
                 import traceback
                 traceback.print_exc()
+
+        if sig.signal_type == MISSED_ENTRY:
+            tell_missed_entry(api, run_id, args.underlying, sig)
+            return None
 
         if sig.signal_type not in {"OPEN_GROUP", "CLOSE_GROUP"}:
             return None

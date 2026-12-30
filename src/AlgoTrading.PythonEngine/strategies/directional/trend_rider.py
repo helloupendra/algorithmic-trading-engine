@@ -34,8 +34,8 @@ from datetime import datetime, timedelta, timezone
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Tuple
 
-from strategies.base_strategy import (BarFrame, BaseStrategy, ContractRequirement, DataRequirement, StrategyInput,
-                                      StrategySignal)
+from strategies.base_strategy import (MISSED_ENTRY, BarFrame, BaseStrategy, ContractRequirement, DataRequirement,
+                                      StrategyInput, StrategySignal)
 from strategies.index_exits import IndexExitRules
 
 IST = timezone(timedelta(hours=5, minutes=30))
@@ -335,6 +335,50 @@ class TrendRiderStrategy(BaseStrategy):
             state["position"] = None
             state["busy_until"] = (at + timedelta(minutes=self.bar_minutes)).strftime("%H:%M")
 
+    def _signal_before_start(self, state: Dict[str, Any], buy: bool, day: List[BarFrame], first: int, level: float,
+                             prev_range: float, adr: float, gap: float) -> Optional[datetime]:
+        """
+        When this break gave its signal, if that was before the run was started; None when it is this run's to take.
+
+        A run started late reads the morning in its warm-up, where nothing is entered, so the first candle it judges
+        may be the tenth beyond the level. The signal belongs to the first candle of that unbroken run of closes that
+        met every entry rule. The runner writes the start (`live_since`) for a live run only; a backtest has none.
+        """
+        since = _ist(state.get("live_since"))
+        if since is None or state["count"]:
+            return None
+        day_open, came = day[0].open, None
+        for i in range(len(day) - 1, first - 1, -1):
+            b, start = day[i], _ist(day[i].timestamp_utc)
+            beyond = (b.close > level and b.close > day_open) if buy else (b.close < level and b.close < day_open)
+            if not beyond or start is None or start.strftime("%H:%M") < self.first_entry:
+                break
+            if self.day_filters:
+                range_then = (max(x.high for x in day[:i + 1]) - min(x.low for x in day[:i + 1])) / adr
+                if self._day_rule(prev_range, range_then, gap) is not None:
+                    break                       # the day's range only grows: no earlier candle met it either
+            came = start + timedelta(minutes=self.bar_minutes)
+        return came if came is not None and came <= since else None
+
+    def _missed(self, state: Dict[str, Any], inp: StrategyInput, buy: bool, came: datetime, level: float,
+                level_name: str) -> List[StrategySignal]:
+        """The old signal, said once: no entry, no position. A close back inside the level and out again is a new one."""
+        key = f"{came:%Y-%m-%d %H:%M} {'BUY' if buy else 'SELL'}"
+        if state.get("missed") == key:
+            return []
+        state["missed"] = key
+        self._skip(state, "signal_before_start")
+        name, since = inp.underlying or "The index", _ist(state["live_since"])
+        return [StrategySignal(
+            strategy_name=self.name,
+            signal_type=MISSED_ENTRY,
+            timestamp_utc=inp.timestamp_utc,
+            reason=(f"{name} closed {'above' if buy else 'below'} {level_name} ({level:g}) at {came:%H:%M}, before this "
+                    f"run was started at {since:%H:%M}. No {'call' if buy else 'put'} is bought on an old signal; the run "
+                    f"waits for a new break."),
+            metadata={"direction": "BUY" if buy else "SELL", "signal_time": f"{came:%H:%M}", "level": level},
+        )]
+
     def _enter(self, state: Dict[str, Any], inp: StrategyInput, at: datetime, bar: BarFrame,
                day: List[BarFrame], day_open: float) -> List[StrategySignal]:
         hhmm = at.strftime("%H:%M")
@@ -368,6 +412,10 @@ class TrendRiderStrategy(BaseStrategy):
         go, ruled_out = self._day_rules(state, prev_range, (day_hi - day_lo) / adr, gap)
         if not go:
             return []
+        level = or_hi if buy else or_lo
+        came = self._signal_before_start(state, buy, day, self.or_bars, level, prev_range, adr, gap)
+        if came is not None:
+            return self._missed(state, inp, buy, came, level, "the opening range")
 
         contract = (inp.contracts or {}).get("buy_ce" if buy else "buy_pe")
         if (contract is None or not contract.symbol or contract.option_type.upper() != ("CE" if buy else "PE")

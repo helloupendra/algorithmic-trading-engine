@@ -133,6 +133,29 @@ public class FeedStallAlertTests
         Assert.Equal(underlyings.OrderBy(u => u), notifier.Sent.Where(t => t.StartsWith("Feed stalled")).Select(t => t.Split(" on ")[1]).OrderBy(u => u));
     }
 
+    [Fact]
+    public async Task A_signal_older_than_its_run_is_one_alert_naming_the_run_and_nothing_for_a_stopped_one()
+    {
+        var notifier = new Recorder();
+        await using var db = new TradingDbContext(new DbContextOptionsBuilder<TradingDbContext>()
+            .UseInMemoryDatabase($"missed-entry-{Guid.NewGuid():N}").Options);
+        db.SimulationRuns.Add(new SimulationRun { Id = 1, UserId = 1, Mode = "LivePaper", Status = "Running", StrategyName = "TrendRiderV2BE", Symbol = "NIFTY" });
+        db.SimulationRuns.Add(new SimulationRun { Id = 2, UserId = 1, Mode = "LivePaper", Status = "Stopped", StrategyName = "TrendRiderV2BE", Symbol = "NIFTY" });
+        await db.SaveChangesAsync();
+        var controller = Controller(db, notifier);
+
+        Task<IActionResult> Report(long id, string? words) =>
+            controller.ReportMissedEntry(id, new RunnerMissedEntryRequest { Message = words }, CancellationToken.None);
+
+        Assert.IsType<BadRequestObjectResult>(await Report(1, "  "));
+        Assert.IsType<NotFoundObjectResult>(await Report(2, "NIFTY closed above yesterday's high at 09:50."));
+        Assert.IsType<NotFoundObjectResult>(await Report(3, "NIFTY closed above yesterday's high at 09:50."));
+        Assert.Empty(notifier.Sent);
+
+        Assert.IsType<OkObjectResult>(await Report(1, "NIFTY closed above yesterday's high at 09:50."));
+        Assert.Equal(new[] { "Old signal, no entry — TrendRiderV2BE on NIFTY" }, notifier.Sent);
+    }
+
     private static StrategyController Controller(TradingDbContext db, ISystemNotifier notifier)
     {
         // Only what ReportFeedHealth touches: the runs, the log registry and the notifier.

@@ -171,6 +171,10 @@ class TrendRiderV2Strategy(TrendRiderStrategy):
         go, ruled_out = self._day_rules(state, prev_range, (day_hi - day_lo) / adr, gap)
         if not go:
             return []
+        level = lvl_hi if buy else lvl_lo
+        came = self._signal_before_start(state, buy, day, 0, level, prev_range, adr, gap)
+        if came is not None:
+            return self._missed(state, inp, buy, came, level, "yesterday's high" if buy else "yesterday's low")
         contract = (inp.contracts or {}).get("buy_ce" if buy else "buy_pe")
         if (contract is None or not contract.symbol or contract.option_type.upper() != ("CE" if buy else "PE")
                 or str(contract.expiry_date)[:10] < at.date().isoformat()):

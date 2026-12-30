@@ -137,6 +137,11 @@ class StrategyInput:
     recap_date: Optional[str] = None
 
 
+#: A signal that came before the run was started: no order, only a line in the run's log and an alert. Entering on
+#: it late would buy a move that has already happened (owner's rule, 31 Dec 2026).
+MISSED_ENTRY = "MISSED_ENTRY"
+
+
 @dataclass
 class StrategySignal:
     """
@@ -144,7 +149,7 @@ class StrategySignal:
     These signals are consumed by the runner or platform to place actual paper/live orders.
     """
     strategy_name: str
-    signal_type: str  # E.g., 'ENTRY', 'EXIT', 'ATM_SHIFT'
+    signal_type: str  # E.g., 'ENTRY', 'EXIT', 'ATM_SHIFT'; MISSED_ENTRY places nothing (see below)
     timestamp_utc: str
     reason: str  # Human-readable explanation of why the signal fired.
 

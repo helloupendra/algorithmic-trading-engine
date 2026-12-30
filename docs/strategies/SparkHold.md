@@ -56,7 +56,8 @@ As [Spark](Spark.md#timeframe), except that the window for an entry is **09:30 t
 4. **The contract** is one strike in the money, the nearest expiry.
 5. **One trade a day** by default, and none after 12:30. `max_trades` allows more.
 
-A run started after the day's first break does not trade that day, as with Spark.
+A run started after the day's first break does not trade that day, as with Spark. It logs the old break and sends
+one alert.
 
 ### More than one trade a day
 

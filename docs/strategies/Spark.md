@@ -113,7 +113,8 @@ every closed 5-minute candle.
      of `max_trades`.
    - The research above is for one trade a day.
 6. **A late start.** A live run whose first look comes after a closed candle has already crossed $U$ or $D$ does
-   not trade that day. That break was the day's first, and it has gone. It is counted as `started_after_the_break`.
+   not trade that day. That break was the day's first, and it has gone. It is counted as `started_after_the_break`,
+   written in the run's log as `OLD SIGNAL, NO ENTRY`, and sent as one alert.
 7. **The candle filter** (`day_filter`, off by default):
    - `0920`: the 09:20 candle closed outside the 09:15 candle.
    - `0925`: the 09:25 candle closed outside the 09:20 candle.
