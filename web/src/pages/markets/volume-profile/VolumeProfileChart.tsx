@@ -47,6 +47,9 @@ export type VpMode = 'day' | 'all'
 const AXIS_W = 76
 const TIME_H = 24
 const TAG_H = 16
+/** On a wide chart the legend's three lines have this strip to themselves; a narrow one has no height to spare. */
+const LEGEND_H = 64
+const LEGEND_FROM_W = 900
 
 interface Layout {
   w: number
@@ -56,13 +59,15 @@ interface Layout {
   volH: number
   volTop: number
   mainH: number
+  /** Where the highest price is drawn: below the legend. */
+  top: number
 }
 
 function layoutOf(w: number, h: number): Layout {
   const plotW = Math.max(0, w - AXIS_W)
   const bodyH = Math.max(0, h - TIME_H)
   const volH = Math.max(60, Math.round(bodyH * 0.2))
-  return { w, h, plotW, bodyH, volH, volTop: bodyH - volH, mainH: bodyH - volH - 1 }
+  return { w, h, plotW, bodyH, volH, volTop: bodyH - volH, mainH: bodyH - volH - 1, top: w >= LEGEND_FROM_W ? LEGEND_H : 6 }
 }
 
 interface Slot {
@@ -127,8 +132,8 @@ function scaleOf(L: Layout, V: View, near: number[], zones: VolumeZones | null):
   const pad = (hi - lo) * 0.06 || 10
   lo -= pad
   hi += pad
-  const span = Math.max(1, L.mainH - 12)
-  return { lo, hi, of: (p) => 6 + ((hi - p) / (hi - lo)) * span, inv: (y) => hi - ((y - 6) / span) * (hi - lo) }
+  const span = Math.max(1, L.mainH - L.top - 6)
+  return { lo, hi, of: (p) => L.top + ((hi - p) / (hi - lo)) * span, inv: (y) => hi - ((y - L.top) / span) * (hi - lo) }
 }
 
 function niceStep(raw: number): number {
@@ -232,7 +237,7 @@ function paint(ctx: CanvasRenderingContext2D, dpr: number, pic: Picture, C: Colo
   // Grid.
   const step = niceStep((Y.hi - Y.lo) / Math.max(3, L.mainH / 56))
   const ticks: number[] = []
-  for (let p = Math.ceil(Y.lo / step) * step; p <= Y.hi; p += step) ticks.push(p)
+  for (let p = Math.ceil(Y.lo / step) * step; p <= Y.inv(0); p += step) ticks.push(p)
   ctx.strokeStyle = C.grid
   for (const p of ticks) {
     const y = Math.round(Y.of(p)) + 0.5
@@ -693,50 +698,54 @@ export function VolumeProfileChart({
               {price2(change)}
             </i>
           </div>
-          {p && (
-            <div className="vp__legend-row">
-              <span className="vp__sw vp__sw--poc" />
-              POC <i>{price0(p.pocPrice)}</i>
-              <span className="vp__sw vp__sw--va" />
-              Value area{' '}
-              <i>
-                {price0(p.val)}–{price0(p.vah)}
-              </i>{' '}
-              <span className="muted">(70% of volume)</span>
-              {prev && (
-                <>
-                  <span className="vp__sw vp__sw--prev" />
-                  <span className="muted">Previous day</span>
-                </>
-              )}
-            </div>
-          )}
-          <div className="vp__legend-row muted">
-            <span className="vp__box vp__box--va" />
-            value-area row
-            <span className="vp__box vp__box--out" />
-            outside row
-            <span className="vp__box vp__box--poc" />
-            most volume (POC)
-          </div>
-          {sweepsBy.some((w) => w) && (
+          <div className="vp__legend-line">
+            {p && (
+              <div className="vp__legend-row">
+                <span className="vp__sw vp__sw--poc" />
+                POC <i>{price0(p.pocPrice)}</i>
+                <span className="vp__sw vp__sw--va" />
+                Value area{' '}
+                <i>
+                  {price0(p.val)}–{price0(p.vah)}
+                </i>{' '}
+                <span className="muted">(70% of volume)</span>
+                {prev && (
+                  <>
+                    <span className="vp__sw vp__sw--prev" />
+                    <span className="muted">Previous day</span>
+                  </>
+                )}
+              </div>
+            )}
             <div className="vp__legend-row muted">
-              <span className="vp__diamond" />
-              sweep: went past the previous day&apos;s high (PDH), low (PDL), VAH (pVAH) or VAL (pVAL) and closed back
+              <span className="vp__box vp__box--va" />
+              value-area row
+              <span className="vp__box vp__box--out" />
+              outside row
+              <span className="vp__box vp__box--poc" />
+              most volume (POC)
             </div>
-          )}
-          {atPrice && p && (
-            <div className="vp__legend-row">
-              <span className="muted">
-                At {price0(atPrice.lo)}–{price0(atPrice.hi)}:
-              </span>{' '}
-              <i>{volumeText(atPrice.v)}</i>{' '}
-              <span className="muted">
-                volume · {((atPrice.v / p.total) * 100).toFixed(1)}% of the day ·{' '}
-                {atPrice.where === 'POC' ? <b className="vp__poc-word">POC</b> : atPrice.where}
-              </span>
-            </div>
-          )}
+          </div>
+          <div className="vp__legend-line">
+            {sweepsBy.some((w) => w) && (
+              <div className="vp__legend-row muted">
+                <span className="vp__diamond" />
+                sweep: went past the previous day&apos;s high (PDH), low (PDL), VAH (pVAH) or VAL (pVAL) and closed back
+              </div>
+            )}
+            {atPrice && p && (
+              <div className="vp__legend-row">
+                <span className="muted">
+                  At {price0(atPrice.lo)}–{price0(atPrice.hi)}:
+                </span>{' '}
+                <i>{volumeText(atPrice.v)}</i>{' '}
+                <span className="muted">
+                  volume · {((atPrice.v / p.total) * 100).toFixed(1)}% of the day ·{' '}
+                  {atPrice.where === 'POC' ? <b className="vp__poc-word">POC</b> : atPrice.where}
+                </span>
+              </div>
+            )}
+          </div>
         </div>
       )}
       {hc && (

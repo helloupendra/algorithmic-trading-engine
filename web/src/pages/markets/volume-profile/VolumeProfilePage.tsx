@@ -5,8 +5,9 @@
  * its profile, or the last six side by side; drag across a day for the
  * profile of just those minutes. Support and resistance zones (the server's, from
  * the minutes closed by the moment asked for) are bands on the chart and a table
- * under it. Live while the market is open (polled every
- * 15 s). Facts only: no rule here has been tested.
+ * under it. The chart has the page's full width, the day's figures are under
+ * it, and "Full screen" gives it the whole window. Live while the market is open
+ * (polled every 15 s). Facts only: no rule here has been tested.
  */
 
 import { useEffect, useMemo, useState, type KeyboardEvent } from 'react'
@@ -97,14 +98,28 @@ export function VolumeProfilePage() {
     return i >= 0 ? i : sessions.length - 1
   }, [picked, sessions])
 
+  const [full, setFull] = useState(false)
   const [fixed, setFixed] = useState<FixedRange | null>(null)
   const day = sessions[di]?.date
   useEffect(() => setFixed(null), [day, tf, mode])
 
+  // In full screen, Esc clears a fixed range first and leaves full screen when there is none.
+  useEffect(() => {
+    if (!full) return
+    const onEsc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (fixed) setFixed(null)
+      else setFull(false)
+    }
+    window.addEventListener('keydown', onEsc)
+    return () => window.removeEventListener('keydown', onEsc)
+  }, [full, fixed])
+
   const pick = (i: number) => set({ pick: i === sessions.length - 1 ? null : sessions[i].date })
   const onKey = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (e.key === 'Escape') setFixed(null)
-    else if (mode === 'day' && sessions.length && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+    if (e.key === 'Escape') {
+      if (!full) setFixed(null)
+    } else if (mode === 'day' && sessions.length && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
       e.preventDefault()
       pick(Math.max(0, Math.min(sessions.length - 1, di + (e.key === 'ArrowLeft' ? -1 : 1))))
     }
@@ -126,7 +141,7 @@ export function VolumeProfilePage() {
   }, [fixed, session, mode, tf, row])
 
   return (
-    <div className="page vp">
+    <div className={`page vp${full ? ' vp--full' : ''}`}>
       <div className="vp__bar">
         <div className="vp__sym">
           <b>NIFTY FUT</b>
@@ -221,6 +236,9 @@ export function VolumeProfilePage() {
             </span>
           )}
         </span>
+        <button type="button" className={`vp__toggle${full ? ' is-on' : ''}`} aria-pressed={full} title={full ? 'Esc leaves it too' : 'The chart on the whole window'} onClick={() => setFull(!full)}>
+          {full ? 'Exit full screen' : 'Full screen'}
+        </button>
       </div>
 
       {session && (
@@ -549,7 +567,7 @@ function HowTo({ asOf }: { asOf: VpSession | undefined }) {
             fact; it does not say a turn will follow.
           </dd>
           <dt>Mouse</dt>
-          <dd>Drag across the chart for a fixed-range profile (Esc clears it). After clicking the chart, the left and right arrows change the day. On a phone, tap to see a price.</dd>
+          <dd>Drag across the chart for a fixed-range profile (Esc clears it). After clicking the chart, the left and right arrows change the day. On a phone, tap to see a price. Full screen, at the top right, gives the chart the whole window.</dd>
         </dl>
       </div>
       <p className="vp__small">

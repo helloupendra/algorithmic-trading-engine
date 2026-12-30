@@ -27,8 +27,9 @@
 .vp__ohl dd { margin: 0; font-weight: 600; }
 .vp__note { margin: 0; color: var(--text-2); font-size: var(--fs-s); }
 
-.vp__main { display: grid; grid-template-columns: minmax(0, 1fr) 370px; gap: 12px; align-items: start; }
-.vp__chart { position: relative; height: min(78vh, 820px); min-height: 500px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; outline: none; }
+/* The chart has the page's width and what the sticky header leaves of the window's height; the day's figures are under it. */
+.vp__main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.vp__chart { position: relative; height: calc(100vh - 118px); min-height: 560px; max-height: 1100px; border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; outline: none; }
 .vp__chart:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
 .vp__chart-box { position: absolute; inset: 0; }
 .vp__canvas { position: absolute; inset: 0; display: block; cursor: crosshair; touch-action: pan-y; }
@@ -36,6 +37,8 @@
 
 .vp__legend { position: absolute; left: 10px; top: 6px; pointer-events: none; font-size: 12px; line-height: 18px; z-index: 2; max-width: calc(100% - 96px); }
 .vp__legend-row { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; width: fit-content; max-width: 100%; padding: 0 4px; border-radius: 3px; background: color-mix(in srgb, var(--bg) 72%, transparent); }
+/* Two notes share a line where there is room for both. */
+.vp__legend-line { display: flex; flex-wrap: wrap; }
 .vp__legend-row > span, .vp__legend-row > b { margin-right: 6px; }
 .vp__legend-row--big { font-size: 13px; }
 .vp__legend b { color: var(--text); font-weight: 600; }
@@ -43,7 +46,7 @@
 .vp__poc-word { color: var(--warn) !important; }
 .vp__vol-legend { position: absolute; left: 10px; pointer-events: none; font-size: 12px; color: var(--text-3); white-space: nowrap; z-index: 2; }
 .vp__vol-legend b { color: var(--text); font-weight: 600; margin-right: 6px; }
-.vp__hint { position: absolute; right: 86px; bottom: 30px; font-size: 11.5px; color: var(--text-3); pointer-events: none; background: color-mix(in srgb, var(--bg) 75%, transparent); padding: 1px 6px; border-radius: 4px; }
+.vp__hint { position: absolute; right: 86px; bottom: 30px; max-width: 21%; text-align: right; font-size: 11.5px; color: var(--text-3); pointer-events: none; background: color-mix(in srgb, var(--bg) 75%, transparent); padding: 1px 6px; border-radius: 4px; }
 
 .vp__sw { display: inline-block; width: 14px; height: 0; border-top: 2px solid var(--text-3); vertical-align: middle; margin: 0 5px 2px 6px; }
 .vp__sw--poc { border-top-color: var(--warn); }
@@ -73,8 +76,10 @@
 .vp__strength-bar > span { display: block; height: 100%; background: var(--text-2); }
 .vp__zones-words { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 4px; }
 .vp__zones-words h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-3); margin: 0 0 6px; font-weight: 600; }
-.vp__side { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px 16px; background: var(--surface); max-height: min(78vh, 820px); overflow-y: auto; font-size: var(--fs-s); }
+.vp__side { border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px 16px; background: var(--surface); font-size: var(--fs-s); columns: 3 320px; column-gap: 20px; }
 .vp__side h2 { font-size: 15px; margin: 0; }
+.vp__side h3 { break-after: avoid; }
+.vp__side .vp__card, .vp__side .vp__ohl, .vp__days tr { break-inside: avoid; }
 .vp__h2-sub { font-weight: 400; font-size: 13px; }
 .vp__side h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .6px; color: var(--text-3); margin: 16px 0 6px; font-weight: 600; }
 .vp__px { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; margin-top: 2px; }
@@ -104,9 +109,18 @@
 .vp__how dd { margin: 0; color: var(--text-2); }
 
 @media (max-width: 1100px) {
-  .vp__main { grid-template-columns: 1fr; }
-  .vp__side { max-height: none; }
   .vp__zones-words { grid-template-columns: 1fr; }
   .vp__chart { height: 72vh; min-height: 440px; }
   .vp__hint { display: none; }
+}
+
+/* Full screen: the controls in one strip and the chart on the rest of the window, over the console's own bars (30) and under its dialogs (50). */
+html:has(.vp--full) { overflow: hidden; }
+.vp--full { position: fixed; inset: 0; z-index: 45; padding: 10px 14px 12px; background: var(--bg0); }
+.vp--full > :not(.vp__bar, .vp__main), .vp--full .vp__side { display: none; }
+.vp--full .vp__main { flex: 1; min-height: 0; margin-top: 0; grid-template-rows: minmax(0, 1fr); }
+.vp--full .vp__chart { height: 100%; min-height: 0; max-height: none; }
+@media (max-width: 1100px) {
+  .vp--full .vp__bar { flex-wrap: nowrap; overflow-x: auto; }
+  .vp--full .vp__bar > * { flex: none; }
 }
