@@ -42,6 +42,7 @@ import { InlineError } from '../../components/ui'
 import { Chip, Money, Waiting } from '../desk/parts'
 import '../desk/desk.css'
 import './trade.css'
+import { withOwnNames } from '../../lib/strategyNames'
 
 const OVERVIEW_KEY = ['live-trading', 'overview']
 
@@ -415,10 +416,10 @@ export function LiveTradingPage() {
                         <td className="r dk-n dk-t3">{p.charges != null ? formatPrice(p.charges) : ''}</td>
                         <td>
                           {p.status !== 'Open' ? (
-                            <span className="dk-t3">{p.exitReason ?? 'Closed'}</span>
+                            <span className="dk-t3">{p.exitReason ? withOwnNames(p.exitReason) : 'Closed'}</span>
                           ) : p.exitReason != null ? (
                             <>
-                              <Chip tone="neg">Closing</Chip> <span className="dk-t3">{p.exitReason}</span>
+                              <Chip tone="neg">Closing</Chip> <span className="dk-t3">{withOwnNames(p.exitReason ?? '')}</span>
                             </>
                           ) : (
                             <Chip tone="warn">Open</Chip>

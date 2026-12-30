@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { familyName, hasOwnName, nameMatches, strategyName, strategyNameWithId, withOwnNames } from './strategyNames'
+import { familyName, hasOwnName, nameMatches, rehypeOwnNames, strategyName, strategyNameWithId, withOwnNames } from './strategyNames'
 
 describe('familyName', () => {
   it('names the TrendRider variants the trend family', () => {
@@ -55,5 +55,19 @@ describe('nameMatches', () => {
     expect(nameMatches('TrendRiderV2OB', 'snip')).toBe(true)
     expect(nameMatches('TrendRiderV2OB', 'trendrider')).toBe(true)
     expect(nameMatches('TrendRiderV2OB', 'opener')).toBe(false)
+  })
+})
+
+describe('rehypeOwnNames', () => {
+  it('renames prose, and keeps the id in code and in link targets', () => {
+    const text = (value: string) => ({ type: 'text', value })
+    const link = { type: 'element', tagName: 'a', properties: { href: 'TrendRiderV2.md' }, children: [text('TrendRiderV2')] }
+    const code = { type: 'element', tagName: 'code', children: [text('TrendRiderV2')] }
+    const tree = { type: 'root', children: [text('As TrendRiderV2BE.'), link, code] }
+    rehypeOwnNames()(tree)
+    expect(tree.children[0]).toEqual(text('As Guard.'))
+    expect(link.children[0].value).toBe('Breaker')
+    expect(link.properties.href).toBe('TrendRiderV2.md')
+    expect(code.children[0].value).toBe('TrendRiderV2')
   })
 })

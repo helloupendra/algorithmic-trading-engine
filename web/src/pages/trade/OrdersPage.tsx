@@ -48,6 +48,7 @@ import { Chip, Swatch, Waiting } from '../desk/parts'
 import { useNow, useShownDay } from '../desk/data'
 import '../desk/desk.css'
 import './trade.css'
+import { withOwnNames } from '../../lib/strategyNames'
 
 const time = (iso: string) => new Date(iso).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour12: false })
 
@@ -86,7 +87,7 @@ function Row({ o, multi, toneOf }: { o: OrderRow; multi: boolean; toneOf: (id: n
           {size ? ` · ${size}` : ''}
           {multi ? ` · ${who}` : ''}
         </span>
-        {o.reason && <span className="tr-reason">{o.reason}</span>}
+        {o.reason && <span className="tr-reason">{withOwnNames(o.reason)}</span>}
       </td>
       <td>{side ? <Chip tone={side === 'BUY' ? 'pos' : 'neg'}>{side}</Chip> : <span className="dk-t3">—</span>}</td>
       <td className="r dk-n tr-hide-s" title={units}>

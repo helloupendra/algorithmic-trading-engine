@@ -48,7 +48,7 @@ import { BacktestDialog } from './BacktestDialog'
 import { DailyPnlChart, EquityCurveChart } from './charts'
 import { MaxDrawdownLine, MonthlyPnlPanel } from './results'
 import { BacktestStatusBadge, formatDayRange, isActiveStatus, runSpecLabel } from './shared'
-import { hasOwnName, strategyName } from '../../lib/strategyNames'
+import { hasOwnName, strategyName, withOwnNames } from '../../lib/strategyNames'
 
 /* ---------------------------------------------------------- positions table */
 
@@ -99,8 +99,8 @@ function PositionsTable({ positions, runActive }: { positions: BacktestPosition[
                 <td className="r mono">{p.exitPrice != null ? formatPrice(p.exitPrice) : <span className="muted">—</span>}</td>
                 <PositionValueCell values={values} open={open} />
                 <PositionPnlCell pnl={p.pnl} values={values} />
-                <td className="muted" style={{ whiteSpace: 'normal', minWidth: 160 }} title={p.exitReason ?? undefined}>
-                  {p.exitReason ?? (open ? '' : '—')}
+                <td className="muted" style={{ whiteSpace: 'normal', minWidth: 160 }} title={p.exitReason ? withOwnNames(p.exitReason) : undefined}>
+                  {p.exitReason ? withOwnNames(p.exitReason) : open ? '' : '—'}
                 </td>
                 <td>{open ? <Badge tone="accent">Open</Badge> : <Badge>Closed</Badge>}</td>
                 <td className="muted">{formatDateTime(p.openedUtc)}</td>

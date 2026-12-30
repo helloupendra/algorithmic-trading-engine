@@ -23,7 +23,7 @@ import { istDay } from '../../lib/desk'
 import { formatDateTime, formatInr, formatInrWhole, formatNumber } from '../../lib/format'
 import { shortWhen } from '../../lib/liveReady'
 import { onDay, riskLogRows } from '../../lib/riskLog'
-import { strategyName } from '../../lib/strategyNames'
+import { strategyName, withOwnNames } from '../../lib/strategyNames'
 import { PaperMark } from '../../components/PaperMark'
 import { Badge, EmptyState, InlineError, Panel, QueryBoundary, StatTile } from '../../components/ui'
 import './risk.css'
@@ -413,7 +413,7 @@ function RiskEventsPanel() {
                       )}
                     </td>
                     <td>{ev.actorName ?? <span className="muted">system</span>}</td>
-                    <td className="muted">{ev.reason}</td>
+                    <td className="muted">{withOwnNames(ev.reason ?? '')}</td>
                   </tr>
                 ))}
               </tbody>

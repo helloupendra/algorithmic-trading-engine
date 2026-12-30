@@ -30,6 +30,23 @@ export function withOwnNames(text: string): string {
   return text.replace(/\w+/g, (word) => (hasOwnName(word) ? NAMES[word] : word))
 }
 
+interface HastNode {
+  type: string
+  tagName?: string
+  value?: string
+  children?: HastNode[]
+}
+
+/** rehype plugin: a rendered document's prose with the owner's names; code, maths and link targets keep the id. */
+export function rehypeOwnNames() {
+  const walk = (node: HastNode): void => {
+    if (node.type === 'text' && node.value) node.value = withOwnNames(node.value)
+    if (node.tagName === 'code' || node.tagName === 'pre') return
+    node.children?.forEach(walk)
+  }
+  return walk
+}
+
 /** True when a search finds the strategy by the name shown or by its id; `needle` is lower case. */
 export function nameMatches(id: string, needle: string): boolean {
   return id.toLowerCase().includes(needle) || strategyName(id).toLowerCase().includes(needle)

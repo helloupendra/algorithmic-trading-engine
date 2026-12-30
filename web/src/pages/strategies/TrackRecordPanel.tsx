@@ -30,6 +30,7 @@ import { InlineError, Loading, StatTile } from '../../components/ui'
 import type { LiveRunSummary, StrategyTrackRecord, StrategyTrackRecordRunRef } from '../../lib/types'
 import { PnlValue } from './shared'
 import { RunStatusCell } from './RunHistoryPage'
+import { withOwnNames } from '../../lib/strategyNames'
 
 /** Runs the table asks for per request — the API's cap, so "Load older" is rare. */
 const TAKE = RUN_HISTORY_PAGE
@@ -250,7 +251,7 @@ function StopReasons({ record }: { record: StrategyTrackRecord }) {
           <tbody>
             {record.stopReasons.map((r) => (
               <tr key={r.reason}>
-                <td>{r.reason}</td>
+                <td>{withOwnNames(r.reason)}</td>
                 <td className="r">{formatNumber(r.runs)}</td>
                 <td className="r">
                   <PnlValue value={r.netPnl} />

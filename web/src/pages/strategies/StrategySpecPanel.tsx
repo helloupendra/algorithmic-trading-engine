@@ -20,11 +20,13 @@ import './spec.css'
 import { FACT_CHIPS, SPEC_HEADINGS, headingSlug, useStrategySpec } from '../../lib/specs'
 import type { StrategySpec } from '../../lib/specs'
 import { InlineError, Loading } from '../../components/ui'
+import { rehypeOwnNames, strategyName } from '../../lib/strategyNames'
 
 const README_URL = 'https://github.com/helloupendra/algorithmic-trading-engine/blob/main/docs/strategies/README.md'
 
 const remarkPlugins = [remarkGfm, remarkMath]
-const rehypePlugins = [rehypeKatex]
+// Before KaTeX, while maths is still a code element the names plugin steps over.
+const rehypePlugins = [rehypeOwnNames, rehypeKatex]
 
 /**
  * A spec's tables are wide (the data table has five columns, the parameters
@@ -103,7 +105,7 @@ function SpecPending({ spec }: { spec: StrategySpec }) {
     <div className="spec__pending">
       <p className="spec__pending-title">Spec pending</p>
       <p>
-        <b>{spec.name}</b> can be launched but has no specification yet. Until it does, the
+        <b>{strategyName(spec.name)}</b> can be launched but has no specification yet. Until it does, the
         engine's test suite fails for it and this page cannot say what a run will do.
       </p>
       <p>

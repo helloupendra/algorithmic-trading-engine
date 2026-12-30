@@ -64,6 +64,7 @@ import {
   type TrendRiderEntry,
 } from '../../lib/runStory'
 import './story.css'
+import { strategyName, withOwnNames } from '../../lib/strategyNames'
 
 /* ------------------------------------------------------------------ chart */
 
@@ -411,7 +412,7 @@ const pts = (v: number | null | undefined) => (v == null ? '—' : `${v >= 0 ? '
 /** "index trail: NIFTY … gave back …" → "index trail"; the first clause of a close reason. */
 function shortReason(text: string | null): string | null {
   if (!text) return null
-  const t = text.replace(/^Close [A-Z]{2}: /, '').replace(/^TrendRiderV2 /, '').replace(/^TrendRider /, '')
+  const t = text.replace(/^Close [A-Z]{2}: /, '').replace(/^TrendRider\w* /, '')
   const cut = t.search(/[:(]/)
   return (cut > 0 ? t.slice(0, cut) : t).trim().slice(0, 48)
 }
@@ -956,7 +957,7 @@ export function RunStory({ view, runId, canControl }: { view: StrategyLiveView; 
 
       {/* ----------------------------------- the rules and what it said */}
       <div className="story__grid">
-        <Panel title={isTrendRider ? `How ${view.name} trades today` : 'Today'}>
+        <Panel title={isTrendRider ? `How ${strategyName(view.name)} trades today` : 'Today'}>
           <div className="story__rules">
             {isTrendRider ? (
               <>
@@ -1048,7 +1049,7 @@ export function RunStory({ view, runId, canControl }: { view: StrategyLiveView; 
                     <Badge tone={a.type === 'OPEN_GROUP' ? 'accent' : a.type === 'CLOSE_GROUP' ? 'warn' : 'neutral'}>
                       {a.type === 'OPEN_GROUP' ? 'BUY' : a.type === 'CLOSE_GROUP' ? 'SELL' : a.type.replace(/_/g, ' ').toLowerCase()}
                     </Badge>
-                    <span className="story__text">{a.text}</span>
+                    <span className="story__text">{withOwnNames(a.text)}</span>
                   </li>
                 ))}
             </ol>
@@ -1218,7 +1219,7 @@ function OptionPanel({
               {trade.lots} lots × {trade.qty / Math.max(1, trade.lots)} = {trade.qty} · bought {istHm(trade.entryMs)} at ₹{formatPrice(trade.entryPrice)}
               {trade.indexAtEntry != null ? ` (index ${p1(trade.indexAtEntry)})` : ''}
               {at.sold
-                ? ` · sold ${trade.exitMs ? istHm(trade.exitMs) : ''} at ₹${formatPrice(trade.exitPrice)}${trade.exitReason ? ` — ${trade.exitReason}` : ''}`
+                ? ` · sold ${trade.exitMs ? istHm(trade.exitMs) : ''} at ₹${formatPrice(trade.exitPrice)}${trade.exitReason ? ` — ${withOwnNames(trade.exitReason)}` : ''}`
                 : ` · ${replaying ? 'then' : 'now'} ₹${formatPrice(at.price)}`}
             </>
           )}

@@ -89,6 +89,7 @@ import { errorText, useNow } from '../ai/common'
 import '../system/health/health.css'
 import '../ai/ai.css'
 import './today.css'
+import { withOwnNames } from '../../lib/strategyNames'
 
 /** The full IST stamp, for a title: "01 Oct, 11:02:15 IST". */
 const fullIst = (iso: string | null) => (iso ? `${formatDateTime(iso)} IST` : undefined)
@@ -814,7 +815,7 @@ function AiTrader({ t, now }: { t: TodayAiTrader; now: number }) {
               </span>
               <div className="tdy-dec__body">
                 <div className="tdy-dec__title">{actionText(d)}</div>
-                {d.reason && <p className="tdy-dec__text">{d.reason}</p>}
+                {d.reason && <p className="tdy-dec__text">{withOwnNames(d.reason)}</p>}
                 {d.placed && (
                   <p className="tdy-dec__text">
                     {d.placed.link ? <Link to={d.placed.link}>{d.placed.text}</Link> : d.placed.text}

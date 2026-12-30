@@ -15,6 +15,7 @@ import type { Forecast } from '../../lib/analysis'
 import type { DeskLinks, DeskView } from './data'
 import { useDayForecasts } from './data'
 import { Chip, Dot, Failed, PanelHead, Waiting } from './parts'
+import { withOwnNames } from '../../lib/strategyNames'
 
 const SHOWN = 10
 
@@ -90,7 +91,7 @@ function Body({ view, links, forecasts }: { view: DeskView; links: DeskLinks; fo
               <span className="dk-tm">{e.time}</span>
               <Dot tone={e.tone} />
               <span className={e.tone === 'neg' ? '' : 'dk-t2'}>
-                <Text text={e.text} />
+                <Text text={withOwnNames(e.text)} />
               </span>
             </li>
           ))}
