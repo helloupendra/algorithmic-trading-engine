@@ -45,6 +45,11 @@ describe('withOwnNames', () => {
     expect(withOwnNames('TrendRiderV2BE with the stop of TrendRider, unlike TrendRiderV2.')).toBe('Guard with the stop of Opener, unlike Breaker.')
   })
 
+  it('reads the id spelled out in a script’s message', () => {
+    expect(withOwnNames('Trend Rider V2 BE: NIFTY 25129 closed below')).toBe('Guard: NIFTY 25129 closed below')
+    expect(withOwnNames('Trend Rider: NIFTY; Trend Rider V2: NIFTY; TrendRiderV2OBStrategy')).toBe('Opener: NIFTY; Breaker: NIFTY; TrendRiderV2OBStrategy')
+  })
+
   it('leaves every other word alone', () => {
     expect(withOwnNames('SparkHold beside Spark; TrendRiders and the constructor')).toBe('SparkHold beside Spark; TrendRiders and the constructor')
   })

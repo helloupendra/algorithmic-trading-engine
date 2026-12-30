@@ -25,6 +25,7 @@ import { CategoryBadge, Disclosure } from './shared'
 import { RunCard } from './RunCard'
 import { RunStory } from './RunStory'
 import { RunAiReview } from '../ai/reportParts'
+import { hasOwnName, strategyName } from '../../lib/strategyNames'
 
 /* ---------------------------------------------------------- order ledger */
 
@@ -177,7 +178,8 @@ export function LiveRunDetailPage() {
       <header className="page__header">
         <div>
           <h1 className="page__title" style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-            {view ? view.name : `Run #${runId}`}
+            {view ? strategyName(view.name) : `Run #${runId}`}
+            {hasOwnName(view?.name) && <span className="faint mono" style={{ fontSize: 12 }}>{view?.name}</span>}
             {catalogue && <CategoryBadge category={catalogue.category} />}
             {view && view.underlying && <Badge tone="accent">{view.underlying}</Badge>}
             {view && (view.isActive ? <Badge tone="live">{activeWord(view.isManualBook)}</Badge> : <Badge tone="warn">Stopped{reason ? ` · ${reason}` : ''}</Badge>)}

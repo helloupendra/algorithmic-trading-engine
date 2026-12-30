@@ -25,9 +25,12 @@ export function hasOwnName(id: string | null | undefined): boolean {
   return !!id && Object.hasOwn(NAMES, id)
 }
 
-/** Every renamed id inside a sentence as the owner's name: "TrendRiderV2 with a breakeven step" reads "Breaker with …". */
+/**
+ * Every renamed id inside a sentence as the owner's name: "TrendRiderV2 with a breakeven step" reads "Breaker with …".
+ * The scripts' own buy messages spell the id out ("Trend Rider V2 BE: NIFTY …"); that reads as the name too.
+ */
 export function withOwnNames(text: string): string {
-  return text.replace(/\w+/g, (word) => (hasOwnName(word) ? NAMES[word] : word))
+  return text.replace(/\bTrend ?Rider(?: ?V2(?: ?(?:BE|OB))?)?\b/g, (id) => strategyName(id.replaceAll(' ', '')))
 }
 
 interface HastNode {

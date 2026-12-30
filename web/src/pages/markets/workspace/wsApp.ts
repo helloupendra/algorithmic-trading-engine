@@ -9,6 +9,7 @@ import {
   dayStats, f0, f1, f2, hhmm, modOf, num, profile, rupees, series1m, sgn, sideOf, stopPath, structure, sweeps, tAt, wsData,
 } from './wsLib'
 import { createChart } from './wsChart'
+import { withOwnNames } from '../../../lib/strategyNames'
 
 export interface WsSymbolOption { key: string; name: string; sub: string; group: string }
 export interface WsHooks {
@@ -207,7 +208,7 @@ function sceneHTML(i) {
     + '</dl></div>';
 
   if (buy) {
-    h += '<h3>Why, in ' + esc(st.name) + '’s words</h3><p class="say">' + esc(tr.reason) + '</p><dl class="grid">';
+    h += '<h3>Why, in ' + esc(st.name) + '’s words</h3><p class="say">' + esc(withOwnNames(tr.reason ?? '')) + '</p><dl class="grid">';
     if (m.or_high != null) h += dd('Opening range', f2(m.or_low) + ' – ' + f2(m.or_high), '09:15–09:44');
     if (m.prev_high != null) h += dd("Yesterday's high / low", f2(m.prev_high) + ' / ' + f2(m.prev_low));
     h += dd('Day open', f2(m.day_open), 'gap ' + sgn(m.gap_pct) + '%') + dd('Entry spot', f2(tr.entrySpot), 'the 5-minute close that triggered it')
@@ -219,7 +220,7 @@ function sceneHTML(i) {
     }
     h += dd('Entry of the day', '#' + m.entry_of_day) + dd('Day rules', m.day_filters === false ? 'off' : 'on', m.ruled_out ? 'they would have skipped it: ' + esc(m.ruled_out.replace(/_/g, ' ')) : '') + '</dl>';
   } else {
-    h += '<h3>Why it exited, in the run’s words</h3><p class="say">' + esc(tr.exit.reason) + '</p>';
+    h += '<h3>Why it exited, in the run’s words</h3><p class="say">' + esc(withOwnNames(tr.exit.reason ?? '')) + '</p>';
   }
 
   // how it ended

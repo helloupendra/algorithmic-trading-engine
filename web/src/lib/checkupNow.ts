@@ -28,6 +28,7 @@ import { STALE_HOURS, verdictBadge } from './checkup'
 import type { Phase } from './desk'
 import { dayOf, istDay, istHm, istMinute, stopKind } from './desk'
 import type { DeskPlanResponse, LiveFeed, LiveRunSummary, MarketSessionInfo, Provider } from './types'
+import { strategyName } from './strategyNames'
 
 // ---------------------------------------------------------------- inputs
 
@@ -182,7 +183,7 @@ function planReading(item: CheckupItem, ctx: Ctx): Reading | null {
     })
     if (p.isLive) live++
     else if (!deliberate) {
-      missing.push(`${p.account} ${p.strategy} ${p.underlying.toUpperCase()}`)
+      missing.push(`${p.account} ${strategyName(p.strategy)} ${p.underlying.toUpperCase()}`)
       continue
     }
     const first = Math.min(...own.map((r) => msOf(r.startedUtc) ?? Infinity))

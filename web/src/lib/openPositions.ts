@@ -15,6 +15,7 @@
 import { csvFileName, fileStamp, istIsoTime, toCsv } from './csv'
 import { runUserLabel } from './runHistory'
 import type { OpenPosition } from './types'
+import { strategyName } from './strategyNames'
 
 /** A mark older than this is not "now". */
 export const STALE_AFTER_S = 30
@@ -140,7 +141,7 @@ export function positionsCsv(accounts: readonly PositionAccount[]): string {
   const legs = accounts.flatMap((a) => a.runs.flatMap((run) => run.positions.map((p) => ({ account: a.name, p }))))
   return toCsv(legs, [
     { header: 'Account', value: (l) => l.account },
-    { header: 'Book', value: (l) => (l.p.isManualBook ? 'Manual book' : l.p.strategyName) },
+    { header: 'Book', value: (l) => (l.p.isManualBook ? 'Manual book' : strategyName(l.p.strategyName)) },
     { header: 'Run', value: (l) => l.p.runId },
     { header: 'Underlying', value: (l) => l.p.underlying },
     { header: 'Contract', value: (l) => l.p.label },
