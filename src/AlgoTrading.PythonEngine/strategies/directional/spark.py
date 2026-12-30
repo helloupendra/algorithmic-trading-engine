@@ -8,7 +8,10 @@ Spark: the 09:20 range break on NIFTY, after a narrow day, entered a little beyo
     the mean high - low of the 10 sessions before today. A day after a wide one is skipped.
   - From 09:30, the first time NIFTY trades `entry_offset_adr` (0.15) x ADR10 above the range it buys the call, as far
     below it the put. Live it reads every tick of the spot, a replay reads each closed candle's high and low.
-  - The strike is ATM (`itm_steps` strikes in the money when set), the nearest expiry. One trade a day.
+  - The strike is ATM (`itm_steps` strikes in the money when set), the nearest expiry.
+  - One trade a day (`max_trades`). With more, the next trade may start as soon as the last one is closed: the other
+    side when NIFTY is beyond its level, the same side only after NIFTY has come back inside it. A backtest's own
+    "Trades a day, at most" (`limits.max_trades_per_day`), when set, is that number.
   - The stop is on NIFTY. It starts at the range's other side (the low for a call, the high for a put). With
     `stop: trail` (the default) it then follows NIFTY's best price since the entry level, one range width behind, and
     never goes back; with `stop: range` it stays at the other side.
@@ -97,14 +100,14 @@ class SparkStrategy(BaseStrategy):
         "The 09:20 range break on 5-minute NIFTY candles. The 09:20 and 09:25 candles together make the morning "
         "range. It trades only after a narrow day: yesterday's range at most 0.8 x ADR10 (the mean range of the 10 "
         "sessions before). From 09:30, the first time NIFTY trades 0.15 x ADR10 above the range it buys the ATM "
-        "call, as far below it the ATM put; one trade a day. The stop is on NIFTY: it starts at the range's other "
-        "side and trails NIFTY's best price one range width behind. There is no target, and what is open is sold "
-        "at 15:15. The first version (no filter, a plain wick, the stop at the other side) is max_prev_range=0, "
-        "entry_offset_adr=0, stop=range. Research in simple P&L before costs; it runs on paper."
+        "call, as far below it the ATM put; one trade a day (max_trades). The stop is on NIFTY: it starts at the "
+        "range's other side and trails NIFTY's best price one range width behind. There is no target, and what is "
+        "open is sold at 15:15. The first version (no filter, a plain wick, the stop at the other side) is "
+        "max_prev_range=0, entry_offset_adr=0, stop=range. Research in simple P&L before costs; it runs on paper."
     )
     category = "Directional"
     legs_summary = ("Buy CE ATM when NIFTY trades 0.15 x ADR10 above the 09:20-09:30 range, or Buy PE ATM as far "
-                    "below it (itm_steps); one trade a day, only after a narrow day")
+                    "below it (itm_steps); one trade a day (max_trades), only after a narrow day")
     default_lots = 1
     default_params: Dict[str, Any] = {
         # Strikes in the money for the option bought; 0 is ATM.
@@ -125,6 +128,8 @@ class SparkStrategy(BaseStrategy):
         "last_entry": "15:10",
         # What is still open is sold at this time.
         "square_off_ist": "15:15",
+        # Trades a day. A backtest's limits.max_trades_per_day, when set, is used in its place.
+        "max_trades": 1,
     }
     # Twelve sessions of 5-minute candles: ADR10 needs ten complete ones before today, and a late start still sees
     # the morning.
@@ -158,6 +163,14 @@ class SparkStrategy(BaseStrategy):
         self.square_off = _hhmm(p["square_off_ist"], "square_off_ist")
         if not FIRST_ENTRY <= self.last_entry < self.square_off:
             raise ValueError(f"last_entry must be from {FIRST_ENTRY} and before square_off_ist")
+        limits = params.get("limits")
+        day_limit = limits.get("max_trades_per_day") if isinstance(limits, dict) else None
+        try:
+            self.max_trades = int(day_limit or p["max_trades"])
+        except (TypeError, ValueError) as ex:
+            raise ValueError(f"max_trades must be a whole number: {ex}") from ex
+        if self.max_trades < 1:
+            raise ValueError("max_trades must be at least 1")
         self.lots = self.lots_from(params, self.default_lots)
 
     def get_data_requirements(self=None) -> List[DataRequirement]:
@@ -182,7 +195,9 @@ class SparkStrategy(BaseStrategy):
             "history": {},          # past sessions from the candles: date -> [high, low, candles]
             "history_upto": None,   # the newest candle folded into history
             "range": None,          # {"high", "low", "width", "up", "down", ...} once 09:30 has come
-            "traded": False,        # one trade a day
+            "traded": False,        # True: no more entries today
+            "trades": 0,            # entries made today, at most max_trades
+            "beyond": None,         # the side last traded, while NIFTY has not come back inside its level
             "position": None,       # {"group_id", "direction", "symbol", "stop", "best", "seen", "stop_at"}
             "seen": None,           # the last closed candle (HH:MM) read for an entry
             "opened": 0,
@@ -307,7 +322,7 @@ class SparkStrategy(BaseStrategy):
         today = now.date().isoformat()
         if state["today"] != today or state.get("day") is None:
             if state["today"] != today:
-                state.update(today=today, range=None, traded=False, seen=None)
+                state.update(today=today, range=None, traded=False, trades=0, beyond=None, seen=None)
             state["day"] = self._day_rule(state, today)
             if not state["day"]["trade"]:
                 self._skip(state, state["day"]["skip"])
@@ -330,7 +345,21 @@ class SparkStrategy(BaseStrategy):
             return
         open_groups = (inp.metadata or {}).get("open_groups")
         if open_groups is not None and position["group_id"] not in open_groups:
-            state["position"] = None
+            self._free(state, inp)
+
+    def _free(self, state: Dict[str, Any], inp: StrategyInput) -> None:
+        """The trade is over. A later one needs a new break: not this candle's, nor a level NIFTY is still beyond."""
+        side, rng = state["position"]["direction"], state["range"]
+        state["position"] = None
+        now = _ist(inp.timestamp_utc)
+        if rng is None or now is None:
+            return
+        state["seen"] = _candle_of(now.strftime("%H:%M"))
+        state["beyond"] = side if self._is_beyond(rng, side, inp.spot_price) else None
+
+    @staticmethod
+    def _is_beyond(rng: Dict[str, Any], side: str, price: Optional[float]) -> bool:
+        return not price or (price > rng["up"] if side == "BUY" else price < rng["down"])
 
     def _enter(self, state: Dict[str, Any], inp: StrategyInput, bars: List[Tuple[str, BarFrame]], hhmm: str,
                spot: Optional[float]) -> List[StrategySignal]:
@@ -356,8 +385,10 @@ class SparkStrategy(BaseStrategy):
                 self._skip(state, "started_after_the_break")
                 return []
         side, how, mark = None, None, _candle_of(hhmm) + "+"
+        beyond = state.get("beyond")
         if spot is not None:
             side = "BUY" if spot > up else "SELL" if spot < down else None
+            side = None if side == beyond else side
             how = f"NIFTY {_pts(spot)}"
         if side is None:
             # Closed candles from 09:30 not read yet: a replay's only view, and live a wick between two ticks.
@@ -365,7 +396,7 @@ class SparkStrategy(BaseStrategy):
                 if t < FIRST_ENTRY or (state["seen"] is not None and t <= state["seen"]):
                     continue
                 state["seen"] = t
-                over, under = b.high > up, b.low < down
+                over, under = b.high > up and beyond != "BUY", b.low < down and beyond != "SELL"
                 if over or under:
                     side = ("BUY" if b.close - up > down - b.close else "SELL") if (over and under) else (
                         "BUY" if over else "SELL")
@@ -373,14 +404,24 @@ class SparkStrategy(BaseStrategy):
                     mark = t + "+"
                     break
         if side is None:
+            if beyond and not self._is_beyond(rng, beyond, inp.spot_price):
+                # Back inside: this side counts again, from the next price on.
+                state["beyond"], state["seen"] = None, _candle_of(hhmm)
             return []
+        return self._open(state, inp, side, how, mark)
+
+    def _open(self, state: Dict[str, Any], inp: StrategyInput, side: str, how: str, mark: str) -> List[StrategySignal]:
+        rng = state["range"]
+        up, down = rng["up"], rng["down"]
         buy = side == "BUY"
         contract = (inp.contracts or {}).get("buy_ce" if buy else "buy_pe")
         if (contract is None or not contract.symbol or contract.option_type.upper() != ("CE" if buy else "PE")
                 or str(contract.expiry_date)[:10] < state["today"]):
             self._skip(state, "no_contract")
             return []
-        state["traded"] = True
+        state["trades"] = state.get("trades", 0) + 1
+        state["traded"] = state["trades"] >= self.max_trades
+        state["beyond"] = None
         state["opened"] += 1
         group_id = f"SPK_{str(inp.timestamp_utc).replace(':', '').replace('-', '')[:15]}_{state['opened']:03d}"
         high, low = rng["high"], rng["low"]
@@ -401,13 +442,13 @@ class SparkStrategy(BaseStrategy):
                    "max_prev_range": self.max_prev_range, "day_filter": self.day_filter,
                    "c0920_out": rng["c0920_out"], "c0925_out": rng["c0925_out"]}
         the_range = f"the 09:20-09:30 range ({_pts(high)}/{_pts(low)})"
-        beyond = (f"{_pts(level)}, {rng['offset']:.2f} points {'above' if buy else 'below'} {the_range}"
+        broken = (f"{_pts(level)}, {rng['offset']:.2f} points {'above' if buy else 'below'} {the_range}"
                   if rng["offset"] else the_range)
         return [StrategySignal(
             strategy_name=self.name,
             signal_type="OPEN_GROUP",
             timestamp_utc=inp.timestamp_utc,
-            reason=(f"{self.name}: {how} broke {'above' if buy else 'below'} {beyond}; "
+            reason=(f"{self.name}: {how} broke {'above' if buy else 'below'} {broken}; "
                     f"buying the {'call' if buy else 'put'}, stop at {name} {_pts(stop)}"),
             legs=[{"symbol": contract.symbol, "side": "BUY", "quantity": self.lots}],
             metadata={"group_id": group_id, "direction": side, "spark": context},
@@ -441,7 +482,15 @@ class SparkStrategy(BaseStrategy):
             stop = position["stop"] if was is None else was
             if (buy and lo < stop) or (not buy and hi > stop):
                 kind = "trailing stop" if self.stop_kind == "trail" and stop != other_side else "range's other side"
-                return self._close(state, inp, f"{self.name}: {what} crossed the stop {_pts(stop)} (the {kind})")
+                out = self._close(state, inp, f"{self.name}: {what} crossed the stop {_pts(stop)} (the {kind})")
+                if inp.mode == "OfflineReplay" and not state["traded"] and hhmm <= self.last_entry:
+                    # The candle that crossed the stop may have broken the other side too, and after it. Live, the
+                    # next tick sees that; a replay has only this candle.
+                    if buy and lo < rng["down"]:
+                        out += self._open(state, inp, "SELL", f"{what}'s low {_pts(lo)}", forming + "+")
+                    elif not buy and hi > rng["up"]:
+                        out += self._open(state, inp, "BUY", f"{what}'s high {_pts(hi)}", forming + "+")
+                return out
             position["best"] = max(position["best"], hi) if buy else min(position["best"], lo)
             if self.stop_kind == "trail" and width > 0:
                 trail = position["best"] - width if buy else position["best"] + width
@@ -450,7 +499,7 @@ class SparkStrategy(BaseStrategy):
 
     def _close(self, state: Dict[str, Any], inp: StrategyInput, reason: str) -> List[StrategySignal]:
         position = state["position"]
-        state["position"] = None
+        self._free(state, inp)
         return [StrategySignal(
             strategy_name=self.name,
             signal_type="CLOSE_GROUP",

@@ -102,7 +102,16 @@ every closed 5-minute candle.
      close is nearer to.
 4. **The contract.** `buy_ce` for a call and `buy_pe` for a put. The contract must not have expired before today;
    otherwise the entry is skipped and counted as `no_contract`.
-5. **One trade a day.** After the first entry, nothing more that day, whatever happens to the first trade.
+5. **One trade a day,** by default. After the first entry, nothing more that day, whatever happens to the first
+   trade. `max_trades` allows more, one position at a time and none after `last_entry`:
+   - **The other side** counts as soon as the last trade is closed and NIFTY is beyond its level.
+   - **The same side** counts again only after NIFTY has come back inside its level. A call that was sold while NIFTY
+     is still above $U$ is not bought back there.
+   - **Live**, the next tick after the close is the first that can open. **A replay** has only the candle that
+     crossed the stop: when that candle also broke the other side's level, it closes one trade and opens the other.
+   - **In a backtest**, the form's "Trades a day, at most" (`limits.max_trades_per_day`), when set, is used in place
+     of `max_trades`.
+   - The research above is for one trade a day.
 6. **A late start.** A live run whose first look comes after a closed candle has already crossed $U$ or $D$ does
    not trade that day. That break was the day's first, and it has gone. It is counted as `started_after_the_break`.
 7. **The candle filter** (`day_filter`, off by default):
@@ -166,6 +175,7 @@ There is no target.
 | `day_filter` | `off` | `off`, `0920`, `0925` or `either` (see Entry). | — | — |
 | `last_entry` | `15:10` | No new entry after this time. It must be from 09:30 and before `square_off_ist`. | — | — |
 | `square_off_ist` | `15:15` | What is open is sold at this time. | — | — |
+| `max_trades` | 1 | Trades a day (see Entry). | More trades, on the days the first one failed. | — |
 
 The first version is `max_prev_range: 0`, `entry_offset_adr: 0`, `stop: range`. In the 30 Nov 2026 search the plain
 wick entry with only the day filter was positive in every period too. The offset and the trail complete the rule

@@ -123,7 +123,7 @@ export const RULE_GROUPS: RuleGroup[] = [
     title: 'How often it may trade',
     summary: 'Trade counts, cooldowns and when the day is over',
     fields: [
-      { key: 'max_trades_per_day', block: 'limits', label: 'Trades a day, at most', kind: 'number', placeholder: '1' },
+      { key: 'max_trades_per_day', block: 'limits', label: 'Trades a day, at most', kind: 'number', placeholder: '1', help: 'Spark and SparkHold trade once a day unless this says more. For the others it is only a cap: it does not add trades to their own rules.' },
       { key: 'max_trades_per_window', block: 'limits', label: 'Trades per window, at most', kind: 'number', placeholder: '1' },
       { key: 'max_open_groups', block: 'limits', label: 'Open positions, at most', kind: 'number', placeholder: '1' },
       { key: 'cooldown_after_loss_minutes', block: 'limits', label: 'Cooldown after a loss (minutes)', kind: 'number', placeholder: '30' },

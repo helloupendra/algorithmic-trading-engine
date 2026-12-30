@@ -54,9 +54,30 @@ As [Spark](Spark.md#timeframe), except that the window for an entry is **09:30 t
 3. **The break is the range itself.** With `entry_offset_adr` at 0 the levels are $U = H$ and $D = L$. From 09:30,
    the first price above $H$ buys the call and the first price below $L$ buys the put. A wick is enough.
 4. **The contract** is one strike in the money, the nearest expiry.
-5. **One trade a day,** and none after 12:30.
+5. **One trade a day** by default, and none after 12:30. `max_trades` allows more.
 
 A run started after the day's first break does not trade that day, as with Spark.
+
+### More than one trade a day
+
+The rules are [Spark's](Spark.md#entry). Here the stop is the range's other side, and that side is also the other
+option's break. So a call that is stopped below $L$ is followed by the put at once, and a put stopped above $H$ by the
+call, until `max_trades` trades are made or 12:30 has passed.
+
+- **In a backtest:** set "Trades a day, at most" under "How often it may trade", or `max_trades` under Parameters.
+  When both are set, the first is used.
+- **On paper:** set `max_trades` in the run's parameters, or `max_trades=2` on its line of `config/morning-plan.txt`.
+
+NIFTY, 1 lot, minute replay, after charges. It was looked at after the settings were chosen, so it is not a separate
+check:
+
+| Trades a day | April – August 2026 | August 2020 – December 2026 | Deepest fall |
+|---|---:|---:|---:|
+| 1 (the default) | +₹27,021 | +₹2,42,419 | −₹35,502 |
+| 2 | +₹19,311 | +₹3,50,183 | −₹39,763 |
+| 3 | +₹7,742 | +₹3,53,323 | −₹40,174 |
+
+The second trade of the day made +₹1,07,764 over 287 trades; the third made +₹3,140 over 122.
 
 ## Position management
 
@@ -84,6 +105,9 @@ The parameters are [Spark's](Spark.md#parameters). The defaults that differ:
 | `stop` | `range` | Fixed at the range's other side. `trail` is Spark's stop. | — | — |
 | `itm_steps` | 1 | One strike in the money. | A deeper option. | ATM. |
 | `last_entry` | `12:30` | No new entry after this time. | More late entries. | Fewer entries. |
+
+`max_trades` is 1, as Spark's. It is the setting for more trades a day (see
+[More than one trade a day](#more-than-one-trade-a-day)).
 
 ## Worked example
 
