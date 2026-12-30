@@ -211,6 +211,50 @@ export function sceneOf(r: SideReading): string[] {
   return out
 }
 
+export type Movement = 'up' | 'down' | 'sideways'
+
+/** Where the day has gone by a reading: away from its open and beyond its average price the same way, or neither. */
+export function movementOf(r: SideReading): Movement {
+  const range = r.high - r.low
+  const fromOpen = r.price - r.open
+  if (range <= 0 || Math.abs(fromOpen) <= CHOP_DISTANCE * range) return 'sideways'
+  if (fromOpen > 0) return r.price > r.average ? 'up' : 'sideways'
+  return r.price < r.average ? 'down' : 'sideways'
+}
+
+export type TradeSide = 'CE' | 'PE'
+/** The option a side buys: calls with the buyers, puts with the sellers. */
+export const optionOf = (side: 'buy' | 'sell'): TradeSide => (side === 'buy' ? 'CE' : 'PE')
+
+/** The signal of a reading: a side only when it is strong, else wait (and which way it leans, if any). */
+export function signalOf(r: SideReading): { trade: TradeSide | null; lean: TradeSide | null } {
+  const option = r.side ? optionOf(r.side) : null
+  return r.strong ? { trade: option, lean: null } : { trade: null, lean: option }
+}
+
+/** The reading standing when a bar that ends at `end` closed; null outside the readings. */
+export function readingAt(readings: readonly SideReading[], end: number): SideReading | null {
+  return readings.findLast((r) => r.minute <= end && r.minute > end - READ_EVERY) ?? null
+}
+
+/** The minutes the signal took a side it was not on last: a pause on "wait" and back to the same side is not a turn. */
+export function signalTurns(readings: readonly SideReading[]): { minute: number; trade: TradeSide }[] {
+  const out: { minute: number; trade: TradeSide }[] = []
+  for (const r of readings) {
+    const { trade } = signalOf(r)
+    if (trade && trade !== out[out.length - 1]?.trade) out.push({ minute: r.minute, trade })
+  }
+  return out
+}
+
+/** Since when the signal has said what it says at `index`, without a break. */
+export function sinceMinute(readings: readonly SideReading[], index: number): number {
+  const now = signalOf(readings[index]).trade
+  let i = index
+  while (i > 0 && signalOf(readings[i - 1]).trade === now) i--
+  return readings[i].minute
+}
+
 /** The minutes the record is measured at: every quarter hour from 09:45 to 14:45. */
 export const isMark = (minute: number) => minute >= 30 && minute <= 330 && minute % 15 === 0
 export const AFTER = 30

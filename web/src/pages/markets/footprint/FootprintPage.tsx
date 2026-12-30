@@ -15,6 +15,11 @@
  * and the query keeps unchanged bars as the same objects between polls, so a
  * poll redraws only the bars that moved.
  *
+ * Over it, the signal (SignalBoard.tsx): which side the market is on and the
+ * trade side that follows, for the newest bar or the one picked on the strip or
+ * the ladder. The same signal stands under every bar, with a flag on the bars
+ * where it changed sides.
+ *
  * The side of a trade is inferred, and Dhan's feed can carry several trades
  * in one packet; the note under the chart says both, with the day's numbers.
  */
@@ -48,6 +53,9 @@ import type { Footprint, FootprintBar, FootprintLevel } from '../../../lib/footp
 import { compactIndian, compactSigned } from '../../../lib/optionChain'
 import { formatNumber, formatPrice, formatTime, shortSymbol } from '../../../lib/format'
 import { InlineError, Loading } from '../../../components/ui'
+import { readingAt, signalOf, signalTurns, type SideReading, type TradeSide } from '../../../lib/marketSide'
+import { minuteOf, useChainAt, useMarketSide } from '../side/useMarketSide'
+import { SignalBoard } from './SignalBoard'
 import './footprint.css'
 
 /** One bar's column. */
@@ -59,10 +67,11 @@ const AXIS_W = 80
 const CANDLE_W = 10
 const CELL_W = COL_W - CANDLE_W - 2
 const HALF = CELL_W / 2
+const SIGNAL_H = 24
 const DELTA_H = 22
 const VOL_H = 40
 const TIME_H = 20
-const FOOT_H = DELTA_H + VOL_H + TIME_H
+const FOOT_H = SIGNAL_H + DELTA_H + VOL_H + TIME_H
 /** Past this many rows the axis labels every few rows, not each. */
 const MAX_AXIS_LABELS = 600
 
@@ -111,6 +120,17 @@ export function FootprintPage() {
   }, [data])
 
   const steps = stepChoices(data?.tick ?? null)
+
+  // The signal of the same day; while another day is on its way the old one is not shown over the new bars.
+  const ms = useMarketSide(data?.session ?? null, bars.length > 0)
+  const readings = ms.day === data?.session ? ms.readings : NO_READINGS
+  const atMinute = Number(params.get('at')) || null
+  const pinned = atMinute != null ? readings.findIndex((x) => x.minute === atMinute) : -1
+  const index = pinned >= 0 ? pinned : readings.length - 1
+  const newest = index === readings.length - 1
+  const chain = useChainAt(ms.day, ms.latestDay, readings[index], newest, readings.length > 0)
+  const [focus, setFocus] = useState<{ minute: number } | null>(null)
+  const pick = (minute: number | null) => setQuery({ at: minute == null ? null : String(minute) })
   const name = data?.symbol ? shortSymbol(data.symbol) : data?.recorder.legs?.[0] ? shortSymbol(data.recorder.legs[0].symbol) : 'NIFTY future'
 
   return (
@@ -132,7 +152,7 @@ export function FootprintPage() {
             <select
               className="field__input field__input--sm"
               value={date ?? data?.session ?? ''}
-              onChange={(e) => setQuery({ date: e.target.value, id: null })}
+              onChange={(e) => setQuery({ date: e.target.value, id: null, at: null })}
               disabled={!data}
             >
               {sessions.map((s) => (
@@ -188,6 +208,27 @@ export function FootprintPage() {
         </div>
       </div>
 
+      {data && bars.length > 0 &&
+        (readings.length > 0 ? (
+          <SignalBoard
+            readings={readings}
+            index={index}
+            minutes={ms.session?.sessionMinutes ?? 375}
+            day={data.session}
+            live={ms.live}
+            chain={chain.isPlaceholderData ? undefined : chain.data}
+            chainError={chain.isError}
+            onPick={(minute) => {
+              pick(minute)
+              setFocus({ minute: minute ?? readings[readings.length - 1].minute })
+            }}
+          />
+        ) : (
+          <div className="fpsig__wait" role="status">
+            {ms.vp.isError ? <InlineError error={ms.vp.error} /> : ms.vp.isPending || ms.vp.isPlaceholderData ? 'Reading the signal…' : 'The first signal comes at 09:30, fifteen minutes after the open.'}
+          </div>
+        ))}
+
       {data && bars.length > 0 && <Stats data={data} />}
 
       {fp.isError && data && <InlineError error={fp.error} />}
@@ -205,9 +246,19 @@ export function FootprintPage() {
             <InlineError error={fp.error} />
           </div>
         ) : data && bars.length === 0 ? (
-          <Empty data={data} onOpen={(s) => setQuery({ date: s, id: null })} />
+          <Empty data={data} onOpen={(s) => setQuery({ date: s, id: null, at: null })} />
         ) : data ? (
-          <Ladder data={data} viewKey={`${data.session}|${data.securityId}|${data.barMinutes}|${data.step}`} />
+          <Ladder
+            data={data}
+            viewKey={`${data.session}|${data.securityId}|${data.barMinutes}|${data.step}`}
+            readings={readings}
+            picked={newest ? null : (readings[index]?.minute ?? null)}
+            focus={focus}
+            onPick={(end) => {
+              const x = readingAt(readings, end)
+              if (x) pick(x === readings[readings.length - 1] ? null : x.minute)
+            }}
+          />
         ) : null}
       </div>
 
@@ -216,6 +267,8 @@ export function FootprintPage() {
     </div>
   )
 }
+
+const NO_READINGS: SideReading[] = []
 
 /** The day in numbers, over the bars. */
 function Stats({ data }: { data: Footprint }) {
@@ -298,8 +351,25 @@ interface Hover {
 const TIP_W = 330
 const TIP_H = 200
 
-/** The chart: price axis, the bars' columns, and the delta, volume and time rows. */
-function Ladder({ data, viewKey }: { data: Footprint; viewKey: string }) {
+/** The chart: price axis, the bars' columns, and the signal, delta, volume and time rows. */
+function Ladder({
+  data,
+  viewKey,
+  readings,
+  picked,
+  focus,
+  onPick,
+}: {
+  data: Footprint
+  viewKey: string
+  readings: readonly SideReading[]
+  /** The minute of the reading picked, when it is not the latest. */
+  picked: number | null
+  /** Brings that minute's bar into view: a pick on the strip, not one on the ladder itself. */
+  focus: { minute: number } | null
+  /** The end of the bar clicked, minutes from 09:15. */
+  onPick: (endMinute: number) => void
+}) {
   const bars = data.bars
   const stepPaise = toPaise(data.step)
   const range = ladderRange(bars)!
@@ -328,6 +398,24 @@ function Ladder({ data, viewKey }: { data: Footprint; viewKey: string }) {
       el.scrollLeft = el.scrollWidth
     }
   }, [viewKey, width, lastRow])
+
+  const signals = useMemo(() => bars.map((b) => readingAt(readings, minuteOf(b.startUtc) + data.barMinutes)), [bars, readings, data.barMinutes])
+  const colOf = (minute: number) => bars.findIndex((b) => minuteOf(b.startUtc) < minute && minute <= minuteOf(b.startUtc) + data.barMinutes)
+  const turns = signalTurns(readings).flatMap((t) => {
+    const col = colOf(t.minute)
+    return col < 0 ? [] : [{ col, trade: t.trade }]
+  })
+  const pickedCol = picked == null ? -1 : colOf(picked)
+
+  const focusCol = focus ? colOf(focus.minute) : -1
+  useEffect(() => {
+    const el = scroller.current
+    if (!el || focusCol < 0) return
+    const y = ((range.topPaise - toPaise(bars[focusCol].close)) / stepPaise) * ROW_H
+    el.scrollTo({ left: (focusCol + 0.5) * COL_W + AXIS_W - (el.clientWidth + AXIS_W) / 2, top: Math.max(0, y - (el.clientHeight - FOOT_H) / 2) })
+    // Only a new pick moves the view: not a poll, and not another bar size, which opens its own view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus])
 
   const onScroll = () => {
     const el = scroller.current
@@ -368,6 +456,10 @@ function Ladder({ data, viewKey }: { data: Footprint; viewKey: string }) {
               aria-label={`Footprint of ${data.symbol ?? 'the future'} on ${sessionLabel(data.session)}, ${bars.length} bars of ${data.barMinutes} minutes`}
               onMouseMove={onMove}
               onMouseLeave={() => setHover(null)}
+              onClick={(e) => {
+                const col = Math.floor((e.clientX - e.currentTarget.getBoundingClientRect().left) / COL_W)
+                if (bars[col]) onPick(minuteOf(bars[col].startUtc) + data.barMinutes)
+              }}
             >
               {hover && (
                 <rect x={0} y={((range.topPaise - hover.pricePaise) / stepPaise) * ROW_H} width={width} height={ROW_H} className="fp-hover-row" />
@@ -375,19 +467,24 @@ function Ladder({ data, viewKey }: { data: Footprint; viewKey: string }) {
               {bars.map((bar, i) => (
                 <BarColumn key={bar.startUtc} bar={bar} x={i * COL_W} topPaise={range.topPaise} stepPaise={stepPaise} gap={gapBefore(bars, i, data.barMinutes)} height={height} />
               ))}
+              {pickedCol >= 0 && <rect x={pickedCol * COL_W + 1} y={1} width={COL_W - 2} height={height - 2} className="fp-picked" />}
+              {turns.map((t) => (
+                <Turn key={t.col} trade={t.trade} bar={bars[t.col]} x={t.col * COL_W} topPaise={range.topPaise} stepPaise={stepPaise} height={height} />
+              ))}
             </svg>
           </div>
 
           <div className="fp__corner">
             <svg width={AXIS_W} height={FOOT_H} aria-hidden="true">
-              <text x={AXIS_W - 8} y={DELTA_H / 2} dy="0.35em" textAnchor="end" className="fp-foot-label">Delta</text>
-              <text x={AXIS_W - 8} y={DELTA_H + VOL_H / 2} dy="0.35em" textAnchor="end" className="fp-foot-label">Volume</text>
-              <text x={AXIS_W - 8} y={DELTA_H + VOL_H + TIME_H / 2} dy="0.35em" textAnchor="end" className="fp-foot-label">IST</text>
+              <text x={AXIS_W - 8} y={SIGNAL_H / 2} dy="0.35em" textAnchor="end" className="fp-foot-label">Signal</text>
+              <text x={AXIS_W - 8} y={SIGNAL_H + DELTA_H / 2} dy="0.35em" textAnchor="end" className="fp-foot-label">Delta</text>
+              <text x={AXIS_W - 8} y={SIGNAL_H + DELTA_H + VOL_H / 2} dy="0.35em" textAnchor="end" className="fp-foot-label">Volume</text>
+              <text x={AXIS_W - 8} y={SIGNAL_H + DELTA_H + VOL_H + TIME_H / 2} dy="0.35em" textAnchor="end" className="fp-foot-label">IST</text>
             </svg>
           </div>
 
           <div className="fp__foot">
-            <Footer bars={bars} barMinutes={data.barMinutes} />
+            <Footer bars={bars} barMinutes={data.barMinutes} signals={signals} />
           </div>
         </div>
       </div>
@@ -423,8 +520,40 @@ const PriceAxis = memo(function PriceAxis({ rows, topPaise, stepPaise, lastRow }
   )
 })
 
-/** Under the bars: each bar's delta (tinted by its size against the day's largest), volume and start time. */
-const Footer = memo(function Footer({ bars, barMinutes }: { bars: readonly FootprintBar[]; barMinutes: number }) {
+const TURN_H = 20
+
+/** Where the signal changed sides: under the bar for calls, over it for puts, inside the drawing at the day's ends. */
+function Turn({ trade, bar, x, topPaise, stepPaise, height }: { trade: TradeSide; bar: FootprintBar; x: number; topPaise: number; stepPaise: number; height: number }) {
+  const rowY = (price: number) => Math.floor((topPaise - toPaise(price)) / stepPaise) * ROW_H
+  const wanted = trade === 'CE' ? rowY(bar.low) + ROW_H * 2 : rowY(bar.high) - TURN_H - ROW_H
+  const y = Math.min(Math.max(wanted, 2), height - TURN_H - 2)
+  return (
+    <g className="fp-turn">
+      <rect x={x + CANDLE_W} y={y} width={CELL_W} height={TURN_H} rx={TURN_H / 2} className={`fp-sig-bg--${trade}`} />
+      <text x={x + CANDLE_W + HALF} y={y + TURN_H / 2} dy="0.35em" textAnchor="middle" className="fp-sig fp-sig--on">
+        {trade === 'CE' ? '▲ CE side' : '▼ PE side'}
+      </text>
+    </g>
+  )
+}
+
+/** One bar's signal: a filled tag for a side, plain words for a lean or a wait. */
+function SignalCell({ x, reading }: { x: number; reading: SideReading | null }) {
+  if (!reading) return null
+  const { trade, lean } = signalOf(reading)
+  const mid = x + CANDLE_W + HALF
+  return (
+    <g>
+      {trade && <rect x={x + CANDLE_W} y={3} width={CELL_W} height={SIGNAL_H - 6} rx={3} className={`fp-sig-bg--${trade}`} />}
+      <text x={mid} y={SIGNAL_H / 2} dy="0.35em" textAnchor="middle" className={`fp-sig ${trade ? 'fp-sig--on' : lean ? `fp-sig--lean-${lean}` : 'fp-sig--none'}`}>
+        {trade ? `${trade === 'CE' ? '▲' : '▼'} ${trade}` : lean ? `wait (${lean})` : 'wait'}
+      </text>
+    </g>
+  )
+}
+
+/** Under the bars: each bar's signal, delta (tinted by its size against the day's largest), volume and start time. */
+const Footer = memo(function Footer({ bars, barMinutes, signals }: { bars: readonly FootprintBar[]; barMinutes: number; signals: readonly (SideReading | null)[] }) {
   const maxAbsDelta = Math.max(1, ...bars.map((b) => Math.abs(b.delta)))
   const maxVolume = Math.max(1, ...bars.map((b) => b.volume))
   return (
@@ -436,23 +565,24 @@ const Footer = memo(function Footer({ bars, barMinutes }: { bars: readonly Footp
         return (
           <g key={bar.startUtc}>
             {gapBefore(bars, i, barMinutes) && <line x1={x + 0.5} x2={x + 0.5} y1={0} y2={FOOT_H} className="fp-gap" />}
+            <SignalCell x={x} reading={signals[i]} />
             <rect
               x={x + CANDLE_W}
-              y={2}
+              y={SIGNAL_H + 2}
               width={CELL_W}
               height={DELTA_H - 4}
               rx={2}
               className={`fp-delta fp-delta--${deltaTone}`}
               fillOpacity={0.08 + 0.42 * Math.sqrt(Math.abs(bar.delta) / maxAbsDelta)}
             />
-            <text x={x + CANDLE_W + HALF} y={DELTA_H / 2} dy="0.35em" textAnchor="middle" className={`fp-foot fp-foot--${deltaTone}`}>
+            <text x={x + CANDLE_W + HALF} y={SIGNAL_H + DELTA_H / 2} dy="0.35em" textAnchor="middle" className={`fp-foot fp-foot--${deltaTone}`}>
               {compactSigned(bar.delta)}
             </text>
-            <rect x={x + CANDLE_W + HALF - 14} y={DELTA_H + VOL_H - 2 - volH} width={28} height={volH} rx={1.5} className="fp-vol" />
-            <text x={x + CANDLE_W + HALF} y={DELTA_H + 9} textAnchor="middle" className="fp-foot">
+            <rect x={x + CANDLE_W + HALF - 14} y={SIGNAL_H + DELTA_H + VOL_H - 2 - volH} width={28} height={volH} rx={1.5} className="fp-vol" />
+            <text x={x + CANDLE_W + HALF} y={SIGNAL_H + DELTA_H + 9} textAnchor="middle" className="fp-foot">
               {compactIndian(bar.volume)}
             </text>
-            <text x={x + CANDLE_W + HALF} y={DELTA_H + VOL_H + TIME_H / 2} dy="0.35em" textAnchor="middle" className="fp-foot fp-foot--time">
+            <text x={x + CANDLE_W + HALF} y={SIGNAL_H + DELTA_H + VOL_H + TIME_H / 2} dy="0.35em" textAnchor="middle" className="fp-foot fp-foot--time">
               {istHm(bar.startUtc)}
             </text>
           </g>
@@ -587,6 +717,7 @@ function Legend() {
       <span className="fp__key">
         <b className="pos">bold</b> / <b className="neg">bold</b> Imbalance: one side {IMBALANCE_RATIO}:1 or more over the other side one row across
       </span>
+      <span className="fp__key">Signal: a side when three of the five checks agree at the bar's end. Click a bar to read its signal above.</span>
       <span className="fp__key">Delta: buying less selling. Volumes in units, not lots.</span>
     </div>
   )

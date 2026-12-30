@@ -1,5 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { isMark, roundTripCharges, sceneOf, sideReadings, sideTitle, strikesFor, tally, usualMove, voteCount, type DeltaBar, type SideReading } from './marketSide'
+import {
+  isMark,
+  movementOf,
+  readingAt,
+  roundTripCharges,
+  sceneOf,
+  sideReadings,
+  sideTitle,
+  signalOf,
+  signalTurns,
+  sinceMinute,
+  strikesFor,
+  tally,
+  usualMove,
+  voteCount,
+  type DeltaBar,
+  type SideReading,
+} from './marketSide'
 import type { OptionChain, OptionChainLeg } from './types'
 import type { VpSession } from './volumeProfile'
 
@@ -97,4 +114,55 @@ it('names a thin lead and no lead', () => {
   const r = { side: 'buy', strong: false } as SideReading
   expect(sideTitle(r)).toBe('Buying side is slightly ahead')
   expect(sideTitle({ ...r, side: null })).toBe('No side is ahead')
+})
+
+describe('the signal', () => {
+  const base = sideReadings(falling, { vah: 25_500, val: 25_390 }, split(30, 70), [])[0]
+  /** Readings every five minutes from 09:30 with these scores. */
+  const scored = (...scores: number[]): SideReading[] =>
+    scores.map((score, i) => ({ ...base, minute: 15 + i * 5, score, side: score >= 2 ? 'buy' : score <= -2 ? 'sell' : null, strong: Math.abs(score) >= 3 }))
+
+  it('takes a side only when three checks agree, and otherwise waits with its lean', () => {
+    expect(scored(4, 3, 2, 1, 0, -2, -3).map(signalOf)).toEqual([
+      { trade: 'CE', lean: null },
+      { trade: 'CE', lean: null },
+      { trade: null, lean: 'CE' },
+      { trade: null, lean: null },
+      { trade: null, lean: null },
+      { trade: null, lean: 'PE' },
+      { trade: 'PE', lean: null },
+    ])
+  })
+
+  it('turns when the side changes, not when it pauses and comes back', () => {
+    expect(signalTurns(scored(1, 3, 2, 3, 0, -3, -2, -4, 3))).toEqual([
+      { minute: 20, trade: 'CE' },
+      { minute: 40, trade: 'PE' },
+      { minute: 55, trade: 'CE' },
+    ])
+  })
+
+  it('knows since when it has held', () => {
+    const rs = scored(3, 2, 3, 4, 3)
+    expect(sinceMinute(rs, 4)).toBe(25)
+    expect(sinceMinute(rs, 1)).toBe(20)
+    expect(sinceMinute(rs, 0)).toBe(15)
+  })
+
+  it('gives a bar the reading that stood at its end', () => {
+    const rs = scored(1, 2, 3)
+    expect(readingAt(rs, 20)?.minute).toBe(20)
+    expect(readingAt(rs, 23)?.minute).toBe(20)
+    expect(readingAt(rs, 10)).toBeNull()
+    expect(readingAt(rs, 30)).toBeNull()
+  })
+
+  it('says which way the day has gone, and sideways near the open', () => {
+    const down = sideReadings(falling, null, [], [])
+    expect(movementOf(down[down.length - 1])).toBe('down')
+    const up = sideReadings(session((m) => 25_000 + m), null, [], [])
+    expect(movementOf(up[up.length - 1])).toBe('up')
+    const wave = sideReadings(session((m) => 25_000 + 60 * Math.sin((m * Math.PI) / 30), 180), null, [], [])
+    expect(movementOf(wave.find((r) => r.minute === 120)!)).toBe('sideways')
+  })
 })

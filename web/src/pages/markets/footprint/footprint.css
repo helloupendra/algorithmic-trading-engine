@@ -198,3 +198,84 @@
   .fp__controls > * { flex: 0 0 auto; }
   .fp__scroll { max-height: 66vh; }
 }
+
+/* The signal over the ladder (SignalBoard.tsx) and its marks in it. The side is always said in words and by direction, not by colour alone. */
+.fpsig {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 14px 24px;
+  padding: 16px 20px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+.fpsig--buy { border-color: color-mix(in srgb, var(--pos) 45%, var(--line)); background: linear-gradient(100deg, var(--pos-soft), transparent 46%), var(--surface); }
+.fpsig--sell { border-color: color-mix(in srgb, var(--neg) 45%, var(--line)); background: linear-gradient(100deg, var(--neg-soft), transparent 46%), var(--surface); }
+.fpsig p, .fpsig h2, .fpsig h3 { margin: 0; }
+.fpsig__call { display: flex; align-items: center; gap: 18px; min-width: 0; }
+.fpsig__dial { flex: 0 0 160px; width: 160px; height: 100px; }
+.fpsig__seg { fill: var(--surface3); }
+.fpsig__seg--sell.is-on { fill: var(--neg); }
+.fpsig__seg--buy.is-on { fill: var(--pos); }
+.fpsig__seg--mid.is-on { fill: var(--text-3); }
+.fpsig__needle { fill: var(--text); transition: transform 0.35s ease; }
+.fpsig__hub { fill: var(--text); }
+.fpsig__end { font-size: 11px; font-weight: 600; }
+.fpsig__end--sell { fill: var(--neg); }
+.fpsig__end--buy { fill: var(--pos); }
+.fpsig__when { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--text-2); font-size: var(--fs-s); font-variant-numeric: tabular-nums; }
+.fpsig__latest { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }
+.fpsig__latest:hover { text-decoration: underline; }
+.fpsig .fpsig__title { margin: 2px 0 4px; font-size: 38px; line-height: 1.1; font-weight: 750; letter-spacing: -0.03em; color: var(--text-2); }
+.fpsig--buy .fpsig__title { color: var(--pos); }
+.fpsig--sell .fpsig__title { color: var(--neg); }
+.fpsig__sub { line-height: 1.45; }
+.fpsig__move, .fpsig__trade { min-width: 0; padding-left: 24px; border-left: 1px solid var(--line-soft); line-height: 1.5; }
+.fpsig h3 { font-size: 16px; font-weight: 650; }
+.fpsig__move ul { margin: 6px 0 0; padding-left: 16px; color: var(--text-2); font-size: 13.5px; }
+.fpsig__move li + li { margin-top: 3px; }
+.fpsig__trade { font-size: 13.5px; font-variant-numeric: tabular-nums; }
+.fpsig .fpsig__strike { margin-top: 2px; }
+.fpsig__strike b { font-size: 22px; letter-spacing: -0.02em; }
+.fpsig .fpsig__fail { margin-top: 6px; }
+.fpsig__muted { color: var(--text-2); }
+
+.fpsig__strip { position: relative; grid-column: 1 / -1; padding-bottom: 18px; border-radius: 6px; }
+.fpsig__strip:focus-within { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+.fpsig__strip svg { display: block; width: 100%; height: 44px; }
+.fpsig__strip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: ew-resize; }
+.fpsig__mid { stroke: var(--line-strong); stroke-width: 1; }
+.fpsig__at { fill: var(--brand-soft); stroke: var(--brand); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.fpsig__tick { fill: var(--text-3); }
+.fpsig__tick.is-buy { fill: var(--pos); }
+.fpsig__tick.is-sell { fill: var(--neg); }
+.fpsig__tick:not(.is-strong) { fill-opacity: 0.35; }
+.fpsig__hours span { position: absolute; bottom: 0; transform: translateX(-50%); color: var(--text-3); font-size: 11px; font-variant-numeric: tabular-nums; }
+.fpsig__record { grid-column: 1 / -1; padding-top: 10px; border-top: 1px solid var(--line-soft); color: var(--text-2); font-size: 13px; line-height: 1.5; }
+.fpsig__record b { color: var(--text); }
+.fpsig__wait { padding: 14px 18px; border: 1px solid var(--line-soft); border-radius: var(--radius); background: var(--surface); color: var(--text-2); }
+
+.fp__ladder svg { cursor: pointer; }
+.fp-sig { font-family: var(--sans, inherit); font-size: 11px; font-weight: 700; }
+.fp-sig-bg--CE { fill: var(--pos); }
+.fp-sig-bg--PE { fill: var(--neg); }
+.fp-sig--on { fill: var(--surface); }
+.fp-sig--lean-CE { fill: var(--pos); font-weight: 500; }
+.fp-sig--lean-PE { fill: var(--neg); font-weight: 500; }
+.fp-sig--none { fill: var(--text-3); font-weight: 500; }
+.fp-picked { fill: none; stroke: var(--brand); stroke-width: 1.5; pointer-events: none; }
+.fp-turn { pointer-events: none; }
+
+@media (max-width: 1180px) {
+  .fpsig { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .fpsig__call { grid-column: 1 / -1; }
+  .fpsig__move { padding-left: 0; border-left: 0; }
+}
+@media (max-width: 640px) {
+  .fpsig { grid-template-columns: minmax(0, 1fr); padding: 14px; }
+  .fpsig__trade { padding-left: 0; border-left: 0; }
+  .fpsig__call { gap: 12px; }
+  .fpsig__dial { flex-basis: 116px; width: 116px; height: 73px; }
+  .fpsig .fpsig__title { font-size: 30px; }
+}
+@media (prefers-reduced-motion: reduce) { .fpsig__needle { transition: none; } }

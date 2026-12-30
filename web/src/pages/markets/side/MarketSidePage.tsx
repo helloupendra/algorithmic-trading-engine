@@ -7,18 +7,16 @@
  * how often such a reading was followed: about half the time, so it describes
  * the market and is not a signal. No strategy reads it.
  */
-import { useMemo, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { EmptyState, InlineError, Loading, Panel } from '../../../components/ui'
 import {
   AFTER,
-  READ_EVERY,
   SIDE_KEYS,
   SIDE_RECORD,
   SIDE_TEXT,
   afterwards,
   sceneOf,
-  sideReadings,
   sideTitle,
   strikesFor,
   tally,
@@ -27,18 +25,14 @@ import {
   type SideKey,
   type SideReading,
 } from '../../../lib/marketSide'
-import { useFootprint, useOptionChainView, useOptionFlow, useVolumeProfile, useVolumeZones } from '../../../lib/queries'
+import { useVolumeZones } from '../../../lib/queries'
 import type { OptionChain } from '../../../lib/types'
-import { clock, dayLabel, price0, price2, profile } from '../../../lib/volumeProfile'
-import { istMinute, nearestZones, zoneRange } from '../../../lib/volumeZones'
+import { clock, dayLabel, price0, price2 } from '../../../lib/volumeProfile'
+import { nearestZones, zoneRange } from '../../../lib/volumeZones'
 import { SideDayChart } from './SideDayChart'
+import { NIFTY, useChainAt, useMarketSide } from './useMarketSide'
 import './marketSide.css'
 
-const NIFTY = 'NIFTY'
-const OPEN_MINUTE = 555
-
-const minuteOf = (utc: string) => istMinute(utc).minute
-const utcAt = (day: string, minute: number) => new Date(Date.parse(`${day}T00:00:00+05:30`) + (OPEN_MINUTE + minute) * 60_000).toISOString()
 const shortDate = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' })
 
 export function MarketSidePage() {
@@ -58,36 +52,7 @@ export function MarketSidePage() {
       { replace: true },
     )
 
-  const vp = useVolumeProfile(NIFTY, asked, 2)
-  const sessions = vp.data?.sessions ?? []
-  const session = sessions[sessions.length - 1]
-  const before = sessions[sessions.length - 2]
-  const day = session?.date ?? null
-
-  // The recorder holds two contracts around an expiry: the one it recorded most of.
-  const ask = { date: day, barMinutes: READ_EVERY, step: 100 }
-  const first = useFootprint({ ...ask, securityId: null }, day != null)
-  const busiest = first.data?.session === day ? [...first.data.contracts].sort((a, b) => b.rows - a.rows)[0] : undefined
-  const other = busiest && busiest.securityId !== first.data?.securityId ? busiest.securityId : null
-  const second = useFootprint({ ...ask, securityId: other }, other != null)
-  const footprint = (other != null ? second : first).data
-  const flow = useOptionFlow(day ? NIFTY : '', day, 5)
-
-  const live = Boolean(vp.data?.live && session && !session.complete)
-  const readings = useMemo(() => {
-    if (!session) return []
-    const p = before ? profile(before, 10) : null
-    const delta = footprint?.session === session.date ? footprint.bars.map((b) => ({ m0: minuteOf(b.startUtc), buy: b.buy, sell: b.sell })) : []
-    const oi =
-      flow.data?.sessionDate === session.date
-        ? flow.data.candles.flatMap((c) => (c.oiDelta == null ? [] : [{ m1: minuteOf(c.startUtc) + 5, oiDelta: c.oiDelta }]))
-        : []
-    const all = sideReadings(session, p, delta, oi)
-    if (session.complete || !vp.data) return all
-    // A minute still trading is not read.
-    const now = minuteOf(vp.data.serverUtc)
-    return all.filter((r) => r.minute <= now)
-  }, [session, before, footprint, flow.data, vp.data])
+  const { vp, session, day, live, readings, days, latestDay } = useMarketSide(asked)
 
   const pinned = at != null ? readings.findIndex((r) => r.minute === at) : -1
   const index = pinned >= 0 ? pinned : readings.length - 1
@@ -95,11 +60,9 @@ export function MarketSidePage() {
   const newest = index === readings.length - 1
   const pick = (i: number) => set({ at: i === readings.length - 1 ? null : String(readings[i].minute) })
 
-  const latestDay = first.data?.sessions[0] ?? day
-  const chain = useOptionChainView(day ? NIFTY : '', undefined, reading && day && !(newest && day === latestDay) ? utcAt(day, reading.minute) : undefined)
+  const chain = useChainAt(day, latestDay, reading, newest)
   const zones = useVolumeZones({ underlying: NIFTY, day, symbol: session?.futureSymbol ?? null, at: null, mode: 'fixed', timeframe: 5 }, { enabled: day != null && newest, live })
 
-  const days = first.data?.sessions ?? (day ? [day] : [])
   const near = newest && zones.data && !zones.data.reason ? nearestZones(zones.data) : null
 
   return (
