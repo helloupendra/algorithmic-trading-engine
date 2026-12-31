@@ -3182,6 +3182,7 @@ const MODEL_NAMES: Record<string, string> = {
   'nvidia/nemotron-3.5-lightning-30b-a3b': 'Nemotron 3.5 Lightning',
   'nvidia/nemotron-3-embed-1b': 'Nemotron 3 Embed',
   'nvidia/nemotron-3.5-embed-1b': 'Nemotron 3.5 Embed',
+  'local:BAAI/bge-small-en-v1.5': 'BGE Small · this server',
   'moonshotai/kimi-k3': 'Kimi K3',
   'z-ai/glm-5.3': 'GLM-5.3',
   'z-ai/glm-5.3-flash': 'GLM-5.3 Flash',
@@ -3222,7 +3223,7 @@ export function modelVendor(id: string): string {
 
 /** A model that makes vectors rather than answers: it cannot sit in a chat chain, and only it can sit in embed's. */
 export function isEmbeddingModel(id: string): boolean {
-  return /embed|rerank/i.test(id)
+  return /^local:|embed|rerank/i.test(id)
 }
 
 const OUTCOMES: Record<CallOutcome, { label: string; tone: Tone; means: string }> = {

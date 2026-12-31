@@ -31,7 +31,7 @@ import type { AiModel, AiModelHealth, AiModelsResponse, AiTier, ModelTestResult 
 import { formatDateTime } from '../../lib/format'
 import { Badge, EmptyState, InlineError, Loading, Panel } from '../../components/ui'
 import { IconChip, IconLayers, IconSearch, IconServer } from '../../components/icons'
-import { BedrockLines, CallLink, ChainChips, ChainEditor, HealthLine, KeyBadge, nvidiaRole } from './parts'
+import { BedrockLines, CallLink, ChainChips, ChainEditor, HealthLine, KeyBadge, LocalEmbeddingLine, embedModelOf, nvidiaRole } from './parts'
 import { errorText, useNow } from './common'
 import '../system/health/health.css'
 import './ai.css'
@@ -266,6 +266,7 @@ export function AiModelsPage() {
   const now = useNow(30_000)
   const data = models.data
   const provider = overview.data?.provider
+  const embedModel = overview.data ? embedModelOf(overview.data.tiers) : undefined
 
   const onTest = (id: string) => {
     setTests((t) => ({ ...t, [id]: { pending: true } }))
@@ -305,7 +306,7 @@ export function AiModelsPage() {
               <b>{provider.name}</b>
               <span className="mono ai-provider__url">{provider.baseUrl}</span>
               <KeyBadge configured={provider.keyConfigured} />
-              <span className="faint">{nvidiaRole(provider)}</span>
+              <span className="faint">{nvidiaRole(provider, embedModel)}</span>
             </>
           ) : overview.isError ? (
             <span className="warn">The provider could not be read: {errorText(overview.error)}</span>
@@ -319,6 +320,7 @@ export function AiModelsPage() {
           <a href="/docs/modules/external-integrations/">Data sharing and retention</a>
         </p>
         {provider && <BedrockLines provider={provider} />}
+        <LocalEmbeddingLine model={embedModel} />
         {data && <CatalogLine data={data} />}
       </section>
 

@@ -15,6 +15,7 @@ public class AiCostsTests
     [Theory]
     [InlineData("claude-code:claude-opus-5-5", AiCosts.Subscription, 0.0)]
     [InlineData("nvidia/nemotron-3.5-embed-1b", AiCosts.Free, 0.0)]
+    [InlineData(AiCatalog.LocalEmbeddingModel, AiCosts.Free, 0.0)]
     [InlineData("", AiCosts.None, 0.0)]
     [InlineData(null, AiCosts.None, 0.0)]
     // 1,000,000 in at $4 and 100,000 out at $20 a million.

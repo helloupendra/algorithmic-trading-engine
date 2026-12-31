@@ -227,8 +227,12 @@ public sealed class AiSettings
     /// Once the memories outgrow the budget, the lowest cosine similarity to
     /// the question a memory may have and still be read. Unrelated passages
     /// score about 0.1 to 0.3 with Nemotron 3 Embed; a matching one 0.5 or more.
+    /// The desk's own model has its own (<see cref="AiLocalEmbeddingSettings.MemoryMinScore"/>).
     /// </summary>
     public double MemoryMinScore { get; set; } = 0.3;
+
+    /// <summary>The lowest similarity a memory may have with <paramref name="model"/>'s vectors: each model has its own scale.</summary>
+    public double MemoryMinScoreFor(string model) => AiCatalog.IsLocal(model) ? LocalEmbedding.MemoryMinScore : MemoryMinScore;
 
     /// <summary>Whether the daily check proposes a lesson for a question the Assistant got wrong (for the owner to approve).</summary>
     public bool LessonsFromCheck { get; set; } = true;
@@ -253,6 +257,9 @@ public sealed class AiSettings
 
     /// <summary>Claude on Amazon Bedrock, the second provider (<see cref="BedrockClaudeClient"/>); off until the owner turns it on.</summary>
     public AiBedrockSettings Bedrock { get; set; } = new();
+
+    /// <summary>The desk's own embedding model, on the server's CPU (<see cref="LocalEmbeddingClient"/>).</summary>
+    public AiLocalEmbeddingSettings LocalEmbedding { get; set; } = new();
 
     /// <summary>Open models on Amazon Bedrock, the third provider (<see cref="BedrockOpenChatClient"/>); on unless the owner turns it off.</summary>
     public AiBedrockOpenSettings BedrockOpen { get; set; } = new();
@@ -282,6 +289,19 @@ public sealed class AiSettings
     public bool HasMemory(string agentKey) =>
         MemoryEnabled && MemoryAgents.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
             .Contains(agentKey, StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>The <c>Ai:LocalEmbedding</c> section: the embedding model on the desk's own server.</summary>
+public sealed class AiLocalEmbeddingSettings
+{
+    /// <summary>On: the re-embedding moves search and memory to it where its files are installed. Off: it is never started.</summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// As <see cref="AiSettings.MemoryMinScore"/>, for this model: its similarities sit high and close together, so
+    /// Nemotron's 0.3 would let everything in.
+    /// </summary>
+    public double MemoryMinScore { get; set; } = 0.55;
 }
 
 /// <summary>

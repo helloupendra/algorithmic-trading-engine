@@ -241,6 +241,7 @@ public class AiController : ControllerBase
         foreach (var claude in AiCatalog.BedrockModels) owners[claude.Id] = "anthropic";
         foreach (var open in AiCatalog.BedrockOpenModels) owners[open.Id] = AiCatalog.BedrockOpenModelId(open.Id).Split('.')[0];
         foreach (var cli in AiCatalog.ClaudeCodeModels) owners[cli.Id] = "anthropic";
+        owners[AiCatalog.LocalEmbeddingModel] = "BAAI";
         var s = _settings.CurrentValue;
         var ids = inUse.Concat(owners.Keys.Where(id => !inUse.Contains(id)).OrderBy(id => id, StringComparer.Ordinal));
 
@@ -254,7 +255,7 @@ public class AiController : ControllerBase
             tests.TryGetValue(id, out var test) ? test : null,
             usage.TryGetValue(id, out var used) ? used : new AiModelUsage(0, 0, 0, null),
             AiCatalog.IsEmbeddingModel(id),
-            AiCatalog.IsBedrock(id) ? AiCatalog.BedrockModelIds.Contains(id) || id == AiEmbedder.Target(s)
+            AiCatalog.IsBedrock(id) ? AiCatalog.BedrockModelIds.Contains(id) || id == AiCatalog.BedrockPrefix + s.Bedrock.EmbeddingModel
             : AiCatalog.IsBedrockOpen(id) ? AiCatalog.BedrockOpenModelIds.Contains(id)
             : AiCatalog.IsClaudeCode(id) ? AiCatalog.ClaudeCodeModelIds.Contains(id)
             : list.Models.Count == 0 || owners.ContainsKey(id))
@@ -265,6 +266,7 @@ public class AiController : ControllerBase
             Available = AiCatalog.IsBedrock(id) ? s.Bedrock.Enabled
                 : AiCatalog.IsBedrockOpen(id) ? s.BedrockOpen.Enabled
                 : AiCatalog.IsClaudeCode(id) ? s.ClaudeCode.Enabled
+                : AiCatalog.IsLocal(id) ? s.LocalEmbedding.Enabled
                 : s.KeyConfigured,
             Price = AiGateway.Price(id, s) is { } p ? new AiModelPriceDto(p.Input, p.Output, p.CacheRead, p.CacheWrite, AiModelPrice.Note) : null,
         }).ToList();
@@ -498,7 +500,7 @@ public class AiController : ControllerBase
 
         return Ok(new AiEmbeddingsDto(
             active,
-            AiEmbedder.Target(s),
+            embedder.Target,
             s.Bedrock.Enabled,
             AiReembedder.Running,
             switched is null ? null : new AiEmbeddingSwitchDto(switched.Value, Utc(switched.UpdatedUtc), switched.UpdatedBy, switched.Reason),
@@ -521,7 +523,8 @@ public class AiController : ControllerBase
             .Select(c => new { c.CreatedUtc, c.Error }).FirstOrDefaultAsync(cancellationToken);
         if (embedder.Last is { Ok: true } answered && !(worked > answered.Utc)) worked = answered.Utc;
 
-        string? error = !embedder.CanEmbed(active) ? "its provider has no key on the server, or is switched off"
+        string? error = !embedder.CanEmbed(active) ? AiCatalog.IsLocal(active) ? "its files are not on this server"
+            : "its provider has no key on the server, or is switched off"
             : embedder.Last is { } last ? (last.Ok ? null : last.Error)
             : failed is not null && !(worked > failed.CreatedUtc) ? failed.Error
             : null;
@@ -529,15 +532,14 @@ public class AiController : ControllerBase
     }
 
     /// <summary>
-    /// Embeds every memory and doc passage again with Bedrock's model and, only when all are done, switches search
-    /// and memory to it. Runs in the background and answers 202; the result is one row on the Calls tab (agent
+    /// Embeds every memory and doc passage again with the embedder's target (the desk's own model where it is installed,
+    /// else Bedrock's) and, only when all are done, switches search and memory to it. Runs in the background and answers 202; the result is one row on the Calls tab (agent
     /// <c>reembed</c>).
     /// </summary>
     [HttpPost("embeddings/reembed")]
-    public IActionResult Reembed()
+    public IActionResult Reembed([FromServices] AiEmbedder embedder)
     {
-        var s = _settings.CurrentValue;
-        if (!s.Bedrock.Enabled) return Conflict(new { error = "Amazon Bedrock is off (Ai:Bedrock:Enabled is false): there is nothing to switch to." });
+        if (embedder.TargetProblem is { } problem) return Conflict(new { error = problem });
         if (AiReembedder.Running) return Conflict(new { error = "A re-embedding is already running." });
         if (_scopes is null) return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "The API cannot run background work here." });
 
@@ -553,11 +555,11 @@ public class AiController : ControllerBase
             }
             catch (Exception ex)
             {
-                logger?.LogWarning(ex, "Re-embedding with Bedrock failed");
+                logger?.LogWarning(ex, "Re-embedding failed");
             }
         });
 
-        return Accepted(new { started = true, model = AiEmbedder.Target(s) });
+        return Accepted(new { started = true, model = embedder.Target });
     }
 
     // ---------- telegram ----------------------------------------------------
@@ -1442,6 +1444,8 @@ public class AiController : ControllerBase
         ? $"GET {AmazonTranscribeClient.Endpoint(_settings.CurrentValue.Voice.TranscribeRegion.Trim())}"
         : AiCatalog.IsClaudeCode(model)
             ? $"claude -p --model {AiCatalog.ClaudeCodeModelId(model)} (the Claude Code CLI on the server, no tools)"
+        : AiCatalog.IsLocal(model)
+            ? $"python tools/embed_texts.py ({model[AiCatalog.LocalPrefix.Length..]} on this server; nothing leaves it)"
             : $"POST {ChatEndpoint(model)}";
 
     /// <summary>

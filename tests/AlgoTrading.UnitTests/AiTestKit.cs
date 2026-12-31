@@ -1,6 +1,7 @@
 using System.Net;
 using System.Security.Claims;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using AlgoTrading.Api.Controllers;
 using AlgoTrading.Infrastructure.Ai;
@@ -104,6 +105,9 @@ internal static class AiTestKit
 
         public required AiEmbedder Embedder { get; init; }
 
+        /// <summary>A scripted helper for the desk's own embedding model; not installed until a test says so.</summary>
+        public required FakeLocalModel Local { get; init; }
+
         /// <summary>A scripted Bedrock OpenAI-compatible endpoint for the open models, keyed by Bedrock's model id: nothing here reaches AWS.</summary>
         public required FakeProvider Open { get; init; }
 
@@ -141,7 +145,8 @@ internal static class AiTestKit
         var claude = new FakeClaude();
         var claudeClient = ClaudeClient(monitor, claude);
         var runtime = new FakeRuntime();
-        var embedder = new AiEmbedder(client, monitor, new BedrockEmbeddingClient(monitor, runtime));
+        var local = new FakeLocalModel();
+        var embedder = new AiEmbedder(client, monitor, new BedrockEmbeddingClient(monitor, runtime), local: new LocalEmbeddingClient(local, monitor));
         var open = new FakeProvider();
         var signer = new FakeSigner();
         var openClient = new BedrockOpenChatClient(new Factory(open), monitor, signer);
@@ -159,6 +164,7 @@ internal static class AiTestKit
             ClaudeClient = claudeClient,
             Runtime = runtime,
             Embedder = embedder,
+            Local = local,
             Open = open,
             Signer = signer,
             OpenClient = openClient,
@@ -166,6 +172,33 @@ internal static class AiTestKit
             Gateway = new AiGateway(db, store, client, limiter, toolbox, health, monitor, NullLogger<AiGateway>.Instance,
                 router: new AiChatRouter(client, claudeClient, openClient)),
         };
+    }
+
+    /// <summary>
+    /// What <c>tools/embed_texts.py</c> answers, without Python: a vector of the text's words, and the requests it was
+    /// given. <see cref="FailWith"/> makes every request from <see cref="FailFrom"/> on fail, as a helper that died would.
+    /// </summary>
+    public sealed class FakeLocalModel : ILocalEmbeddingHost
+    {
+        public bool Installed { get; set; }
+
+        public List<(string Kind, IReadOnlyList<string> Texts, TimeSpan Timeout)> Requests { get; } = [];
+
+        public string? FailWith { get; set; }
+
+        public int FailFrom { get; set; } = 1;
+
+        /// <summary>Said in place of the vectors.</summary>
+        public string? Says { get; set; }
+
+        public Task<string> AskAsync(string request, TimeSpan timeout, CancellationToken cancellationToken)
+        {
+            var body = JsonNode.Parse(request)!;
+            var texts = body["texts"]!.AsArray().Select(t => t!.GetValue<string>()).ToList();
+            Requests.Add((body["kind"]!.GetValue<string>(), texts, timeout));
+            if (FailWith is not null && Requests.Count >= FailFrom) throw new AiAttemptFailedException(FailWith);
+            return Task.FromResult(Says ?? JsonSerializer.Serialize(new { vectors = texts.Select(FakeProvider.WordVector), tokens = texts.Count }));
+        }
     }
 
     /// <summary>

@@ -337,9 +337,23 @@ public static partial class AiCatalog
 
     public static bool IsAmazonTranscribe(string model) => model == AmazonTranscribeModel;
 
+    /// <summary>A model that runs on the desk's own server (<see cref="LocalEmbeddingClient"/>): no key, no bill.</summary>
+    public const string LocalPrefix = "local:";
+
+    public const string LocalProviderName = "This server";
+
+    /// <summary>
+    /// The desk's own embedding model: BAAI's bge-small-en-v1.5 (MIT), 384 numbers a text, 133 MB of weights, read by
+    /// <c>tools/embed_texts.py</c> at a pinned revision.
+    /// </summary>
+    public const string LocalEmbeddingModel = LocalPrefix + "BAAI/bge-small-en-v1.5";
+
+    public static bool IsLocal(string model) => model.StartsWith(LocalPrefix, StringComparison.Ordinal);
+
     /// <summary>Who serves <paramref name="model"/>, as the console names it.</summary>
     public static string ProviderOf(string model) =>
         IsClaudeCode(model) ? ClaudeCodeProviderName
+        : IsLocal(model) ? LocalProviderName
         : IsBedrock(model) ? BedrockProviderName
         : IsBedrockOpen(model) ? BedrockOpenProviderName
         : IsPolly(model) ? PollyProviderName
@@ -365,13 +379,13 @@ public static partial class AiCatalog
     public const string Memory = "memory";
 
     /// <summary>
-    /// The model that embeds the docs, the memories and the queries until the owner re-embeds them with Bedrock's
-    /// (<see cref="AiEmbedder"/>): the embed tier's one model. NVIDIA retired nemotron-3-embed-1b on 23 Nov 2026
+    /// The model that embeds the docs, the memories and the queries until a re-embedding moves them to another
+    /// (<see cref="AiEmbedder"/>): the embed tier's first model. NVIDIA retired nemotron-3-embed-1b on 23 Nov 2026
     /// (http 410); a passage or memory it embedded is embedded again with this one, as after any change of model.
     /// </summary>
     public const string EmbeddingModel = "nvidia/nemotron-3.5-embed-1b";
 
-    /// <summary>The one-off job that embeds every memory and doc passage again with Bedrock's model, then switches to it: named on its call.</summary>
+    /// <summary>The one-off job that embeds every memory and doc passage again with another model, then switches to it: named on its call.</summary>
     public const string Reembed = "reembed";
 
     /// <summary>The scheduled agents of Phase 3.</summary>
@@ -1155,6 +1169,9 @@ public static partial class AiCatalog
         new("ProsusAI/finbert", "Sentiment classifier, not an LLM",
             "Hugging Face weights at a pinned revision, run on the server's CPU",
             "News sentiment in market intelligence (analysis/news.py)"),
+        new("BAAI/bge-small-en-v1.5", "Embedding model, not an LLM",
+            "Hugging Face weights at a pinned revision, run on the server's CPU",
+            "Search in the docs and the agents' memory, once the re-embedding switched to it (tools/embed_texts.py)"),
     ];
 
     public static AiTierDef? Tier(string? key) =>
@@ -1199,8 +1216,8 @@ public static partial class AiCatalog
 
     /// <summary>The re-embedding's pseudo-agent: named on its one call.</summary>
     public static readonly AiAgentDef ReembedAgent = new(
-        Reembed, 0, "Re-embedding", "Embeds every memory and doc passage again with Bedrock's Titan, then switches the desk to it.",
-        "Moves search and memory off NVIDIA in one step: nothing changes unless every vector is made.", "Once, when the owner asks", "2",
+        Reembed, 0, "Re-embedding", "Embeds every memory and doc passage again with the desk's own model (or Bedrock's Titan), then switches the desk to it.",
+        "Moves search and memory to another model in one step: nothing changes unless every vector is made.", "Once, when the owner asks", "2",
         Built: true, "embed", "The memories' and the docs' own text.", NoOrders);
 
     /// <summary>The voice transcription's pseudo-agent: named on its calls.</summary>
@@ -1247,7 +1264,8 @@ public static partial class AiCatalog
 
     /// <summary>True for a model that makes vectors rather than answers: it cannot sit in a chat chain.</summary>
     public static bool IsEmbeddingModel(string id) =>
-        id.Contains("embed", StringComparison.OrdinalIgnoreCase)
+        IsLocal(id)
+        || id.Contains("embed", StringComparison.OrdinalIgnoreCase)
         || id.Contains("rerank", StringComparison.OrdinalIgnoreCase)
         || Tiers.Any(t => !t.Chat && t.DefaultChain.Contains(id));
 }

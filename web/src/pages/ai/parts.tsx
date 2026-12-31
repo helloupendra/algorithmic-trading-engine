@@ -30,7 +30,7 @@ import {
   toolLabel,
 } from '../../lib/ai'
 import { ACTION_TOOLS } from '../../lib/aiActions'
-import type { AiModel, AiModelHealth, AiProvider, AiToolStep, FeedbackScore } from '../../lib/ai'
+import type { AiModel, AiModelHealth, AiProvider, AiTier, AiToolStep, FeedbackScore } from '../../lib/ai'
 import { Badge } from '../../components/ui'
 
 export { CopyButton } from '../../components/CopyButton'
@@ -316,9 +316,27 @@ export function KeyBadge({ configured }: { configured: boolean }) {
   return <Badge tone={configured ? 'pos' : 'warn'}>{configured ? 'key configured' : 'no key on the server'}</Badge>
 }
 
-/** What NVIDIA still does: every chain while Bedrock is off, else only the embeddings. */
-export function nvidiaRole(provider: AiProvider): string {
-  return provider.bedrock?.enabled || provider.bedrockOpen?.enabled ? 'embeddings only; no chain asks it' : 'every chain'
+/** What NVIDIA still does: every chain while Bedrock is off, else only the embeddings, until those moved to another model. */
+export function nvidiaRole(provider: AiProvider, embedModel?: string): string {
+  if (!provider.bedrock?.enabled && !provider.bedrockOpen?.enabled) return 'every chain'
+  return embedModel && !embedModel.startsWith('nvidia/') ? 'not asked now' : 'embeddings only; no chain asks it'
+}
+
+/** The desk's own embedding model, once search and memory moved to it. */
+export function LocalEmbeddingLine({ model }: { model: string | undefined }) {
+  if (!model?.startsWith('local:')) return null
+  return (
+    <div className="ai-provider__line">
+      <b>This server</b>
+      <span className="mono ai-provider__url">{model.slice('local:'.length)}</span>
+      <span className="faint">search in the docs and the agents' memory · no key, no bill, nothing leaves the server</span>
+    </div>
+  )
+}
+
+/** The model the embed tier uses now. */
+export function embedModelOf(tiers: AiTier[]): string | undefined {
+  return tiers.find((t) => !t.chat)?.chain[0]
 }
 
 /**

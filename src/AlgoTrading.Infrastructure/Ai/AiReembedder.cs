@@ -5,7 +5,6 @@ using AlgoTrading.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 
 namespace AlgoTrading.Infrastructure.Ai;
 
@@ -13,25 +12,23 @@ namespace AlgoTrading.Infrastructure.Ai;
 public sealed record AiReembedResult(bool Ok, string Model, int Memories, int Passages, string? Error, long CallId);
 
 /// <summary>
-/// The one-off move of search and memory to Bedrock's embedding model (Titan): every memory and every doc passage
-/// is embedded again with it, and only when all of them are does the desk switch to it
-/// (<see cref="AiEmbedder.ActiveModelKey"/>).
+/// The one-off move of search and memory to another embedding model (<see cref="AiEmbedder.Target"/>: the desk's own,
+/// or Bedrock's Titan): every memory and every doc passage is embedded again with it, and only when all of them are does
+/// the desk switch to it (<see cref="AiEmbedder.ActiveModelKey"/>).
 /// </summary>
 /// <remarks>
 /// <para>
-/// All or nothing. The vectors are made first, in memory (the docs are about 1,300 passages, the memories a few
-/// dozen); then they, their model's name and the switch are saved in one transaction. A failure part-way changes
+/// All or nothing. The vectors are made first, in memory (on 1 Jan 2027: 1,997 doc passages and 188 memories); then they, their model's name and the switch are saved in one transaction. A failure part-way changes
 /// nothing: search and memory carry on with the model they had, and the call's row says what failed.
 /// </para>
 /// <para>
-/// It runs only while Bedrock is on, and one at a time. It is one row on the Calls tab (agent <c>reembed</c>), with
+/// It runs only while that model can be asked, and one at a time. It is one row on the Calls tab (agent <c>reembed</c>), with
 /// the counts, the tokens and the time.
 /// </para>
 /// </remarks>
 public sealed class AiReembedder(
     TradingDbContext db,
     AiDocIndex index,
-    IOptionsMonitor<AiSettings> settings,
     ILogger<AiReembedder>? logger = null,
     TimeProvider? time = null)
 {
@@ -48,9 +45,8 @@ public sealed class AiReembedder(
 
     public async Task<AiReembedResult> RunAsync(string requestedBy, CancellationToken cancellationToken)
     {
-        var s = settings.CurrentValue;
-        string model = AiEmbedder.Target(s);
-        if (!s.Bedrock.Enabled) return new AiReembedResult(false, model, 0, 0, "Amazon Bedrock is off (Ai:Bedrock:Enabled is false).", 0);
+        string model = index.Embedder.Target;
+        if (index.Embedder.TargetProblem is { } problem) return new AiReembedResult(false, model, 0, 0, problem, 0);
         if (!await OneAtATime.WaitAsync(0, cancellationToken)) return new AiReembedResult(false, model, 0, 0, "A re-embedding is already running.", 0);
 
         try

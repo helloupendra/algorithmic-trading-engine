@@ -25,7 +25,7 @@ public sealed record AiRecalled(long Id, string Kind, string Text, string Contex
 /// fit <see cref="AiSettings.MemoryBudgetChars"/> and
 /// <see cref="AiSettings.MemoryMaxItems"/>, every one is sent and nothing is
 /// embedded. Past that the question is embedded and the memories are ranked
-/// by cosine similarity, and those below <see cref="AiSettings.MemoryMinScore"/>
+/// by cosine similarity, and those below <see cref="AiSettings.MemoryMinScoreFor"/>
 /// stay out. When no embedding model answers, they are ranked by the words
 /// they share with the question (<see cref="AiWordSearch"/>), and the newest
 /// fill what is left: memory must never stop an answer.
@@ -160,6 +160,10 @@ public sealed class AiMemoryBook(
         return text.ToString();
     }
 
+    /// <summary>Whether <paramref name="memory"/>'s vector is missing, or is another model's than the active one.</summary>
+    public async Task<bool> NeedsEmbeddingAsync(AiMemory memory, CancellationToken cancellationToken) =>
+        memory.EmbeddingModel != await _embedder.ActiveModelAsync(db, cancellationToken);
+
     /// <summary>
     /// Embeds <paramref name="memory"/>'s text as it stands, with an audit row.
     /// A failure leaves it without a vector; it is embedded again when it is
@@ -223,7 +227,7 @@ public sealed class AiMemoryBook(
             var ranked = ordered
                 .Where(m => m.Embedding.Length > 0)
                 .Select(m => (Memory: m, Score: Dot(q, AiDocIndex.Unit(m.Embedding))))
-                .Where(x => x.Score >= s.MemoryMinScore)
+                .Where(x => x.Score >= s.MemoryMinScoreFor(model))
                 .OrderByDescending(x => x.Score)
                 .Select(x => (x.Memory, (double?)x.Score))
                 .Concat(ordered.Where(m => m.Embedding.Length == 0).Select(m => (m, (double?)null)))

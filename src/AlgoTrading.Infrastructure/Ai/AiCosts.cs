@@ -19,7 +19,7 @@ public static class AiCosts
     /// <summary>Covered by the owner's Claude subscription: nothing extra.</summary>
     public const string Subscription = "subscription";
 
-    /// <summary>A provider's free tier.</summary>
+    /// <summary>A provider's free tier, or a model on the desk's own server.</summary>
     public const string Free = "free";
 
     /// <summary>Billed by the token; the amount is an estimate from list prices.</summary>
@@ -45,6 +45,7 @@ public static class AiCosts
             return Priced(settings.Bedrock.Prices, model[AiCatalog.BedrockPrefix.Length..], promptTokens, completionTokens);
         if (model.StartsWith(AiCatalog.BedrockOpenPrefix, StringComparison.Ordinal))
             return Priced(settings.BedrockOpen.Prices, model[AiCatalog.BedrockOpenPrefix.Length..], promptTokens, completionTokens);
+        if (AiCatalog.IsLocal(model)) return new(Free, 0m);
         // NVIDIA's ids are "owner/model"; its developer tier is free. Any other prefix ("polly:") is a paid service.
         return model.Contains('/') && !model.Contains(':') ? new(Free, 0m) : new(Unpriced, null);
     }

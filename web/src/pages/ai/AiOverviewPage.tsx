@@ -21,20 +21,21 @@ import { Advanced, Badge, EmptyState, InlineError, Loading, Panel, StatTile } fr
 import { IconChip, IconClock, IconLayers, IconPulse, IconUsers } from '../../components/icons'
 import { AiCostPanel } from './AiCostPanel'
 import { EmbeddingNotice } from './EmbeddingNotice'
-import { BedrockLines, CallLink, ChainChips, HealthLine, KeyBadge, ModelLabel, StatusPill, nvidiaRole } from './parts'
+import { BedrockLines, CallLink, ChainChips, HealthLine, KeyBadge, LocalEmbeddingLine, ModelLabel, StatusPill, embedModelOf, nvidiaRole } from './parts'
 import { errorText, useNow } from './common'
 import '../system/health/health.css'
 import './ai.css'
 
 function ProviderPanel({ o }: { o: AiOverview }) {
   const p = o.provider
+  const embedModel = embedModelOf(o.tiers)
   return (
     <section className="ai-provider" aria-label="Provider">
       <div className="ai-provider__line">
         <b>{p.name}</b>
         <span className="mono ai-provider__url">{p.baseUrl}</span>
         <KeyBadge configured={p.keyConfigured} />
-        <span className="faint">{nvidiaRole(p)}</span>
+        <span className="faint">{nvidiaRole(p, embedModel)}</span>
         {p.catalogUrl && (
           <a className="ai-provider__link" href={p.catalogUrl} target="_blank" rel="noreferrer noopener">
             Provider's catalog ↗
@@ -42,6 +43,7 @@ function ProviderPanel({ o }: { o: AiOverview }) {
         )}
       </div>
       <BedrockLines provider={p} />
+      <LocalEmbeddingLine model={embedModel} />
       {!p.keyConfigured && (
         <div className="alert alert--warn ai-flush" role="status">
           No NVIDIA key on the server, so no NVIDIA model can be asked

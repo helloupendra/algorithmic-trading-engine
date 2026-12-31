@@ -120,7 +120,7 @@ Across questions, the desk learns from its own calls which models are answering 
 | Judge | Nemotron 3 Ultra → Nemotron 3 Super → Kimi K3 | The hardest reasoning, few calls a day |
 | Analyst | Kimi K3 → Nemotron 3 Super → GLM-5.3 | Reading data the code computed |
 | Extract | DeepSeek V4.1 Flash → Nemotron 3 Super → Nemotron 3.5 Lightning | High volume, strict JSON |
-| Embed | Nemotron 3 Embed 1B | Search (vectors, not answers); not used yet |
+| Embed | Nemotron 3.5 Embed 1B, until the re-embedding moves it ([Embeddings](#embeddings)) | Search in the docs and memory (vectors, not answers) |
 
 The owner can change a tier's chain, or give one agent its own chain, from the Models and Agents tabs. The change is
 stored in `system_settings` under `ai.`. The defaults are in `AiCatalog` and match `core/llm.py`'s `DEFAULT_CHAINS`,
@@ -128,7 +128,7 @@ which Python scripts use directly. `AiSettingsTests` fails if the two drift.
 
 These are NVIDIA's chains. While Claude on Bedrock is off and the open models there are on (the default), each chat
 tier walks four open models on Bedrock instead, and NVIDIA is not asked ([Open models on Bedrock](#open-models-on-bedrock)).
-NVIDIA still makes the embeddings until Titan answers.
+The embeddings go their own way ([Embeddings](#embeddings)).
 With Claude on, every tier is Claude ([Providers](#providers-nvidia-and-amazon-bedrock)).
 
 ### Latency on the free tier (measured 30 Sep, ~16:30 IST)
@@ -194,7 +194,7 @@ The Claude models a chain may name (Bedrock's Messages API has no model list, so
 | `Region` | `us-east-1` | Where Claude, Titan and the open models are asked. Mumbai's Messages API answered "model does not exist" for these models on 10 Oct. The model ids carry no region prefix; the Global endpoint type routes across regions at no premium. |
 | `EffortByTier` | judge `high`, analyst `high`, extract `low` | Claude's `output_config.effort`. A model's test from the Models tab asks at `low`. |
 | `MinMaxTokens` | 16,000 | The fewest tokens a Claude answer may use: its thinking counts against the limit, and a caller's limit was set for the answer alone |
-| `EmbeddingModel` | `amazon.titan-embed-text-v2:0` | What the re-embedding switches search and memory to ([Embeddings](#embeddings-titan)) |
+| `EmbeddingModel` | `amazon.titan-embed-text-v2:0` | What the re-embedding switches search and memory to where the desk's own model is not installed ([Embeddings](#embeddings)) |
 | `EmbeddingDimensions` | 1024 | Titan's vector size: 1024, 512 or 256 |
 | `Prices` | Anthropic's list prices | US dollars per million tokens, for the cost of an answer; Bedrock bills per AWS's own price page |
 
@@ -291,20 +291,37 @@ not asked (owner: "leave NVIDIA, put everything on Bedrock"):
   MiniMax M2.5 0.30 / 1.20. The page gave no N. Virginia price for Qwen3 235B A22B 2507, so its cost is unknown, not
   guessed.
 
-### Embeddings: Titan
+### Embeddings
 
 Search and memory compare vectors, and two models' vectors cannot be compared, so one embedding model is active at a
 time (`AiEmbedder`):
 
-- It is NVIDIA's Nemotron Embed until the re-embedding has run. While Bedrock is off it is NVIDIA's again.
-- **The re-embedding** (`POST embeddings/reembed`, admin, Bedrock on) embeds every memory and every doc passage with
-  Titan Text Embeddings V2 on `bedrock-runtime` InvokeModel, one text a call, four at a time. It saves the vectors,
-  their model and the switch (`system_settings` row `ai.embedding.model`) in one transaction, and only once all of them
-  are made. A failure part-way changes nothing.
+- It is NVIDIA's Nemotron Embed until the re-embedding has run.
+- **The desk's own model** (`local:BAAI/bge-small-en-v1.5`, MIT) runs on the server's CPU: no key, no bill, and no text
+  leaves the server. It came on 1 Jan 2027, after NVIDIA's hosted embedding models had answered nothing since 12 Dec.
+- **The re-embedding** (`POST embeddings/reembed`, admin) embeds every memory and every doc passage with the desk's own
+  model where its files are installed, else with Titan Text Embeddings V2 on Bedrock (`bedrock-runtime` InvokeModel,
+  one text a call, four at a time) while Bedrock is on. It saves the vectors, their model and the switch
+  (`system_settings` row `ai.embedding.model`) in one transaction, and only once all of them are made. A failure
+  part-way changes nothing.
 - It runs in the background and answers 202. It is one row on the Calls tab (agent `reembed`).
 - Readers use only the active model's vectors. A passage or memory with another model's vector is embedded again when
   next needed: the doc indexer on its next run, a memory when it is next ranked.
 - `GET embeddings` shows the active model, the target, and how many vectors each model holds.
+- A provider switched off gives the work back to NVIDIA's model. The desk's own model stays the active one even when its
+  files are missing: the page says so, and search goes by words until they are back.
+
+**The helper.** `tools/embed_texts.py` holds the model: one JSON request a line in, one JSON answer a line out. The API
+starts it on the first text (`LocalEmbeddingProcess`; loading takes seconds), asks it one request at a time and puts it
+away after 15 minutes without one, which frees its memory. It uses two threads at a low priority, so the desk's own work
+comes first. One that dies or does not answer in time (20 s for a question, 180 s for a batch) is replaced at the next
+request. It never touches the network: the weights (133 MB, a pinned revision, checksum checked) are fetched once with
+`python tools/embed_texts.py --download` into `data/models/huggingface/`, which a deploy leaves alone.
+
+| Setting (`Ai:LocalEmbedding`) | Default | Meaning |
+| --- | --- | --- |
+| `Enabled` | `true` | Off: the helper is never started, and the re-embedding's target is Titan |
+| `MemoryMinScore` | 0.55 | As `Ai:MemoryMinScore`, for this model: its similarities sit higher and closer together than Nemotron's |
 
 ### Not on Bedrock
 
@@ -523,10 +540,10 @@ All under `api/Ai`, admin only.
 | `GET agents` | Every agent (built or planned) with its chain, switch, last call and today's use; whether the owner can talk with it (`chat`) and what it reads then (`chatTools`); the desk's rule-based parts |
 | `PUT agents/{key}` | `{ enabled, chain, resetChain, reason }`: 409 for a planned agent |
 | `PUT tiers/{tier}` | `{ chain, reason }`: an empty chain goes back to the default |
-| `GET models?refresh=` | NVIDIA's catalog (cached 10 min) and the Claude models on Bedrock, in-use models first; each one's provider, whether it can be asked now, its list price (Bedrock), last test and today's attempts; local models (FinBERT) |
+| `GET models?refresh=` | NVIDIA's catalog (cached 10 min) and the Claude models on Bedrock, in-use models first; each one's provider, whether it can be asked now, its list price (Bedrock), last test and today's attempts; local models (FinBERT, the desk's own embedding model) |
 | `POST models/test` | `{ model }`: one tiny question to one model, logged as agent `model-test` |
 | `GET embeddings` | The embedding model in use, whether it answers and when it last did, the re-embedding's target, and the vectors each model holds |
-| `POST embeddings/reembed` | Embeds every memory and doc passage with Titan, then switches to it; 202, Bedrock on only ([Embeddings](#embeddings-titan)) |
+| `POST embeddings/reembed` | Embeds every memory and doc passage with the desk's own model (or Titan), then switches to it; 202, or 409 when there is no model to switch to ([Embeddings](#embeddings)) |
 | `GET calls?agent=&outcome=&model=&take=&beforeId=` | The log, newest first, paged by id |
 | `GET calls/{id}` | One call in full: system prompt, messages, attempts, reasoning, answer, usage, the request's parameters |
 | `POST ask/stream`, `POST ask` | Ask: `{ messages, tier, system, maxTokens, temperature, conversationId, agent }` |
@@ -1015,9 +1032,8 @@ Reasons over backtest output, never a live change (`StrategyResearcherAgent`, `S
 - **When.** At start and every six hours.
 - **Passages.** Each file is cut into passages at its sections, each under 1,500 characters. A passage carries its
   heading trail ("AI workspace › Desk tools"); HTML comments are left out.
-- **What is embedded.** Only passages that are new or changed, with `nvidia/nemotron-3.5-embed-1b` as passages. (Until 23 Nov 2026, when NVIDIA retired it, the model was
-  `nvidia/nemotron-3-embed-1b`; a passage or memory another model embedded is embedded again.) A
-  deleted doc's passages are removed.
+- **What is embedded.** Only passages that are new or changed, with the active model ([Embeddings](#embeddings)). A passage another
+  model embedded is embedded again. A deleted doc's passages are removed.
 - **Text first.** A new or changed passage is saved before it is embedded, so it can be found by its words while no
   model answers. It waits with no model's name, and every run tries the waiting passages again.
 - **Audit.** A run that did something is one row on the Calls tab (agent `doc-index`, source `index`).
@@ -2019,8 +2035,8 @@ The check asks the Judge about at most `Ai:MaxLessonsPerCheck` (3) failed questi
 **What reaches the prompt:**
 - Only `active` memories of the agent that asks. Corrections come first, then notes, then lessons.
 - While they fit `Ai:MemoryBudgetChars` (2,400) and `Ai:MemoryMaxItems` (12), all of them go.
-- Past that, the question is embedded and the memories closest to it go. Any below `Ai:MemoryMinScore` (0.3) stay
-  out. If no embedding model answers, they are ranked by words
+- Past that, the question is embedded and the memories closest to it go. Any below the active model's lowest
+  similarity (`Ai:MemoryMinScore`, 0.3, or `Ai:LocalEmbedding:MemoryMinScore`) stay out. If no embedding model answers, they are ranked by words
   ([When no embedding model answers](#when-no-embedding-model-answers)).
 - They are introduced as guidance, not data: numbers still come from the tools, and a note that disagrees with a
   tool is out of date.

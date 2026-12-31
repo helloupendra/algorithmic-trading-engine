@@ -522,10 +522,11 @@ public class AiBedrockTests
     [Fact]
     public async Task While_bedrock_is_off_a_claude_model_test_and_the_re_embedding_are_refused_and_on_an_nvidia_chain_is()
     {
-        var off = Build().Controller();
+        var kit = Build();
+        var off = kit.Controller();
         var test = await off.TestModel(new AiModelTestRequest(Opus), CancellationToken.None);
         Assert.Equal(503, Assert.IsType<Microsoft.AspNetCore.Mvc.ObjectResult>(test).StatusCode);
-        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(off.Reembed());
+        Assert.IsType<Microsoft.AspNetCore.Mvc.ConflictObjectResult>(off.Reembed(kit.Embedder));
 
         var on = Bedrock().Controller();
         var bad = await on.UpdateTier("judge", new AiTierUpdate([Judge1], null), CancellationToken.None);
@@ -683,7 +684,7 @@ public class AiBedrockTests
     {
         string titan = "bedrock:amazon.titan-embed-text-v2:0";
 
-        Assert.Equal(titan, AiEmbedder.Target(Settings()));
+        Assert.Equal(titan, Build().Embedder.Target);
         Assert.Equal(AiCatalog.EmbeddingModel, AiEmbedder.Resolve(null, Settings(s => s.Bedrock.Enabled = true)));
         Assert.Equal(AiCatalog.EmbeddingModel, AiEmbedder.Resolve(titan, Settings()));
         Assert.Equal(titan, AiEmbedder.Resolve(titan, Settings(s => s.Bedrock.Enabled = true)));
@@ -698,7 +699,7 @@ public class AiBedrockTests
         await ai.Db.SaveChangesAsync();
         var index = DocIndex(ai, name);
 
-        var result = await new AiReembedder(ai.Db, index, ai.Options).RunAsync("upendra", CancellationToken.None);
+        var result = await new AiReembedder(ai.Db, index).RunAsync("upendra", CancellationToken.None);
 
         string titan = "bedrock:amazon.titan-embed-text-v2:0";
         Assert.True(result.Ok, result.Error);
@@ -736,7 +737,7 @@ public class AiBedrockTests
         ai.Runtime.FailWith = new AiAttemptFailedException("http 429: throttled by Bedrock", 429);
         ai.Runtime.FailFrom = 3;
 
-        var result = await new AiReembedder(ai.Db, DocIndex(ai, name), ai.Options).RunAsync("upendra", CancellationToken.None);
+        var result = await new AiReembedder(ai.Db, DocIndex(ai, name)).RunAsync("upendra", CancellationToken.None);
 
         Assert.False(result.Ok);
         Assert.Contains("nothing was changed", result.Error);
@@ -748,15 +749,16 @@ public class AiBedrockTests
     }
 
     [Fact]
-    public async Task A_re_embedding_is_refused_while_bedrock_is_off()
+    public async Task A_re_embedding_is_refused_with_neither_bedrock_nor_the_desk_s_own_model()
     {
         string name = Guid.NewGuid().ToString("N");
         var ai = Build(db: NewDb(name));
 
-        var result = await new AiReembedder(ai.Db, DocIndex(ai, name), ai.Options).RunAsync("upendra", CancellationToken.None);
+        var result = await new AiReembedder(ai.Db, DocIndex(ai, name)).RunAsync("upendra", CancellationToken.None);
 
         Assert.False(result.Ok);
         Assert.Contains("Amazon Bedrock is off", result.Error);
+        Assert.Contains("the desk's own is not on this server", result.Error);
         Assert.Empty(ai.Runtime.Requests);
         Assert.Empty(ai.Db.AiCalls);
     }

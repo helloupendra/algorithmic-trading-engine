@@ -259,6 +259,10 @@ builder.Services.AddScoped<AlgoTrading.Infrastructure.Ai.IAiTool, AlgoTrading.Ap
 builder.Services.AddScoped<AlgoTrading.Infrastructure.Ai.IAiTool, AlgoTrading.Api.Services.AiTools.ProposeSquareOffTool>();
 builder.Services.AddScoped<AlgoTrading.Infrastructure.Ai.IAiTool, AlgoTrading.Api.Services.AiTools.ProposeAgentSwitchTool>();
 builder.Services.AddScoped<AlgoTrading.Infrastructure.Ai.IAiTool, AlgoTrading.Api.Services.AiTools.ProposeCloseAccountTool>();
+// The desk's own embedding model on this server's CPU (tools/embed_texts.py), started on the first text it is given and
+// put away when it is not used. The re-embedding moves search and memory to it (AI → POST embeddings/reembed).
+builder.Services.AddSingleton<AlgoTrading.Infrastructure.Ai.ILocalEmbeddingHost, AlgoTrading.Api.Services.AiSearch.LocalEmbeddingProcess>();
+builder.Services.AddSingleton<AlgoTrading.Infrastructure.Ai.LocalEmbeddingClient>();
 // Keeps the docs' search index in step with docs/ (only passages that changed are embedded again).
 builder.Services.AddSingleton<AlgoTrading.Api.Services.AiSearch.AiDocIndexer>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<AlgoTrading.Api.Services.AiSearch.AiDocIndexer>());

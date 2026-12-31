@@ -19,6 +19,7 @@ import {
   historyFor,
   initialChat,
   moveInChain,
+  isEmbeddingModel,
   modelName,
   newConversationId,
   outcomeBadge,
@@ -264,6 +265,14 @@ describe('decodeStreamEvent', () => {
   })
 })
 
+describe('isEmbeddingModel', () => {
+  it("knows a model that makes vectors, the desk's own among them", () => {
+    expect(isEmbeddingModel('nvidia/nemotron-3.5-embed-1b')).toBe(true)
+    expect(isEmbeddingModel('local:BAAI/bge-small-en-v1.5')).toBe(true)
+    expect(isEmbeddingModel('claude-code:claude-opus-5-5')).toBe(false)
+  })
+})
+
 describe('modelName', () => {
   it('names the models the desk uses', () => {
     expect(modelName('nvidia/nemotron-3-ultra-550b-a55b')).toBe('Nemotron 3 Ultra')
@@ -273,6 +282,7 @@ describe('modelName', () => {
     expect(modelName('deepseek-ai/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash')
     expect(modelName('nvidia/nemotron-3.5-lightning-30b-a3b')).toBe('Nemotron 3.5 Lightning')
     expect(modelName('nvidia/nemotron-3-super-120b-a12b')).toBe('Nemotron 3 Super')
+    expect(modelName('local:BAAI/bge-small-en-v1.5')).toBe('BGE Small · this server')
   })
 
   it('names the models on Amazon Bedrock for where they run', () => {

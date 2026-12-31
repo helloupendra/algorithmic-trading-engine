@@ -208,7 +208,7 @@ public sealed class AiMemoryService(
 
         memory.UpdatedUtc = Now;
         await db.SaveChangesAsync(cancellationToken);
-        if (reembed || (memory.Status == AiMemoryStatus.Active && memory.EmbeddingModel != AiCatalog.EmbeddingModel))
+        if (reembed || (memory.Status == AiMemoryStatus.Active && await book.NeedsEmbeddingAsync(memory, cancellationToken)))
         {
             await book.EmbedAsync(memory, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
