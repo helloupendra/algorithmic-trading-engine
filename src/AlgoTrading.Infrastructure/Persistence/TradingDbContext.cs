@@ -113,6 +113,7 @@ public class TradingDbContext : DbContext
     public DbSet<UserInvite> UserInvites => Set<UserInvite>();
     public DbSet<ActivityLogEntry> ActivityLog => Set<ActivityLogEntry>();
     public DbSet<Whiteboard> Whiteboards => Set<Whiteboard>();
+    public DbSet<ResearchNotebook> ResearchNotebooks => Set<ResearchNotebook>();
 
     public DbSet<SystemSetting> SystemSettings => Set<SystemSetting>();
 

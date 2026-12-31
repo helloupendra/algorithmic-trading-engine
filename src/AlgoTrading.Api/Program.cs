@@ -206,6 +206,9 @@ builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabRunControl>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabCoverage>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabRunViews>();
 builder.Services.AddScoped<AlgoTrading.Api.Services.Lab.LabStrategies>();
+// Research notebooks (docs/modules/research_notebook.md): one run at a time, its code in a locked box.
+builder.Services.AddSingleton<AlgoTrading.Api.Services.Notebooks.INotebookHost, AlgoTrading.Api.Services.Notebooks.NotebookHostProcess>();
+builder.Services.AddSingleton<AlgoTrading.Api.Services.Notebooks.NotebookRunner>();
 // Every open leg across runs and manual books, for the Desk (GET /api/Positions/open).
 builder.Services.AddScoped<AlgoTrading.Api.Services.OpenPositionsBuilder>();
 // A day's orders and refusals across runs and manual books (GET /api/Orders).

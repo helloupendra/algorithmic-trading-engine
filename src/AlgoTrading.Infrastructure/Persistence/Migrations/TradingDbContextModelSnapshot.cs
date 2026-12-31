@@ -6167,6 +6167,60 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.ToTable("regulatory_circulars", (string)null);
                 });
 
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.ResearchNotebook", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CellsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<DateTime>("CreatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("OutputsJson")
+                        .IsRequired()
+                        .HasColumnType("text");
+
+                    b.Property<long>("OwnerUserId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("RanMs")
+                        .HasColumnType("integer");
+
+                    b.Property<bool?>("RanOk")
+                        .HasColumnType("boolean");
+
+                    b.Property<DateTime?>("RanUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("character varying(160)");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)");
+
+                    b.Property<DateTime>("UpdatedUtc")
+                        .HasColumnType("timestamp with time zone");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OwnerUserId");
+
+                    b.ToTable("research_notebooks", (string)null);
+                });
+
             modelBuilder.Entity("AlgoTrading.Domain.Entities.RiskEvent", b =>
                 {
                     b.Property<long>("Id")
@@ -7112,6 +7166,15 @@ namespace AlgoTrading.Infrastructure.Persistence.Migrations
                     b.HasOne("AlgoTrading.Domain.Entities.AppUser", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("AlgoTrading.Domain.Entities.ResearchNotebook", b =>
+                {
+                    b.HasOne("AlgoTrading.Domain.Entities.AppUser", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerUserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
