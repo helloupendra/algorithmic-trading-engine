@@ -320,6 +320,8 @@ export function PriceChart({
     if (!el) return
 
     const chart = createChart(el, chartOptions(el))
+    // A session's first candles, fitted, would each fill half the chart.
+    chart.timeScale().applyOptions({ maxBarSpacing: 48 })
     chartRef.current = chart
 
     const up = cssVar('--success')

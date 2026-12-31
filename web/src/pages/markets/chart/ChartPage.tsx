@@ -148,7 +148,7 @@ export function ChartPage() {
     }
     const storedCandles = (stored.data ?? []).map((c) => ({ timeUtc: c.timestampUtc, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume }))
     const liveCandles = (live.data ?? []).map((b) => ({ timeUtc: b.barStartUtc, open: b.open, high: b.high, low: b.low, close: b.close, volume: b.volumeDelta }))
-    return stitch(storedCandles, liveCandles, { symbol, resolution, range, fromDate, source })
+    return stitch(storedCandles, liveCandles, { symbol, resolution, range, fromDate, source, nowIso: new Date().toISOString() })
   }, [structureOn, smcData, stored.data, live.data, symbol, resolution, range, fromDate, source])
 
   // The forming candle between polls. Each push after the bars' answer is

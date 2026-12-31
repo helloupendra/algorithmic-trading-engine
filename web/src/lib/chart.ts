@@ -194,10 +194,13 @@ export function outsideSession(symbol: string, timeUtc: string, mcxCloseUtc?: st
 /**
  * The last N sessions present in the data (a session is one UTC date, which
  * is the IST day for every Indian bar). For a single session, a day with only
- * a bar or two, the first minutes of today or a stray print, is skipped in
- * favour of the last day that traded properly.
+ * a bar or two, a stray print, is skipped in favour of the last day that
+ * traded properly, unless it is `running`: the session trading now is the one
+ * to show from its first candle. Until 31 Dec 2026 it was skipped with the
+ * strays, so "1D" stood on yesterday until today's tenth candle, 10:00 on the
+ * 5-minute chart and 11:30 on the 15-minute one, under a "live" mark.
  */
-export function lastSessions<T extends Candle>(candles: readonly T[], n: number): T[] {
+export function lastSessions<T extends Candle>(candles: readonly T[], n: number, running?: string | null): T[] {
   const byDay = new Map<string, T[]>()
   for (const c of candles) {
     const day = c.timeUtc.slice(0, 10)
@@ -207,6 +210,7 @@ export function lastSessions<T extends Candle>(candles: readonly T[], n: number)
   }
   const days = [...byDay.keys()].sort()
   if (n === 1) {
+    if (running && days[days.length - 1] === running) return byDay.get(running)!
     const full = [...days].reverse().find((d) => (byDay.get(d)?.length ?? 0) >= 10) ?? days[days.length - 1]
     return full ? byDay.get(full)! : []
   }
@@ -325,7 +329,9 @@ export function weekly(days: readonly Candle[]): Candle[] {
  * that fill in the rest, rolled up to the stored series' own resolution
  * (`source`, see storedResolution) and then, for 30m and 1h, the whole series
  * folded into candles from the session's open. Live bars reach the last
- * candle that way, so today's hour keeps forming as the minutes arrive.
+ * candle that way, so today's hour keeps forming as the minutes arrive. With
+ * `nowIso` inside the symbol's session, one session means today's, however
+ * young it is (lastSessions).
  *
  * The day and the week come from stored daily candles alone, as the day chart
  * always has. A daily candle is a date, not a minute (stamped 00:00 IST, or
@@ -335,7 +341,7 @@ export function weekly(days: readonly Candle[]): Candle[] {
 export function stitch(
   stored: readonly Candle[],
   live: readonly Candle[],
-  opts: { symbol: string; resolution: Resolution; range: RangeKey; fromDate?: string; source?: Resolution },
+  opts: { symbol: string; resolution: Resolution; range: RangeKey; fromDate?: string; source?: Resolution; nowIso?: string },
 ): Candle[] {
   const sessions = RANGES.find((r) => r.key === opts.range)?.sessions ?? null
   const minutes = minutesOf(opts.resolution)
@@ -358,7 +364,9 @@ export function stitch(
     .filter((c) => !from || c.timeUtc >= from)
     .sort((a, b) => a.timeUtc.localeCompare(b.timeUtc))
   const candles = grain === minutes ? merged : aggregate(merged, opts.symbol, minutes)
-  return sessions == null ? candles : lastSessions(candles, sessions)
+  if (sessions == null) return candles
+  const running = opts.nowIso && !outsideSession(opts.symbol, opts.nowIso) ? opts.nowIso.slice(0, 10) : null
+  return lastSessions(candles, sessions, running)
 }
 
 /**

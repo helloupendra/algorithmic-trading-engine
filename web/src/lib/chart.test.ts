@@ -108,6 +108,18 @@ describe('candles', () => {
     expect(lastSessions([...full, ...stray], 2)).toHaveLength(14)
   })
 
+  it('shows the running session from its first candle, and only while it runs', () => {
+    const yesterday = Array.from({ length: 75 }, (_, i) => bar(new Date(Date.parse('2026-12-30T03:45:00Z') + i * 300_000).toISOString()))
+    const today = ['03:45', '03:46', '03:47'].map((hm) => bar(`2026-12-31T${hm}:00Z`, 200))
+    const at = (nowIso?: string, symbol = 'NSE:NIFTY50-INDEX') =>
+      stitch(yesterday, today, { symbol, resolution: '5', range: '1D', nowIso }).map((c) => c.timeUtc.slice(0, 10))
+    expect(at('2026-12-31T03:47:30.000Z')).toEqual(['2026-12-31'])
+    // Before the open, after the close, and on the next day two candles are a stray day again.
+    for (const now of ['2026-12-31T03:40:00.000Z', '2026-12-31T10:05:00.000Z', '2027-01-01T04:00:00.000Z', undefined]) {
+      expect(new Set(at(now))).toEqual(new Set(['2026-12-30']))
+    }
+  })
+
   it('rolls live minutes into buckets the way the server does', () => {
     const minutes = [bar('2026-09-25T04:00:00Z', 100), bar('2026-09-25T04:01:00Z', 104), bar('2026-09-25T04:05:00Z', 102)]
     const five = rollUp(minutes, 5)
