@@ -587,21 +587,86 @@ class DeskTests(Base):
         (self.repo / "data").mkdir(exist_ok=True)
         (self.repo / "data" / "deploy-history.json").write_text(json.dumps(list(records)), encoding="utf-8")
 
-    def test_a_failed_last_deploy_is_a_failure(self):
+    LIVE, WAITING = "49d48ed8" + "0" * 32, "aed32e4a" + "0" * 32
+
+    def deployed(self, sha):
+        """The desk's own mark of what it deployed, where desk.sh writes it."""
+        state = self.home / ".local" / "state" / "algotrading"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "deployed-sha").write_text(sha + "\n", encoding="utf-8")
+
+    def deploys(self, api_commit=None, git=lambda args: (0, "")):
+        api = {} if api_commit is None else {"/api/Deploy/live": {"apiCommit": api_commit}}
+        inp = self.inputs("close", api, now=ist(16, 0))
+        inp.ctx.run = lambda args, **_: git(args)
+        return self.one(checks.deploy(inp))
+
+    def test_a_failed_last_deploy_is_a_failure_and_names_the_commit_the_desk_stayed_on(self):
         self.write_history({"startedUtc": "2026-09-27T11:00:00Z", "outcome": "ok", "toCommit": "aaa"},
                            {"startedUtc": "2026-09-28T02:00:00Z", "outcome": "failed", "fromCommit": "aaa",
                             "toCommit": "bbb", "summary": "build failed"})
         item = self.one(checks.deploy(self.inputs("morning")))
         self.assertIs(State.FAIL, item.state)
-        self.assertIn("(aaa → bbb, 07:30 today) failed: build failed", item.detail)
+        self.assertIn("(aaa → bbb, 07:30 today) failed: build failed. The desk is on aaa.", item.detail)
 
     def test_commits_waiting_for_the_gate_are_noted(self):
         self.write_history({"startedUtc": "2026-09-27T11:00:00Z", "outcome": "ok", "toCommit": "aaa"})
-        inp = self.inputs("close", now=ist(16, 0))
-        inp.ctx.run = lambda args, **_: (0, "ccc Fix a thing\nddd Fix another\n")
-        item = self.one(checks.deploy(inp))
+        item = self.deploys(git=lambda args: (0, "ccc Fix a thing\nddd Fix another\n"))
         self.assertIs(State.INFO, item.state)
+        self.assertIn("Live on aaa (deployed", item.detail)
         self.assertIn("2 newer commits on GitHub wait for the deploy gate", item.detail)
+
+    def test_a_deploy_the_gate_holds_back_is_never_called_live(self):
+        # 31 Dec 2026, 16:00: the newest line of the history was the held-back deploy of aed32e4a, and the checkup
+        # said "Live on aed32e4a" while the desk ran 49d48ed8.
+        history = ({"startedUtc": "2026-09-28T09:59:50Z", "outcome": "skipped", "fromCommit": "49d48ed8", "toCommit": "aed32e4a",
+                    "summary": "Deferred: market day, 15:29"},
+                   {"startedUtc": "2026-09-27T22:09:34Z", "outcome": "ok", "fromCommit": "84653ea8", "toCommit": "49d48ed8"})
+        for mark in (True, False):   # with the desk's mark, and on a machine that has only the history
+            with self.subTest(mark=mark):
+                self.write_history(*history)
+                if mark:
+                    self.deployed(self.LIVE)
+                else:
+                    (self.home / ".local/state/algotrading/deployed-sha").unlink()
+                asked = []
+                item = self.deploys(self.LIVE, lambda args: (asked.append(args), (0, "aed32e4a Notebook page\n"))[1])
+                self.assertTrue(item.detail.startswith("Live on 49d48ed8 (deployed 03:39 today); 1 newer commit on GitHub"), item.detail)
+                self.assertNotIn("aed32e4a", item.detail)
+                self.assertEqual(f"{self.LIVE if mark else 'HEAD'}..origin/main", asked[-1][-1])
+
+    def test_only_held_back_deploys_and_no_mark_is_not_known(self):
+        self.write_history({"startedUtc": "2026-09-28T09:59:50Z", "outcome": "skipped", "toCommit": "aed32e4a"})
+        with self.assertRaises(checks.Unavailable):
+            checks.deploy(self.inputs("close"))
+
+    def test_the_desk_s_mark_is_believed_over_the_history(self):
+        self.write_history({"startedUtc": "2026-09-28T02:00:00Z", "outcome": "ok", "toCommit": "1111111"})
+        self.deployed(self.LIVE)
+        item = self.deploys(self.LIVE)
+        self.assertEqual((State.OK, "Live on 49d48ed8."), (item.state, item.detail))
+
+    def test_an_api_still_on_an_older_build_is_said(self):
+        self.write_history({"startedUtc": "2026-09-28T02:00:00Z", "outcome": "ok", "toCommit": "49d48ed8"})
+        self.deployed(self.LIVE)
+        item = self.deploys("84653ea8", lambda args: (0, "src/AlgoTrading.Api/Program.cs\n" if args[1] == "diff" else ""))
+        self.assertIs(State.WARN, item.state)
+        self.assertEqual("The desk deployed 49d48ed8 (07:30 today), but the API is still running the build of 84653ea8.", item.detail)
+
+    def test_a_deploy_that_built_no_api_leaves_its_older_build_and_that_is_fine(self):
+        self.write_history({"startedUtc": "2026-09-28T02:00:00Z", "outcome": "ok", "toCommit": "49d48ed8"})
+        self.deployed(self.LIVE)
+        item = self.deploys("84653ea8", lambda args: (0, "web/src/App.tsx\ndocs/a.md\nsrc/AlgoTrading.PythonEngine/x.py\n" if args[1] == "diff" else ""))
+        self.assertEqual((State.OK, "Live on 49d48ed8, deployed 07:30 today."), (item.state, item.detail))
+
+    def test_an_api_that_does_not_name_its_build_is_said_not_guessed(self):
+        self.write_history({"startedUtc": "2026-09-28T02:00:00Z", "outcome": "ok", "toCommit": "49d48ed8"})
+        self.deployed(self.LIVE)
+        self.assertEqual("Live on 49d48ed8, deployed 07:30 today. The API did not say which build it runs.", self.deploys().detail)
+
+    def test_the_api_s_build_inputs_are_desk_sh_s(self):
+        desk = (Path(__file__).resolve().parents[3] / "scripts" / "desk.sh").read_text(encoding="utf-8")
+        self.assertIn(f"api_build_inputs() {{ grep -cE '{checks.API_BUILD_INPUTS}'", desk)
 
     def test_a_supervisor_older_than_its_code_owes_a_restart(self):
         for rel in checks.DESK_CODE:

@@ -76,7 +76,7 @@ the console has every report either way.
 | Feed failover | | ✓ | | ✓ | Its mode (log or live) and what it did or would have done, from `alert_events`. In log mode the weekly review asks for the decision. |
 | Open incidents | ✓ | ✓ | ✓ | ✓ | A high or critical one nobody acknowledged is to do. So is one acknowledged over a day ago and still open. |
 | Incident notes | | | | ✓ | Incidents a person closed this week without a cause or a fix written down. |
-| Deploys | ✓ | ✓ | | ✓ | The last deploy's outcome, and commits waiting for the deploy gate. |
+| Deploys | ✓ | ✓ | | ✓ | The commit that is live: the desk's own mark (`deployed-sha`), checked against the build the running API names (`GET /api/Deploy/live`). A deploy the gate held back is never called live. The last deploy's outcome, and commits waiting for the gate. |
 | Desk supervisor | | ✓ | | ✓ | `desk.sh` reads its code once, at start. If `scripts/desk.sh` or `scripts/lib/desk-common.sh` changed after it started, a restart is owed. The API, the console and the notifier are restarted by the deploy itself. |
 | Disk space | ✓ | | | ✓ | Worth a look under 20% free; to do under 10%. |
 | Archive to Drive | ✓ | | | ✓ | Today's `logs/archive-<date>.log`; the week's seven. |

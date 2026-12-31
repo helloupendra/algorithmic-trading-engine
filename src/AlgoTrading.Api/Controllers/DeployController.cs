@@ -1,5 +1,6 @@
 using System.Text.Json;
 using AlgoTrading.Api.Security;
+using AlgoTrading.Api.Services.DataGateway;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
@@ -29,6 +30,18 @@ public class DeployController : ControllerBase
     {
         _environment = environment;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// What is live now: the commit the desk deployed (its own mark, written once the deploy's API build passed) and the
+    /// one this running API was built from. The two differ after a deploy that built no API. Sentinel's checkup reads it;
+    /// the history below is not an answer to this, since a deploy the gate holds back is a line there too.
+    /// </summary>
+    [HttpGet("live")]
+    public IActionResult GetLive([FromServices] DeskHost desk)
+    {
+        var deployed = desk.ReadDeploy();
+        return Ok(new DeployLiveDto(deployed?.Commit, deployed?.DeployedUtc, DeskHost.ApiCommit, BackendController.StartedUtc));
     }
 
     /// <summary>The most recent deploys, newest first.</summary>
@@ -100,3 +113,6 @@ public class DeployController : ControllerBase
         return null;
     }
 }
+
+/// <summary>GET /api/Deploy/live. <c>DeployedCommit</c> is null where the desk keeps no mark and no history; <c>ApiCommit</c> for a build made outside a repository.</summary>
+public sealed record DeployLiveDto(string? DeployedCommit, DateTime? DeployedUtc, string? ApiCommit, DateTime ApiStartedUtc);

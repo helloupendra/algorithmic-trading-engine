@@ -269,8 +269,11 @@ class ContextPack:
             history = json.loads((self._ctx.repo_root / "data" / "deploy-history.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return []
-        record = history[0] if isinstance(history, list) and history else history
-        if not isinstance(record, dict):
+        # The newest that was tried. A deploy the gate holds back is recorded too ("skipped"), naming a commit that is
+        # not out: read as the last deploy, it blamed an incident on a change the desk was not running.
+        records = [r for r in (history if isinstance(history, list) else [history]) if isinstance(r, dict)]
+        record = next((r for r in records if r.get("outcome") != "skipped"), None)
+        if record is None:
             return []
         finished = _parse_time(record.get("finishedUtc"))
         started = _parse_time(record.get("startedUtc")) or finished
@@ -281,7 +284,7 @@ class ContextPack:
         subject = commits[0].strip().split(" ", 1)[1] if commits and " " in commits[0].strip() else ""
         if subject and len(commits) > 1:
             subject += f" (+{len(commits) - 1} more)"
-        # A deploy that did not go out is better told by why ("Deferred: 12 live runs", "API build FAILED").
+        # A deploy that failed is better told by why ("API build FAILED").
         detail = subject if outcome == "ok" and subject else str(record.get("summary") or "").strip()
         what = f"{commit}, {outcome}" + (f": {detail}" if detail else "")
         if finished is None:

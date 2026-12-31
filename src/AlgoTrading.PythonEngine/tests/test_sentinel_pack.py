@@ -115,6 +115,12 @@ class DeployTests(PackCase):
         line = self.lines(starting="deployed")[0]
         self.assertIn("3f2a1b9, failed: console rebuilt; API build FAILED", line)
 
+    def test_a_deploy_the_gate_holds_back_is_not_the_last_deploy(self):
+        self.deploys(deploy(NOW - timedelta(minutes=2), outcome="skipped", to="bbbbbbb", summary="Deferred: market day, 11:26"),
+                     deploy(NOW - timedelta(minutes=45)))
+        self.assertEqual([], self.lines(starting="deployed"))
+        self.assertTrue(self.lines(starting="last deploy")[0].startswith("last deploy 10:43 IST: 3f2a1b9, ok"))
+
     def test_a_deploy_going_out_at_the_first_sighting(self):
         # The API restart inside a deploy is what the health agent sees before the record is written.
         self.deploys(deploy(NOW + timedelta(seconds=20), started=NOW - timedelta(seconds=70)))

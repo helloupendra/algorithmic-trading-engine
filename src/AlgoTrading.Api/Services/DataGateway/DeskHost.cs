@@ -42,6 +42,10 @@ public sealed class DeskHost(string contentRoot, IReadOnlyList<string> stateDire
 
     private static readonly TimeSpan SystemctlTimeout = TimeSpan.FromSeconds(3);
 
+    /// <summary>The commit this running API was built from, stamped into it by the build; null for a build made outside a repository.</summary>
+    public static string? ApiCommit { get; } =
+        DeskHostText.BuildCommit(typeof(DeskHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion);
+
     public async Task<DeskHostFacts> ReadAsync(CancellationToken cancellationToken)
     {
         bool proc = File.Exists("/proc/meminfo");
@@ -63,7 +67,7 @@ public sealed class DeskHost(string contentRoot, IReadOnlyList<string> stateDire
             Units: units,
             UnitsWhy: unitsWhy,
             Deploy: ReadDeploy(),
-            ApiCommit: DeskHostText.BuildCommit(typeof(DeskHost).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion),
+            ApiCommit: ApiCommit,
             ApiStartedUtc: BackendController.StartedUtc,
             Runtime: RuntimeInformation.FrameworkDescription,
             Archive: archive,
@@ -148,7 +152,7 @@ public sealed class DeskHost(string contentRoot, IReadOnlyList<string> stateDire
     /// history the Deployments page reads, that deploy's time, outcome and summary. A machine with only the history (the
     /// Windows deploy) gives its newest deploy; one with neither, null.
     /// </summary>
-    private DeployFacts? ReadDeploy()
+    public DeployFacts? ReadDeploy()
     {
         string? shaFile = DeskState.Find(DeployedShaFile, stateDirectories);
         string? sha = shaFile is null ? null : DeskHostText.DeployedSha(TryRead(shaFile));

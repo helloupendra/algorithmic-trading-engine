@@ -995,32 +995,105 @@ def incident_notes(inp: Inputs) -> list[Item]:
                  "its message says what worked.", INCIDENTS)]
 
 
-def deploy(inp: Inputs) -> list[Item]:
-    path = inp.ctx.repo_root / "data" / "deploy-history.json"
+# What an API build is made from: desk.sh's api_build_inputs, character for character (a test holds them together). A
+# deploy that changed none of it (the console, docs, scripts, the Python engine) leaves the API on its older build.
+API_BUILD_INPUTS = (r"^(src/AlgoTrading\.(Api|Application|Domain|Infrastructure|Contracts)/|Directory\.(Build|Packages)\.[^/]+$"
+                    r"|global\.json$|[Nn][Uu][Gg]et\.[Cc]onfig$)")
+_COMMIT = re.compile(r"^[0-9a-f]{7,64}$")
+
+
+def _commit(value: Any) -> str:
+    """A commit id as written in a file or an answer, in lower case; "" when it is not one."""
+    text = str(value or "").strip().lower()
+    return text if _COMMIT.match(text) else ""
+
+
+def _deployed_sha(inp: Inputs) -> str:
+    """
+    The commit the desk is on: ``deployed-sha`` in the desk's state directory, which desk.sh writes only once a
+    deploy's API build has passed. "" where there is no such file (the Windows desk, a developer's machine).
+    """
+    for folder in inp.ctx.desk_state_dirs():
+        try:
+            sha = _commit((folder / "deployed-sha").read_text(encoding="utf-8").split("\n", 1)[0])
+        except OSError:
+            continue
+        if sha:
+            return sha
+    return ""
+
+
+def _running_build(inp: Inputs, sha: str) -> tuple[str, str]:
+    """
+    The running API against the deployed commit, as (another build's commit, a remark). The API names the commit it was
+    built from itself, so a restart that never happened shows. ("", "") when it runs the code of ``sha``.
+    """
     try:
-        records = json.loads(path.read_text(encoding="utf-8"))
+        body = inp.api("/api/Deploy/live")
+    except Unavailable:
+        body = None
+    built = _commit(body.get("apiCommit")) if isinstance(body, dict) else ""
+    if not built:
+        return "", " The API did not say which build it runs."
+    if sha.startswith(built) or built.startswith(sha):
+        return "", ""
+    code, out = inp.ctx.run(["git", "diff", "--name-only", built, sha])
+    if code != 0:
+        return "", f" The API says it was built from {built[:8]}, which this checkout does not know."
+    changed = any(re.match(API_BUILD_INPUTS, name) for name in out.splitlines())
+    return (built[:8], "") if changed else ("", "")
+
+
+def deploy(inp: Inputs) -> list[Item]:
+    """
+    Which commit is live, how the last deploy went, and what waits.
+
+    The commit is the desk's own mark of what it deployed, never the newest line of the deploy history: a deploy the
+    gate holds back writes a line there too, naming the commit that waits. Read as live, it made the checkups of 23, 24
+    and 31 Dec 2026 name a commit that was not (aed32e4a, while the desk ran 49d48ed8).
+    """
+    sha = _deployed_sha(inp)
+    try:
+        records = json.loads((inp.ctx.repo_root / "data" / "deploy-history.json").read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
-        raise Unavailable(f"no deploy history here ({type(exc).__name__})")
-    records = [r for r in records if isinstance(r, dict)] if isinstance(records, list) else []
-    if not records:
-        raise Unavailable("the deploy history is empty")
-    last = max(records, key=lambda r: str(r.get("startedUtc") or ""))
-    when = _when(_parse_utc(last.get("startedUtc")), inp.now)
-    commit = str(last.get("toCommit") or "?")
-    if str(last.get("outcome")) == "failed":
+        if not sha:
+            raise Unavailable(f"no deploy history here ({type(exc).__name__})")
+        records = []
+    tried = [r for r in records if isinstance(r, dict) and r.get("outcome") != "skipped"] if isinstance(records, list) else []
+    tried.sort(key=lambda r: str(r.get("startedUtc") or ""), reverse=True)
+    if not sha and not tried:
+        raise Unavailable("the deploy history names no deploy that went out")
+
+    # The deploy that put the live commit out. Without the desk's mark, the newest that succeeded.
+    went = next((r for r in tried if ((to := _commit(r.get("toCommit"))) and sha.startswith(to) if sha
+                                      else r.get("outcome") in ("ok", "applied"))), None)
+    commit = sha[:8] or str((went or {}).get("toCommit") or "?")
+    when = _when(_parse_utc(went.get("startedUtc")), inp.now) if went else ""
+
+    if tried and tried[0].get("outcome") == "failed":
+        last = tried[0]
         return [Item("deploy", DESK, "Deploys", State.FAIL,
-                     f"The last deploy ({last.get('fromCommit') or '?'} → {commit}, {when}) failed: "
-                     f"{last.get('summary') or 'no summary'}.",
+                     f"The last deploy ({last.get('fromCommit') or '?'} → {last.get('toCommit') or '?'}, "
+                     f"{_when(_parse_utc(last.get('startedUtc')), inp.now)}) failed: {last.get('summary') or 'no summary'}. "
+                     f"The desk is on {commit}.",
                      "Its steps are on System → Deployments and the detail in logs/desk.log at that time. "
                      "The desk tries again on the next commit.", DEPLOYMENTS)]
-    code, out = inp.ctx.run(["git", "log", "--oneline", "HEAD..origin/main"])
+
+    other, remark = _running_build(inp, sha) if sha else ("", "")
+    if other:
+        return [Item("deploy", DESK, "Deploys", State.WARN,
+                     f"The desk deployed {commit}{f' ({when})' if when else ''}, but the API is still running the build of {other}.",
+                     "The restart after the deploy did not take: logs/desk.log says why. Restart the API outside market "
+                     "hours, or let the next deploy do it.", DEPLOYMENTS)]
+    code, out = inp.ctx.run(["git", "log", "--oneline", f"{sha or 'HEAD'}..origin/main"])
     waiting = [line for line in out.splitlines() if line.strip()] if code == 0 else []
     if waiting:
         return [Item("deploy", DESK, "Deploys", State.INFO,
-                     f"Live on {commit} (deployed {when}); {_n(len(waiting), 'newer commit')} on GitHub "
-                     "wait for the deploy gate, which holds builds and restarts while a run is live on a weekday.",
+                     f"Live on {commit}{f' (deployed {when})' if when else ''}; {_n(len(waiting), 'newer commit')} on GitHub "
+                     f"wait for the deploy gate, which holds builds and restarts while a run is live on a weekday.{remark}",
                      link=DEPLOYMENTS)]
-    return [Item("deploy", DESK, "Deploys", State.OK, f"Live on {commit}, deployed {when}.", link=DEPLOYMENTS)]
+    return [Item("deploy", DESK, "Deploys", State.OK, f"Live on {commit}{f', deployed {when}' if when else ''}.{remark}",
+                 link=DEPLOYMENTS)]
 
 
 _ETIME = re.compile(r"^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$")
