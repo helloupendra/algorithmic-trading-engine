@@ -568,7 +568,7 @@ export const WORKSPACES: readonly WorkspaceDef[] = [
         home: '/research/notebook',
         requires: 'notebook',
         // A board opens full-window at /notebook/:id, outside the shell.
-        pages: [{ label: 'Notebook', to: '/research/notebook', only: 'admin', keywords: ['whiteboards', 'boards'] }],
+        pages: [{ label: 'Notebook', to: '/research/notebook', only: 'admin', keywords: ['python', 'cells', 'whiteboards', 'boards'] }],
       },
     ],
   },

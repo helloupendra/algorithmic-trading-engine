@@ -1,5 +1,5 @@
 /**
- * Notebook module — Whiteboards: the boards this user owns (every board there
+ * Notebook module — Whiteboards, beside the research notebooks (ResearchNotebookPage): the boards this user owns (every board there
  * is, for an admin), most recently changed first. A board is opened from
  * here; renaming and deleting happen in the row so the list stays the one
  * place boards are managed.

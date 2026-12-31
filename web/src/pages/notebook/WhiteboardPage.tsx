@@ -671,7 +671,7 @@ function BoardEditor({ board, onReload }: { board: WhiteboardDetail; onReload: (
       <header className="wb__head">
         <Link
           className="wb__back"
-          to="/research/notebook"
+          to="/research/notebook/boards"
           onClick={(e) => {
             if (!autosave.confirmLeave()) e.preventDefault()
           }}
@@ -854,7 +854,7 @@ export function WhiteboardPage() {
   const [generation, setGeneration] = useState(0)
 
   const backLink = (
-    <Link className="wb__back" to="/research/notebook">
+    <Link className="wb__back" to="/research/notebook/boards">
       <IconArrowRight /> Whiteboards
     </Link>
   )

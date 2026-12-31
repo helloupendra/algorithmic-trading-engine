@@ -32,7 +32,7 @@ public static class PlatformModules
     /// <summary>Charts, option chain, watchlist, movers and news — read-only market views.</summary>
     public const string MarketData = "market-data";
 
-    /// <summary>Whiteboards: an infinite canvas for notes, with cards that link back into the console.</summary>
+    /// <summary>Research notebooks (cells that run Python on past candles) and whiteboards, an infinite canvas for notes.</summary>
     public const string Notebook = "notebook";
 
     /// <summary>Analysis: the desk's forecasts, each scored against a baseline, and the scoreboard.</summary>
@@ -55,7 +55,7 @@ public static class PlatformModules
         new PlatformModule(
             Notebook,
             "Notebook",
-            "Whiteboards: an infinite canvas for notes, with symbol, strategy and run cards that link back into the console.",
+            "Research notebooks that run Python on past candles, and whiteboards: an infinite canvas for notes, with cards that link back into the console.",
             AdminOnly: true),
         // Admin-only until the page has a trader view. The endpoints already
         // check the grant, so offering it later is a flag here, not a change

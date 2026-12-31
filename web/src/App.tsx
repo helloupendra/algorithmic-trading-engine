@@ -74,6 +74,7 @@ const FundsToolsPage = lazy(() => import('./pages/funds/FundsToolsPage').then((m
 const FundTypesPage = lazy(() => import('./pages/funds/FundTypesPage').then((m) => ({ default: m.FundTypesPage })))
 const ReplayPage = lazy(() => import('./pages/data/ReplayPage').then((m) => ({ default: m.ReplayPage })))
 const NotebookPage = lazy(() => import('./pages/notebook/NotebookPage').then((m) => ({ default: m.NotebookPage })))
+const ResearchNotebookPage = lazy(() => import('./pages/notebook/ResearchNotebookPage').then((m) => ({ default: m.ResearchNotebookPage })))
 const WhiteboardPage = lazy(() => import('./pages/notebook/WhiteboardPage').then((m) => ({ default: m.WhiteboardPage })))
 const AiOverviewPage = lazy(() => import('./pages/ai/AiOverviewPage').then((m) => ({ default: m.AiOverviewPage })))
 const AiAssistantPage = lazy(() => import('./pages/ai/AiAssistantPage').then((m) => ({ default: m.AiAssistantPage })))
@@ -254,8 +255,10 @@ export default function App() {
 
                     <Route path="/research/backtests/new" element={<NewBacktestPage />} />
                     <Route path="/research/strategy-lab/new" element={<LabEditorPage />} />
+                    <Route path="/research/notebook" element={<ResearchNotebookPage />} />
+                    <Route path="/research/notebook/:id" element={<ResearchNotebookPage />} />
                     {/* The board list; a board itself is the full-window route above. */}
-                    <Route path="/research/notebook" element={<NotebookPage />} />
+                    <Route path="/research/notebook/boards" element={<NotebookPage />} />
 
                     {/* AI: the models, the agents, every call, and the assistant. A call opens in place (?id=). */}
                     <Route path="/ai" element={<AiOverviewPage />} />
