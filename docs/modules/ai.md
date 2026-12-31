@@ -348,9 +348,10 @@ Since 7 Dec 2026 (owner's decision), Claude through the owner's own Claude Code 
 fourth provider. On the desk's date it is the only one that answers: the open models stopped on 3 Dec.
 
 - **On:** `AI_CLAUDE_CODE_ENABLED=true` in `.env` (written as `Ai:ClaudeCode:Enabled`). Every untouched chat tier is then
-  Claude Code first (`AiTierDef.ClaudeCodeChain`): Judge Opus 5.5 → Sonnet 5.5, Analyst Sonnet 5.5 → Haiku 5.5,
-  Extract Haiku 5.5 → Sonnet 5.5. The model follows each tier's volume, because every call counts against the same
-  subscription as the owner's own Claude Code. A chain the owner sets on the AI page wins, as for every provider.
+  Claude Code first (`AiTierDef.ClaudeCodeChain`): Judge Opus 5.6 → Opus 5.5 → Sonnet 5.5, Analyst Sonnet 5.5 →
+  Haiku 5.5, Extract Haiku 5.5 → Sonnet 5.5. (Judge began with Opus 5.5 until 1 Jan 2027.) The model follows each
+  tier's volume, because every call counts against the same subscription as the owner's own Claude Code. A chain the
+  owner sets on the AI page wins, as for every provider.
 - **The CLI:** installed for the `ubuntu` user with Anthropic's installer (`~/.local/bin/claude`), or
   `Ai:ClaudeCode:Command`.
 - **The token:** the one from `claude setup-token`, in `~/.config/openfno/claude-code.token` (folder 700, file 600),
@@ -375,6 +376,7 @@ fourth provider. On the desk's date it is the only one that answers: the open mo
   - At most `Ai:ClaudeCode:MaxConcurrent` (2) CLI processes at once; a call waits for a free one within
     `TimeoutSeconds` (240).
   - The answer is not streamed: it arrives whole.
+  - A call's row names the model the CLI says answered (`modelUsage`), also when that is not the one asked.
   - A usage or rate limit is capacity (429): asked once more, then the next model in the chain.
   - A sign-in that stopped working says so (401).
   - The health probe never asks these models.
@@ -598,7 +600,7 @@ error starts "Turned away for capacity, not counted as a try".
 | --- | --- | --- | --- |
 | Trade Reviewer (judge) | A stopped run from the last two days, 10 minutes after it stopped and after `Ai:ReviewAfterIst` (15:45) on its day. So NSE runs after 15:45, MCX runs after MCX closes (23:30, or 23:55 from November to March). Manual books and alert runs are skipped. The market it is handed for the run's day is that exchange's session in the calendar, MCX's winter close and special sessions included. | The run's `get_run` summary and its spec, handed over up front. It can read more with `get_run`, `get_strategy_spec`, `get_quotes` and `get_option_chain_summary`. | Verdict (followed / deviated / unclear), what was kept and what was not, stale-quote fills, market context, one thing worth testing, a journal |
 | News Analyst (extract) | Every `Ai:NewsEveryMinutes` (10). A batch of `Ai:NewsBatchSize` (8) items it has not read, filings first, from the last `Ai:NewsLookbackHours` (24) by publication time; never the 2020 backfills. | The items' text | One record per item: event, direction, symbols, numbers with quotes, confidence |
-| Incident Explainer (analyst) | A live incident of medium or worse, first seen in the last day | The incident, its evidence masked. It can read with `get_incidents`, `get_latest_checkup`, `get_runs`, `get_open_positions` and `get_quotes`. | What happened, likely why, what to do, urgency |
+| Incident Explainer (judge) | A live incident of medium or worse, first seen in the last day | The incident, its evidence masked. It can read with `get_incidents`, `get_latest_checkup`, `get_runs`, `get_open_positions` and `get_quotes`. | What happened, likely why, what to do, urgency |
 
 A **deviated** verdict is asked a second time, separately, before it is stored. It stands only when the second
 review also finds a deviation. Otherwise the report is **unclear**, says that the two reviews disagreed, and keeps the

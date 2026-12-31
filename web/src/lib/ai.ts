@@ -3211,6 +3211,9 @@ export function modelName(id: string | null | undefined): string {
   // "bedrock-oss:qwen.qwen3-32b" reads "qwen3-32b · Bedrock"; Claude's ids carry their own name.
   const bedrock = /^bedrock(-oss)?:(?:[a-z0-9-]+\.)?(.+)$/.exec(id)
   if (bedrock) return bedrock[1] ? `${bedrock[2]} · Bedrock` : bedrock[2]
+  // "claude-code:claude-opus-5-6" reads "Claude Opus 5.6".
+  const claude = /^claude-code:claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?![\d-])/.exec(id)
+  if (claude) return `Claude ${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}${claude[3] ? `.${claude[3]}` : ''}`
   const slash = id.indexOf('/')
   return slash >= 0 && slash < id.length - 1 ? id.slice(slash + 1) : id
 }

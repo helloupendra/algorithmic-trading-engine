@@ -248,7 +248,10 @@ public sealed class ClaudeCodeChatClient : IAiChatProvider
 
         var end = ReadResult(run, token, request.ToolsClosed);
         if (end.Text.Length > 0) await onPiece(new AiStreamPiece.Content(end.Text));
-        return new AiAttemptEnd(end.ToolCalls.Count > 0 ? "tool_calls" : "stop", end.Usage, end.ToolCalls);
+        return new AiAttemptEnd(end.ToolCalls.Count > 0 ? "tool_calls" : "stop", end.Usage, end.ToolCalls)
+        {
+            AnsweredBy = AnsweredBy(run, AiCatalog.ClaudeCodeModelId(model)),
+        };
     }
 
     /// <summary>The CLI's arguments for <paramref name="cliModel"/>: answer only, with nothing it could run or read.</summary>
@@ -395,6 +398,18 @@ public sealed class ClaudeCodeChatClient : IAiChatProvider
 
         if (text.Trim().Length == 0 && calls.Count == 0) throw new AiAttemptFailedException("empty answer");
         return (text.Trim(), calls, Usage(root["usage"] as JsonObject));
+    }
+
+    /// <summary>
+    /// The model the CLI says answered (<c>modelUsage</c>: the one that wrote most) when it is not
+    /// <paramref name="cliModel"/>; null when it is, or when the CLI does not say.
+    /// </summary>
+    public static string? AnsweredBy(ClaudeCodeRun run, string cliModel)
+    {
+        if (JsonNode.Parse(run.Stdout) is not JsonObject root || root["modelUsage"] is not JsonObject { Count: > 0 } used) return null;
+        // A key may carry more than the id asked for ("claude-opus-5-6[1m]", a dated id).
+        if (used.Any(m => m.Key.StartsWith(cliModel, StringComparison.Ordinal))) return null;
+        return AiCatalog.ClaudeCodePrefix + used.MaxBy(m => Int((m.Value as JsonObject)?["outputTokens"])).Key;
     }
 
     /// <summary>

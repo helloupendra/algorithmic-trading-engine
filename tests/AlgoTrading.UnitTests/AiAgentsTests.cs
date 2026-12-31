@@ -473,7 +473,7 @@ public class AiAgentsTests
         ai.Db.Incidents.Add(Incident(9, IncidentSeverity.High, IncidentStatus.Open, DateTime.UtcNow.AddMinutes(-5),
             evidence: """["feed silent 120s","db password=hunter2"]"""));
         await ai.Db.SaveChangesAsync();
-        ai.Provider.On(AnalystFirst, Answer("""{"title":"Dhan feed went quiet","what":"No ticks for 2 minutes.","why":"The feed's socket stalled.","do":"Restart the Dhan feed from Data → Feeds.","urgency":"now","confidence":0.7}"""));
+        ai.Provider.On(Judge1, Answer("""{"title":"Dhan feed went quiet","what":"No ticks for 2 minutes.","why":"The feed's socket stalled.","do":"Restart the Dhan feed from Data → Feeds.","urgency":"now","confidence":0.7}"""));
 
         var report = await Explainer(ai).RunForAsync("9", CancellationToken.None);
 

@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Ai;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
@@ -15,7 +16,8 @@ namespace AlgoTrading.UnitTests;
 /// </summary>
 public sealed class AiClaudeCodeTests : IDisposable
 {
-    private const string Opus = "claude-code:claude-opus-5-5";
+    private const string Opus = "claude-code:claude-opus-5-6";
+    private const string Opus55 = "claude-code:claude-opus-5-5";
     private const string Sonnet = "claude-code:claude-sonnet-5-5";
     private const string Haiku = "claude-code:claude-haiku-5-5";
     private const string Token = "sk-ant-oat01-made-up-token-for-tests-only";
@@ -73,11 +75,11 @@ public sealed class AiClaudeCodeTests : IDisposable
     public void While_it_is_on_every_chat_tier_is_claude_code_first_and_the_model_follows_the_tier_s_volume()
     {
         var judge = AiCatalog.Tier("judge")!;
-        Assert.Equal([Opus, Sonnet], judge.DefaultFor(bedrock: false, bedrockOpen: true, claudeCode: true));
+        Assert.Equal([Opus, Opus55, Sonnet], judge.DefaultFor(bedrock: false, bedrockOpen: true, claudeCode: true));
         Assert.Equal([Sonnet, Haiku], AiCatalog.Tier("analyst")!.DefaultFor(false, true, true));
         Assert.Equal([Haiku, Sonnet], AiCatalog.Tier("extract")!.DefaultFor(false, true, true));
         // Before Claude on Bedrock too; and off, the chains are as they were.
-        Assert.Equal([Opus, Sonnet], judge.DefaultFor(bedrock: true, bedrockOpen: true, claudeCode: true));
+        Assert.Equal([Opus, Opus55, Sonnet], judge.DefaultFor(bedrock: true, bedrockOpen: true, claudeCode: true));
         Assert.All(judge.DefaultFor(false, true, false), m => Assert.False(AiCatalog.IsClaudeCode(m)));
     }
 
@@ -86,8 +88,15 @@ public sealed class AiClaudeCodeTests : IDisposable
     {
         var ai = Build(On(s => s.BedrockOpen.Enabled = true));
         var state = await new AiSettingsStore(ai.Db, null, ai.Options).LoadAsync();
-        Assert.Equal([Opus, Sonnet], state.Tier("judge").Chain);
-        Assert.Equal([Opus, Sonnet], state.Agent(AiCatalog.DeskAssistant).Chain);
+        Assert.Equal([Opus, Opus55, Sonnet], state.Tier("judge").Chain);
+        Assert.Equal([Opus, Opus55, Sonnet], state.Agent(AiCatalog.DeskAssistant).Chain);
+        // The hard calls and the bug finder are Opus; the reports and the many small calls keep the smaller models.
+        Assert.All(new[] { AiCatalog.IncidentExplainer, AiCatalog.AiTrader, AiCatalog.Validator, AiCatalog.RiskMemo, AiCatalog.TradeReviewer, AiCatalog.StrategyResearcher },
+            a => Assert.Equal(Opus, state.Agent(a).Chain[0]));
+        Assert.All(new[] { AiCatalog.MarketImpact, AiCatalog.TechnicalAnalyst, AiCatalog.OptionsAnalyst, AiCatalog.MacroAnalyst },
+            a => Assert.Equal(Sonnet, state.Agent(a).Chain[0]));
+        Assert.All(new[] { AiCatalog.NewsAnalyst, AiCatalog.DataCurator, AiCatalog.ComplianceTriage, AiCatalog.ExecutionReporter },
+            a => Assert.Equal(Haiku, state.Agent(a).Chain[0]));
     }
 
     [Fact]
@@ -298,7 +307,8 @@ public sealed class AiClaudeCodeTests : IDisposable
         var runs = new FakeTool(AiToolNames.Runs, _ => new { runs = new[] { new { runId = 412, netPnl = -3672.5 } } });
         var ai = Build(On(s => s.BedrockOpen.Enabled = true), tools: runs);
         var runner = new FakeRunner(
-            Error("Claude AI usage limit reached", status: 429),                     // round 1, Opus: no room
+            Error("Claude AI usage limit reached", status: 429),                     // round 1, Opus 5.6 and 5.5: no room
+            Error("Claude AI usage limit reached", status: 429),
             Ok("", calls: new JsonArray(new JsonObject { ["name"] = AiToolNames.Runs, ["arguments"] = new JsonObject() })), // Sonnet asks
             Ok("Run 412 lost ₹3,672.50 (get_runs)."));                                // round 2 starts at Opus again, which answers
         var cli = Client(ai.Options, runner);
@@ -309,10 +319,26 @@ public sealed class AiClaudeCodeTests : IDisposable
         Assert.Equal("Run 412 lost ₹3,672.50 (get_runs).", result.Text);
         Assert.Equal(1, runs.Calls);
         Assert.Equal(Opus, result.Model);
-        Assert.Equal(["claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-5"], runner.Runs.Select(r => After(r.Arguments.ToList(), "--model")));
-        Assert.Contains("## Result of get_runs", runner.Runs[2].Stdin);
-        Assert.Contains("-3672.5", runner.Runs[2].Stdin);
+        Assert.Equal(["claude-opus-5-6", "claude-opus-5-5", "claude-sonnet-5-5", "claude-opus-5-6"], runner.Runs.Select(r => After(r.Arguments.ToList(), "--model")));
+        Assert.Contains("## Result of get_runs", runner.Runs[3].Stdin);
+        Assert.Contains("-3672.5", runner.Runs[3].Stdin);
         Assert.Empty(ai.Provider.Requests);
+    }
+
+    [Theory]
+    [InlineData("claude-opus-5-6", Opus)]
+    [InlineData("claude-opus-5-6[1m]", Opus)]
+    [InlineData(null, Opus)]
+    [InlineData("claude-opus-5-5", Opus55)]
+    public async Task The_call_names_the_model_that_answered_not_the_one_asked(string? answered, string named)
+    {
+        var ai = Build(On());
+        var cli = Client(ai.Options, new FakeRunner(Ok("Fine.", answeredBy: answered)));
+
+        var result = await Gateway(ai, cli).AskAsync(Question("How is the desk?"), new RecordingSink(), CancellationToken.None);
+
+        Assert.Equal((AiCallOutcome.Ok, named), (result.Outcome, result.Model));
+        Assert.Equal(named, (await ai.Db.AiCalls.SingleAsync()).Model);
     }
 
     private async Task<AiAttemptFailedException> AssertFails(Services ai, FakeRunner runner, string says, int? status)
@@ -326,9 +352,10 @@ public sealed class AiClaudeCodeTests : IDisposable
     private static string After(List<string> args, string flag) => args[args.IndexOf(flag) + 1];
 
     /// <summary>A successful run, as <c>--output-format json</c> with <c>--json-schema</c> writes it.</summary>
-    private static ClaudeCodeRun Ok(string text, JsonArray? calls = null, int input = 2, int cacheRead = 0, int cacheWrite = 800, int output = 30) =>
+    private static ClaudeCodeRun Ok(string text, JsonArray? calls = null, int input = 2, int cacheRead = 0, int cacheWrite = 800, int output = 30, string? answeredBy = null) =>
         new(0, new JsonObject
         {
+            ["modelUsage"] = answeredBy is null ? null : new JsonObject { ["claude-haiku-5-5"] = new JsonObject { ["outputTokens"] = 3 }, [answeredBy] = new JsonObject { ["outputTokens"] = output } },
             ["type"] = "result",
             ["subtype"] = "success",
             ["is_error"] = false,

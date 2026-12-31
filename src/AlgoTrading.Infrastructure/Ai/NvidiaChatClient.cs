@@ -79,6 +79,9 @@ public sealed record AiAttemptEnd(string FinishReason, AiUsage? Usage, IReadOnly
 
     /// <summary>The answer's blocks in order, thinking included, for the same model to read back (<see cref="AiMessage.Replay"/>).</summary>
     public IReadOnlyList<AiReplayBlock>? Replay { get; init; }
+
+    /// <summary>The model that answered, as a chain names it, when the provider says it was not the one asked; else null.</summary>
+    public string? AnsweredBy { get; init; }
 }
 
 /// <summary>A model that did not answer, and the reason the next one is tried.</summary>

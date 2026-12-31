@@ -304,6 +304,7 @@ public static partial class AiCatalog
     /// <summary>The Claude models a chain may name through the Claude Code CLI, by the CLI's own ids.</summary>
     public static readonly IReadOnlyList<ClaudeCodeModelDef> ClaudeCodeModels =
     [
+        new("claude-code:claude-opus-5-6", "Claude Opus 5.6 (Claude Code)"),
         new("claude-code:claude-opus-5-5", "Claude Opus 5.5 (Claude Code)"),
         new("claude-code:claude-sonnet-5-5", "Claude Sonnet 5.5 (Claude Code)"),
         new("claude-code:claude-haiku-5-5", "Claude Haiku 5.5 (Claude Code)"),
@@ -458,12 +459,13 @@ public static partial class AiCatalog
         // With Claude Code on, every tier is Claude through the owner's own Claude Code sign-in (owner, 7 Dec 2026, after
         // the open models stopped answering on 3 Dec). The model follows the tier's volume, since every call counts
         // against the same subscription as the owner's own Claude Code: Opus for the few hard calls, Sonnet for the
-        // analysts, Haiku for the high-volume extraction (news-analyst, about 150 calls a day).
+        // analysts, Haiku for the high-volume extraction (news-analyst, about 150 calls a day). The hard calls went from
+        // Opus 5.5 to Opus 5.6 on 1 Jan 2027 (owner); 5.5 is the next one asked.
         new("judge", "Judge", "The hardest reasoning, few calls a day.",
             ["nvidia/nemotron-3-ultra-550b-a55b", "nvidia/nemotron-3-super-120b-a12b", "moonshotai/kimi-k3"],
             BedrockChain: ["bedrock:anthropic.claude-fable-5-1", "bedrock:anthropic.claude-opus-5-5"],
             OpenChain: ["bedrock-oss:moonshotai.kimi-k2.5", "bedrock-oss:zai.glm-5", "bedrock-oss:deepseek.v3.2", "bedrock-oss:qwen.qwen3-235b-a22b-2507"],
-            ClaudeCodeChain: ["claude-code:claude-opus-5-5", "claude-code:claude-sonnet-5-5"]),
+            ClaudeCodeChain: ["claude-code:claude-opus-5-6", "claude-code:claude-opus-5-5", "claude-code:claude-sonnet-5-5"]),
         new("analyst", "Analyst", "Reading data the code computed and writing a view.",
             ["moonshotai/kimi-k3", "nvidia/nemotron-3-super-120b-a12b", "z-ai/glm-5.3"],
             BedrockChain: ["bedrock:anthropic.claude-opus-5-5", "bedrock:anthropic.claude-sonnet-5-5"],
@@ -1059,10 +1061,11 @@ public static partial class AiCatalog
             "Every 10 minutes, the last 24 hours' unread items", "3", Built: true, "extract",
             "The recorded news and filings; nothing else.", NoOrders, NewsPrompt, StartsOn: false,
             ChatPrompt: NewsAnalystChatPrompt, ChatTools: AiToolNames.NewsAnalystChat),
+        // The desk's bug finder, so it is on the Judge tier (owner, 1 Jan 2027): a handful of calls a day.
         new(IncidentExplainer, 4, "Incident Explainer",
             "Explains a Sentinel incident: what happened, why, what to do.",
             "A few lines per medium, high or critical incident, from the evidence Sentinel gathered and the desk's state.",
-            "When Sentinel raises a medium or worse incident", "3", Built: true, "analyst",
+            "When Sentinel raises a medium or worse incident", "3", Built: true, "judge",
             "The incident and its evidence; other incidents, the latest checkup, runs, positions and quotes.",
             NoOrders, IncidentPrompt, [AiToolNames.Incidents, AiToolNames.Checkup, AiToolNames.Runs, AiToolNames.OpenPositions, AiToolNames.Quotes], StartsOn: false,
             ChatPrompt: IncidentExplainerChatPrompt, ChatTools: AiToolNames.IncidentExplainerChat),

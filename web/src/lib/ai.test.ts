@@ -293,6 +293,12 @@ describe('modelName', () => {
     expect(modelName('bedrock:anthropic.claude-sonnet-5')).toBe('claude-sonnet-5')
   })
 
+  it('names Claude through the Claude Code sign-in by its own name and version', () => {
+    expect(modelName('claude-code:claude-opus-5-6')).toBe('Claude Opus 5.6')
+    expect(modelName('claude-code:claude-haiku-5-5')).toBe('Claude Haiku 5.5')
+    expect(modelName('claude-code:claude-sonnet-5')).toBe('Claude Sonnet 5')
+  })
+
   it('falls back to the part after the vendor, and says "—" for none', () => {
     expect(modelName('meta/llama-4-maverick-17b-128e-instruct')).toBe('llama-4-maverick-17b-128e-instruct')
     expect(modelName('plain-id')).toBe('plain-id')

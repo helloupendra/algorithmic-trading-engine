@@ -470,10 +470,11 @@ public sealed class AiGateway
                                 throw new AiAttemptFailedException("asked for a tool after the tools were closed");
                             }
 
-                            attempts.Add(new AiAttempt(candidate, "ok", Round(clock.Elapsed.TotalSeconds), 200, round));
+                            // The row names the model that answered, not the one that was asked.
+                            model = got.AnsweredBy ?? candidate;
+                            attempts.Add(new AiAttempt(model, "ok", Round(clock.Elapsed.TotalSeconds), 200, round));
                             _health.Record(candidate, true, clock.Elapsed.TotalSeconds, false, "ok", _time.GetUtcNow().UtcDateTime);
                             end = got;
-                            model = candidate;
                             break;
                         }
                         catch (AiAttemptFailedException ex)

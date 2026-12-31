@@ -97,7 +97,7 @@ public class AiControllerTests
         Assert.Equal("provider", models.Source);
         Assert.Equal(Judge1, models.Models[0].Id);
         Assert.Equal(new[] { "judge" }, models.Models[0].Tiers);
-        Assert.Equal(new[] { AiCatalog.DeskAssistant, AiCatalog.TradeReviewer, AiCatalog.Validator, AiCatalog.RiskMemo, AiCatalog.StrategyResearcher, AiCatalog.AiTrader }, models.Models[0].Agents);
+        Assert.Equal(new[] { AiCatalog.DeskAssistant, AiCatalog.TradeReviewer, AiCatalog.IncidentExplainer, AiCatalog.Validator, AiCatalog.RiskMemo, AiCatalog.StrategyResearcher, AiCatalog.AiTrader }, models.Models[0].Agents);
         Assert.Equal("First model of the Judge tier.", models.Models[0].Note);
         var super = models.Models.Single(m => m.Id == Judge2);
         Assert.Equal("Fallback 1 of the Judge tier; fallback 1 of the Analyst tier; fallback 1 of the Extract tier.", super.Note);
