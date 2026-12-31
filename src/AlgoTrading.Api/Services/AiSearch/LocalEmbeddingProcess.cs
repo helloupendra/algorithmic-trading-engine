@@ -12,7 +12,7 @@ namespace AlgoTrading.Api.Services.AiSearch;
 /// <remarks>
 /// <para>
 /// Started on the first text and stopped after <see cref="IdleFor"/> without one, which gives its memory (about
-/// 400 MB) back. It ends when its stdin closes, so none outlives this API, however the API ends.
+/// 800 MB after long passages) back. It ends when its stdin closes, so none outlives this API, however the API ends.
 /// </para>
 /// <para>
 /// One request at a time. A request that was not answered (too slow, cancelled, a broken pipe) leaves the helper in

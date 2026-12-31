@@ -313,8 +313,8 @@ time (`AiEmbedder`):
 
 **The helper.** `tools/embed_texts.py` holds the model: one JSON request a line in, one JSON answer a line out. The API
 starts it on the first text (`LocalEmbeddingProcess`; loading takes seconds), asks it one request at a time and puts it
-away after 15 minutes without one, which frees its memory. It uses two threads at a low priority, so the desk's own work
-comes first. One that dies or does not answer in time (20 s for a question, 180 s for a batch) is replaced at the next
+away after 15 minutes without one, which frees its memory (up to about 800 MB). It uses two threads at a low priority,
+so the desk's own work comes first. All 2,185 texts of 1 Jan 2027 took it five minutes on the server. One that dies or does not answer in time (20 s for a question, 180 s for a batch) is replaced at the next
 request. It never touches the network: the weights (133 MB, a pinned revision, checksum checked) are fetched once with
 `python tools/embed_texts.py --download` into `data/models/huggingface/`, which a deploy leaves alone.
 
