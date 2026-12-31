@@ -376,7 +376,7 @@ function IndexSection() {
       <SectionHead
         title="Index movers"
         source={
-          data ? `Public quotes · ${data.symbolsResolved} quoted · fetched ${formatAge(data.fetchedUtc)}` : 'Public quotes, cached on the server'
+          data ? `${data.source === 'dhan' ? 'Dhan · NSE prices, live' : 'Public quotes'} · ${data.symbolsResolved} quoted · fetched ${formatAge(data.fetchedUtc)}` : 'Public quotes, cached on the server'
         }
       >
         {(groups.data ?? []).length > 0 && (

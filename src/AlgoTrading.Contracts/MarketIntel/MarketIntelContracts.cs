@@ -54,4 +54,15 @@ public record MoversResponse(
     IReadOnlyList<MoverDto> Gainers,
     IReadOnlyList<MoverDto> Losers,
     int SymbolsResolved,
-    int SymbolsFailed);
+    int SymbolsFailed,
+    string Source = MoverSources.PublicQuotes);
+
+/// <summary>Where a <see cref="MoversResponse"/> read its prices.</summary>
+public static class MoverSources
+{
+    /// <summary>Dhan's market quotes on NSE, read again every few seconds while the market is open.</summary>
+    public const string Dhan = "dhan";
+
+    /// <summary>Public quotes, one request a share, kept for minutes.</summary>
+    public const string PublicQuotes = "public";
+}

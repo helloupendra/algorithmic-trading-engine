@@ -78,6 +78,7 @@ public static class DhanRegistration
         services.AddScoped<DhanApiClient>();
         services.AddSingleton<DhanReferencePrices>();
         services.AddScoped<DhanReferencePriceReader>();
+        services.AddScoped<DhanDayQuotes>();
         services.AddScoped<IMarketDataProvider, DhanMarketDataProvider>();
 
         // The daily browser sign-in: resolvable by name for the callback, and as

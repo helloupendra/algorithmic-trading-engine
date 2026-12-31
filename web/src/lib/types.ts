@@ -1446,6 +1446,8 @@ export interface MoversResponse {
   losers: Mover[]
   symbolsResolved: number
   symbolsFailed: number
+  /** `dhan`: live NSE quotes, read again every few seconds; `public`: kept for minutes. */
+  source?: 'dhan' | 'public'
 }
 
 export interface EquityGroup {

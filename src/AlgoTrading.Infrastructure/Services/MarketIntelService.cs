@@ -2,7 +2,9 @@ using System.Collections.Concurrent;
 using System.Text.Json;
 using AlgoTrading.Application.Interfaces;
 using AlgoTrading.Contracts.MarketIntel;
+using AlgoTrading.Domain.Entities;
 using AlgoTrading.Infrastructure.Persistence;
+using AlgoTrading.Infrastructure.Providers.Dhan;
 using AlgoTrading.Infrastructure.Services.MarketIntelligence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
@@ -11,15 +13,18 @@ using Microsoft.Extensions.Logging;
 namespace AlgoTrading.Infrastructure.Services;
 
 /// <summary>
-/// Fetches market news (public RSS) and day movers (public Yahoo quote data)
-/// server-side, because browsers cannot call those origins directly (CORS).
-/// Responses are cached for a few minutes so the dashboard polling never
-/// hammers the upstream sources. All of it is informational market data.
+/// Fetches market news (public RSS) and day movers server-side, because
+/// browsers cannot call those origins directly (CORS). The movers come from
+/// Dhan's quotes while the market is open, one call for a whole index and
+/// fresh within seconds, and from public Yahoo quotes otherwise. News and the
+/// public quotes are cached for minutes so the dashboard polling never hammers
+/// the upstream sources. All of it is informational market data.
 /// </summary>
 public class MarketIntelService : IMarketIntelService
 {
     private static readonly TimeSpan NewsCacheTtl = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MoversCacheTtl = TimeSpan.FromMinutes(5);
+    private static readonly TimeSpan LiveMoversCacheTtl = TimeSpan.FromSeconds(10);
 
     /// <summary>What the desk calls itself to the publishers; the recorder sends the same.</summary>
     public const string UserAgent = "AlgoTradingEngine/1.0 (+local dashboard)";
@@ -34,17 +39,20 @@ public class MarketIntelService : IMarketIntelService
     private readonly IMemoryCache _cache;
     private readonly TradingDbContext _dbContext;
     private readonly ILogger<MarketIntelService> _logger;
+    private readonly DhanDayQuotes? _dayQuotes;
 
     public MarketIntelService(
         IHttpClientFactory httpClientFactory,
         IMemoryCache cache,
         TradingDbContext dbContext,
-        ILogger<MarketIntelService> logger)
+        ILogger<MarketIntelService> logger,
+        DhanDayQuotes? dayQuotes = null)
     {
         _httpClientFactory = httpClientFactory;
         _cache = cache;
         _dbContext = dbContext;
         _logger = logger;
+        _dayQuotes = dayQuotes;
     }
 
     public IReadOnlyList<NewsCategoryDto> GetNewsCategories()
@@ -103,9 +111,10 @@ public class MarketIntelService : IMarketIntelService
         string groupName, int top = 10, CancellationToken cancellationToken = default)
     {
         string cacheKey = $"movers:{groupName.ToUpperInvariant()}:{top}";
-        if (_cache.TryGetValue(cacheKey, out MoversResponse? cached) && cached is not null)
+        string liveKey = $"live-{cacheKey}";
+        if (_cache.TryGetValue(liveKey, out MoversResponse? live) && live is not null)
         {
-            return cached;
+            return live;
         }
 
         var group = await _dbContext.EquityGroups
@@ -119,6 +128,22 @@ public class MarketIntelService : IMarketIntelService
             .Select(m => m.Symbol)
             .Distinct()
             .ToListAsync(cancellationToken);
+
+        // Asked before the kept public quotes, or the open would show the
+        // morning's old answer for as long as that is kept.
+        if (_dayQuotes is not null && await _dayQuotes.ReadAsync(symbols, cancellationToken) is { } quotes)
+        {
+            var quoted = quotes
+                .Select(q => new MoverDto(
+                    q.Key, ToYahooSymbol(q.Key) ?? string.Empty, q.Value.Last, q.Value.PreviousClose, ChangePercent(q.Value.Last, q.Value.PreviousClose)))
+                .ToList();
+            return _cache.Set(liveKey, Rank(group, quoted, top, symbols.Count - quoted.Count, MoverSources.Dhan), LiveMoversCacheTtl);
+        }
+
+        if (_cache.TryGetValue(cacheKey, out MoversResponse? cached) && cached is not null)
+        {
+            return cached;
+        }
 
         var results = new ConcurrentBag<MoverDto>();
         int failed = 0;
@@ -146,23 +171,31 @@ public class MarketIntelService : IMarketIntelService
         });
         await Task.WhenAll(tasks);
 
-        var withChange = results
+        return _cache.Set(cacheKey, Rank(group, results, top, failed, MoverSources.PublicQuotes), MoversCacheTtl);
+    }
+
+    private static MoversResponse Rank(EquityGroup group, IEnumerable<MoverDto> movers, int top, int failed, string source)
+    {
+        var withChange = movers
             .Where(m => m.ChangePercent is not null)
             .ToList();
 
         var (gainers, losers) = RankMovers(withChange, top);
-        var response = new MoversResponse(
+        return new MoversResponse(
             group.Name,
             string.IsNullOrWhiteSpace(group.DisplayName) ? group.Name : group.DisplayName,
             DateTime.UtcNow,
             gainers,
             losers,
             withChange.Count,
-            failed);
-
-        _cache.Set(cacheKey, response, MoversCacheTtl);
-        return response;
+            failed,
+            source);
     }
+
+    private static decimal? ChangePercent(decimal? last, decimal? previousClose)
+        => last is { } price && previousClose is { } close && close > 0
+            ? Math.Round((price - close) / close * 100m, 2)
+            : null;
 
     /// <summary>
     /// The day's gainers (up, biggest first) and losers (down, biggest fall first).
@@ -223,11 +256,7 @@ public class MarketIntelService : IMarketIntelService
         decimal? last = ReadDecimal(meta, "regularMarketPrice");
         decimal? prevClose = ReadDecimal(meta, "chartPreviousClose") ?? ReadDecimal(meta, "previousClose");
 
-        decimal? changePct = last is not null && prevClose is > 0
-            ? Math.Round((last.Value - prevClose.Value) / prevClose.Value * 100m, 2)
-            : null;
-
-        return new MoverDto(symbol, yahooSymbol, last, prevClose, changePct);
+        return new MoverDto(symbol, yahooSymbol, last, prevClose, ChangePercent(last, prevClose));
     }
 
     /// <summary>NSE:HDFCBANK-EQ → HDFCBANK.NS; BSE:RELIANCE → RELIANCE.BO.</summary>

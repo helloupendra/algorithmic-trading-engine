@@ -1557,8 +1557,10 @@ export function useTopMovers(group: string | null, top = 10) {
         `/api/MarketIntel/movers?group=${encodeURIComponent(group!)}&top=${top}`,
       ),
     enabled: !!group,
-    refetchInterval: 5 * 60_000,
-    staleTime: 4 * 60_000,
+    // Live quotes while the market is open; outside it the server keeps its
+    // answer for minutes, and asking each minute is how the page finds the open.
+    refetchInterval: (query) => (query.state.data?.source === 'dhan' ? POLL_SLOW : 60_000),
+    staleTime: 10_000,
   })
 }
 
