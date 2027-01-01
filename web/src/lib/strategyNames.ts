@@ -4,7 +4,7 @@
  *
  * 28 Nov 2026, the owner's names for the trend family: TrendRider is Opener (the morning range's break),
  * TrendRiderV2 is Breaker (yesterday's high or low), TrendRiderV2BE is Guard (Breaker with the breakeven step),
- * TrendRiderV2OB is Sniper (Guard with the stop at the order block).
+ * TrendRiderV2OB is Sniper (Guard with the stop at the order block). 1 Jan 2027: SparkITM is Spark ITM.
  * Same list in src/AlgoTrading.Domain/Constants/StrategyNames.cs.
  */
 const NAMES: Readonly<Record<string, string>> = {
@@ -12,6 +12,7 @@ const NAMES: Readonly<Record<string, string>> = {
   TrendRiderV2: 'Breaker',
   TrendRiderV2BE: 'Guard',
   TrendRiderV2OB: 'Sniper',
+  SparkITM: 'Spark ITM',
 }
 
 /** The name to show for a strategy id: the owner's name when it has one, else the id itself. */
@@ -30,7 +31,7 @@ export function hasOwnName(id: string | null | undefined): boolean {
  * The scripts' own buy messages spell the id out ("Trend Rider V2 BE: NIFTY …"); that reads as the name too.
  */
 export function withOwnNames(text: string): string {
-  return text.replace(/\bTrend ?Rider(?: ?V2(?: ?(?:BE|OB))?)?\b/g, (id) => strategyName(id.replaceAll(' ', '')))
+  return text.replace(/\b(?:Trend ?Rider(?: ?V2(?: ?(?:BE|OB))?)?|SparkITM)\b/g, (id) => strategyName(id.replaceAll(' ', '')))
 }
 
 interface HastNode {

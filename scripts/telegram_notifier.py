@@ -198,7 +198,8 @@ def account_tag(run: dict) -> str:
 
 #: The owner's names for the trend family (28 Nov 2026). Ids stay as they are everywhere a machine reads them; only
 #: what a person reads changes. The same list is in web/src/lib/strategyNames.ts.
-STRATEGY_NAMES = {"TrendRider": "Opener", "TrendRiderV2": "Breaker", "TrendRiderV2BE": "Guard", "TrendRiderV2OB": "Sniper"}
+STRATEGY_NAMES = {"TrendRider": "Opener", "TrendRiderV2": "Breaker", "TrendRiderV2BE": "Guard", "TrendRiderV2OB": "Sniper",
+                  "SparkITM": "Spark ITM"}
 
 
 def strategy_label(run: dict) -> str:

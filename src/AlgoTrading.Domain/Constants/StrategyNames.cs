@@ -4,7 +4,7 @@ namespace AlgoTrading.Domain.Constants;
 /// The names a person reads for a strategy. A strategy's id (its class name: what runs, backtests, the morning plan,
 /// the AI Trader's grants and docs/strategies key on) never changes; only what a message shows does.
 /// 28 Nov 2026, the owner's names for the trend family: TrendRider is Opener, TrendRiderV2 Breaker, TrendRiderV2BE
-/// Guard, TrendRiderV2OB Sniper. The same list is in web/src/lib/strategyNames.ts and scripts/telegram_notifier.py.
+/// Guard, TrendRiderV2OB Sniper. 1 Jan 2027: SparkITM is Spark ITM. The same list is in web/src/lib/strategyNames.ts and scripts/telegram_notifier.py.
 /// </summary>
 /// <remarks>
 /// 12 Dec 2026: the owner asked Ira what "opener" did today. The desk's assistant answered that no strategy named
@@ -20,6 +20,7 @@ public static class StrategyNames
         ["TrendRiderV2"] = "Breaker",
         ["TrendRiderV2BE"] = "Guard",
         ["TrendRiderV2OB"] = "Sniper",
+        ["SparkITM"] = "Spark ITM",
     };
 
     /// <summary>
@@ -27,8 +28,8 @@ public static class StrategyNames
     /// in his words. A test holds it to the map above.
     /// </summary>
     public const string OwnerNamesRule =
-        "- The owner calls four strategies by his own names: Opener is TrendRider, Breaker is TrendRiderV2, Guard is " +
-        "TrendRiderV2BE and Sniper is TrendRiderV2OB. The tools show the ids. Read his name as that one id (\"Opener\" " +
+        "- The owner calls five strategies by his own names: Opener is TrendRider, Breaker is TrendRiderV2, Guard is " +
+        "TrendRiderV2BE, Sniper is TrendRiderV2OB and Spark ITM is SparkITM. The tools show the ids. Read his name as that one id (\"Opener\" " +
         "is TrendRider alone, not every TrendRider), and answer with his name, the id in brackets the first time: " +
         "Opener (TrendRider).";
 

@@ -16,6 +16,11 @@ describe('strategyName', () => {
     expect(strategyName('TrendRiderV2OB')).toBe('Sniper')
   })
 
+  it('writes Spark ITM as two words, in a sentence too', () => {
+    expect(strategyName('SparkITM')).toBe('Spark ITM')
+    expect(withOwnNames('SparkITM: NIFTY 25129 broke above; Spark and SparkHold')).toBe('Spark ITM: NIFTY 25129 broke above; Spark and SparkHold')
+  })
+
   it('leaves every other strategy as its id', () => {
     expect(strategyName('GhostTangentCrossingsV2')).toBe('GhostTangentCrossingsV2')
     expect(strategyName('CrudeMomentum')).toBe('CrudeMomentum')

@@ -18,6 +18,8 @@ public sealed class StrategyNamesTests
     [InlineData("Sniper", "TrendRiderV2OB")]
     [InlineData("trendrider", "TrendRider")]
     [InlineData("TrendRiderV2OB", "TrendRiderV2OB")]
+    [InlineData("spark itm", "SparkITM")]
+    [InlineData("SparkITM", "SparkITM")]
     [InlineData("Spark", null)]
     [InlineData("open", null)]
     [InlineData("", null)]
@@ -36,6 +38,8 @@ public sealed class StrategyNamesTests
     [InlineData("GhostTangentCrossingsV2", "ghost", true)]
     [InlineData("Spark", "spark", true)]
     [InlineData("Spark", "ghost", false)]
+    [InlineData("SparkITM", "Spark ITM", true)]
+    [InlineData("Spark", "Spark ITM", false)]
     [InlineData("Spark", null, true)]                  // no filter: every strategy
     [InlineData("Spark", " ", true)]
     public void A_filter_picks_the_strategy_it_names(string strategyId, string? filter, bool matches) =>
@@ -44,7 +48,7 @@ public sealed class StrategyNamesTests
     [Fact]
     public void The_rule_the_AI_reads_names_every_pair_of_the_map()
     {
-        Assert.Equal(4, StrategyNames.All.Count());
+        Assert.Equal(5, StrategyNames.All.Count());
         foreach (var (id, name) in StrategyNames.All)
             Assert.Contains($"{name} is {id}", StrategyNames.OwnerNamesRule.Replace(" and ", ", "), StringComparison.Ordinal);
     }
