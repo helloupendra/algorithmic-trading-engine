@@ -558,8 +558,8 @@ class PlanTests(unittest.TestCase):
         # runs TrendRider V2 on NIFTY (the owner, 17 Nov evening), and V2BE beside it from the 18 Nov
         # night. From 23 Nov all four TrendRider versions run on NIFTY (a688136d); from 26 Nov Ghost V2
         # on 1-hour candles beside them: 5. From 30 Nov Spark (the 09:20 range break) on NIFTY too: 6.
-        # From 31 Dec SparkHold (Spark held for the day) beside it: 7.
-        self.assertEqual({"admin": 7}, by_account)
+        # From 31 Dec SparkHold (Spark held for the day) beside it: 7. From 4 Jan 2027 SparkITM: 8.
+        self.assertEqual({"admin": 8}, by_account)
 
 
 class SeenBeforeTests(unittest.TestCase):
